@@ -1,0 +1,480 @@
+{
+  "components": {
+    "schemas": {
+      "ApiResponseAuthUserResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuthUserResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseHealthResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/HealthResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseLoginResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LoginResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseVoid": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "description": "业务数据载荷",
+            "type": "object"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "AuthUserResp": {
+        "properties": {
+          "avatarUrl": {
+            "description": "头像地址",
+            "type": "string"
+          },
+          "bio": {
+            "description": "个人简介",
+            "type": "string"
+          },
+          "email": {
+            "description": "邮箱",
+            "type": "string"
+          },
+          "nickname": {
+            "description": "昵称",
+            "type": "string"
+          },
+          "permissions": {
+            "description": "PermissionCode 权限集合",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "description": "角色编码列表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "账号状态",
+            "enum": [
+              "NORMAL",
+              "BANNED"
+            ],
+            "type": "string"
+          },
+          "userId": {
+            "description": "用户主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bio",
+          "email",
+          "nickname",
+          "permissions",
+          "roles",
+          "status",
+          "userId",
+          "username"
+        ],
+        "type": "object"
+      },
+      "ChangePasswordReq": {
+        "properties": {
+          "newPassword": {
+            "description": "新密码（8~64 位）",
+            "maxLength": 64,
+            "minLength": 8,
+            "type": "string"
+          },
+          "oldPassword": {
+            "description": "原密码",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "newPassword",
+          "oldPassword"
+        ],
+        "type": "object"
+      },
+      "HealthResp": {
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "timestamp"
+        ],
+        "type": "object"
+      },
+      "LoginReq": {
+        "properties": {
+          "account": {
+            "description": "用户名或邮箱",
+            "maxLength": 128,
+            "minLength": 0,
+            "type": "string"
+          },
+          "password": {
+            "description": "登录密码",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "password"
+        ],
+        "type": "object"
+      },
+      "LoginResp": {
+        "properties": {
+          "token": {
+            "description": "不透明会话令牌（OpaqueToken）",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/AuthUserResp",
+            "description": "当前登录用户信息与权限集合"
+          }
+        },
+        "required": [
+          "token",
+          "user"
+        ],
+        "type": "object"
+      },
+      "RegisterReq": {
+        "properties": {
+          "email": {
+            "description": "邮箱地址",
+            "maxLength": 128,
+            "minLength": 0,
+            "type": "string"
+          },
+          "nickname": {
+            "description": "昵称（可选，缺省回填用户名）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          },
+          "password": {
+            "description": "登录密码（8~64 位）",
+            "maxLength": 64,
+            "minLength": 8,
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名（3~32 位字母、数字或下划线）",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_]{3,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password",
+          "username"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Landfall（见屿）多媒体社区后端接口契约",
+    "title": "Landfall API",
+    "version": "v1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLoginResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "密码登录",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "单端退出登录",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAuthUserResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询当前登录用户信息与权限集合",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password": {
+      "put": {
+        "operationId": "changePassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "校验旧密码修改新密码并全端下线",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "operationId": "register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAuthUserResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "注册新账号",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/public/health": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseHealthResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "健康检查",
+        "tags": [
+          "public-health"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "description": "前台认证与会话管理",
+      "name": "auth"
+    },
+    {
+      "description": "公开健康检查",
+      "name": "public-health"
+    }
+  ]
+}

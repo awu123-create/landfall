@@ -15,7 +15,7 @@
 
 格式化、静态检查、类型检查（`vue-tsc`）、架构测试（`ArchUnit`）与 CI 流水线覆盖的规则，以工具输出为最终裁决。规范文档只承载工具无法替代的工程判断；一条规则一旦能交由工具机械检查，就迁入工具并从文档删除。
 
-- 抑制注释（`@SuppressWarnings`、`eslint-disable-next-line`、`@ts-expect-error`）必须在同行或紧邻行写明具体规则名与该处属于**误报**的原因。
+- 抑制注释（`@SuppressWarnings`、`oxlint-disable-next-line`、`eslint-disable-next-line`、`@ts-expect-error`）必须在同行或紧邻行写明具体规则名与该处属于**误报**的原因。
 - 抑制注释、排除规则或仅测试分支只允许用来处理工具误报；用它屏蔽真实问题让构建变绿属于违规，必须直接修代码。唯一例外是新启用检查规则时的既有问题基线清单，且后续提交只允许删减、不得新增。
 - **生成代码入库、折叠与防漂移**：`frontend/packages/shared/openapi.json` 与 Orval 生成的 `frontend/packages/shared/src/api/generated/` **一并提交入库且严禁手工编辑**（根目录 `.gitattributes` 配置 `linguist-generated=true` 在 GitHub PR 中默认折叠）；遇 `generated/` 合并冲突时**永远不手解冲突**，直接在 `frontend/` 下重跑 `pnpm api:generate` 覆盖；CI 执行导出 OpenAPI → `pnpm --dir frontend api:generate` → `git diff --exit-code` 阻断漏同步（详见 [docs/standards/api-contract.md](./docs/standards/api-contract.md)）。
 

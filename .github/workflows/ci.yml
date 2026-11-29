@@ -38,6 +38,18 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
       - name: Check docs links and pointers
         run: make check-docs
 
@@ -53,6 +65,15 @@ jobs:
 
       - name: Lint, test, and package backend
         run: make backend-verify
+
+      - name: Install frontend dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Check OpenAPI contract and generated client drift
+        run: make check-contract
+
+      - name: Lint, typecheck, test, and build frontend
+        run: make frontend-verify
 
   integration-test:
     name: Integration Tests (PostgreSQL 16 + Redis 7)

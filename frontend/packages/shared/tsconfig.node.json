@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "orval.config.ts",
+    "orval-transformer.ts",
+    "vitest.config.ts",
+    "src/__tests__/orval-transformer.spec.ts"
+  ]
+}
