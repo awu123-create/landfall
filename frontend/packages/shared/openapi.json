@@ -28,6 +28,33 @@
         ],
         "type": "object"
       },
+      "ApiResponseFollowStateResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/FollowStateResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseHealthResp": {
         "properties": {
           "code": {
@@ -190,6 +217,21 @@
           "newPassword",
           "oldPassword"
         ],
+        "type": "object"
+      },
+      "FollowStateResp": {
+        "properties": {
+          "followerCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "following": {
+            "type": "boolean"
+          },
+          "mutualFollow": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "HealthResp": {
@@ -465,6 +507,78 @@
           "public-health"
         ]
       }
+    },
+    "/api/v1/users/{userId}/follow": {
+      "delete": {
+        "operationId": "unfollow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseFollowStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消关注用户",
+        "tags": [
+          "social"
+        ]
+      },
+      "post": {
+        "operationId": "follow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseFollowStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "关注用户",
+        "tags": [
+          "social"
+        ]
+      }
     }
   },
   "tags": [
@@ -475,6 +589,10 @@
     {
       "description": "公开健康检查",
       "name": "public-health"
+    },
+    {
+      "description": "社交关注关系",
+      "name": "social"
     }
   ]
 }
