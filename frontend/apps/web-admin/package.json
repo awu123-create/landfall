@@ -1,0 +1,24 @@
+{
+  "name": "@landfall/web-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --port 4174",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit"
+  },
+  "dependencies": {
+    "@landfall/shared": "workspace:*",
+    "@landfall/ui": "workspace:*",
+    "@lucide/vue": "^1.84.0",
+    "@tanstack/vue-query": "^5.108.4",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.46",
+    "vue-router": "^5.5.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

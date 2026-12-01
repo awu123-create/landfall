@@ -15,8 +15,6 @@ FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})([^`]*)$")
 INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]*)\)")
 STALE_PATH = "apps/backend"
-# Planned paths explicitly cited in AGENTS.md before those modules are scaffolded.
-AGENTS_PLANNED_PREFIXES = ("frontend/", "docs/adr/")
 POINTER_FILES = ("AGENTS.md", "README.md", "docs/ARCHITECTURE.md")
 POINTER_PREFIXES = ("docs/", "backend/", "frontend/", "scripts/", ".github/", ".agents/")
 POINTER_EXACT = {
@@ -123,8 +121,6 @@ def check_doc_pointers(errors: list[str]) -> None:
         for lineno, line in prose_lines:
             for token in INLINE_CODE_RE.findall(line):
                 if not is_repo_pointer(token):
-                    continue
-                if rel_name == "AGENTS.md" and token.startswith(AGENTS_PLANNED_PREFIXES):
                     continue
                 cleaned = token.rstrip("/")
                 if not (ROOT / cleaned).exists():

@@ -13,6 +13,8 @@ repos:
         # 保留上游 Maven Wrapper 生成脚本与 Windows CRLF 行尾，避免误改写。
         exclude: ^backend/(mvnw|mvnw\.cmd)$
       - id: check-yaml
+        # pnpm 12 锁文件采用多文档 YAML 格式，跳过单文档校验。
+        exclude: ^frontend/pnpm-lock\.yaml$
       - id: check-merge-conflict
       - id: check-case-conflict
       - id: check-added-large-files
@@ -23,7 +25,7 @@ repos:
     hooks:
       - id: detect-secrets
         # 排除锁文件完整性摘要与上游 Maven Wrapper 生成脚本，避免哈希值高熵误报。
-        exclude: ^(backend/(mvnw|mvnw\.cmd)|skills-lock\.json)$
+        exclude: ^(backend/(mvnw|mvnw\.cmd)|skills-lock\.json|frontend/pnpm-lock\.yaml)$
 
   - repo: local
     hooks:
@@ -46,5 +48,13 @@ repos:
         language: system
         entry: make backend-style-check
         files: ^backend/(src/.*\.java|config/checkstyle/checkstyle\.xml|pom\.xml)$
+        pass_filenames: false
+        require_serial: true
+
+      - id: landfall-frontend-style-check
+        name: frontend oxfmt and oxlint check
+        language: system
+        entry: make frontend-style-check
+        files: ^frontend/((apps|packages)/.*\.(ts|vue|css|json)|(oxlint\.config\.ts|\.oxfmtrc\.json|tsconfig\.base\.json|package\.json))$
         pass_filenames: false
         require_serial: true

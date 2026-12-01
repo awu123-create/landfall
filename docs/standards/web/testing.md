@@ -4,11 +4,12 @@
 
 ## 每次改动的硬门禁（Verifying a change）
 
-当 `frontend/` 工作区脚手架落盘后，任何涉及前端源码或 `frontend/packages/shared/openapi.json` 的 PR 必须按顺序通过以下三项检查（在 `frontend/` 下执行）：
+任何涉及前端源码或 `frontend/packages/shared/openapi.json` 的 PR 必须按顺序通过以下检查（由根目录 `make check-contract` 与 `make frontend-verify` / `pnpm --dir frontend verify` 统一串联）：
 
-1. **生成代码与契约零漂移**：导出最新 OpenAPI 并执行 `pnpm api:generate` 后，`git diff --exit-code` 必须为空（确保已入库的 `frontend/packages/shared/src/api/generated/` 与契约完全同步）；
-2. **全工作区类型检查（`vue-tsc --noEmit`）**：`frontend/packages/shared`、`frontend/packages/ui`、`frontend/apps/web-user`、`frontend/apps/web-admin` 零 TypeScript / Vue 模板类型错误；
-3. **单元与契约测试 + 生产构建**：Vitest 测试全绿且双端 `vite build` 正常产出。
+1. **生成代码与契约零漂移**：执行 `make check-contract`（免容器导出最新 OpenAPI 并运行 `pnpm --dir frontend api:generate` 后，`git diff --exit-code` 与未跟踪文件检查均为空，确保已入库的 `frontend/packages/shared/src/api/generated/` 与契约完全同步）；
+2. **格式化、静态与分层守卫（`oxfmt --check` + `oxlint`）**：校验 `.ts`/`.vue`/`.css`/`.json` 格式统一，并由 `frontend/oxlint.config.ts` 机械拦截裸 `axios`、跨 `features/*` 深层导入私有文件、逆向层依赖与 `const enum`；
+3. **全工作区类型检查（`vue-tsc --noEmit` / `tsc --noEmit`）**：`frontend/packages/shared`、`frontend/packages/ui`、`frontend/apps/web-user`、`frontend/apps/web-admin` 零 TypeScript / Vue 模板类型错误，且通过 `erasableSyntaxOnly` 编译器级禁止 TS `enum`；
+4. **单元与契约测试 + 生产构建**：Vitest 测试全绿且双端 `vite build` 正常产出。
 
 ## 自动化测试聚焦范围（What to unit test）
 
