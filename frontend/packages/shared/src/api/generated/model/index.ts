@@ -9,6 +9,7 @@
 export * from "./authUserResp.ts";
 export * from "./authUserRespStatus.ts";
 export * from "./changePasswordReq.ts";
+export * from "./followStateResp.ts";
 export * from "./healthResp.ts";
 export * from "./loginReq.ts";
 export * from "./loginResp.ts";
