@@ -107,7 +107,7 @@ frontend/
 │   ├── shared/   # openapi.json、Orval 生成客户端（src/api/generated/）、纯 TS Axios mutator 与 ApiError
 │   └── ui/       # Tailwind CSS v4 语义令牌（theme.css，纯本地系统字体）、cn() 与 9 个 shadcn-vue/reka-ui 基础原语
 └── apps/
-    ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token）
+    ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token，含 features/auth/ 登录/注册弹窗与会话联动）
     └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token，含 /dashboard 活跃统计看板）
 ```
 
