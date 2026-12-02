@@ -1,0 +1,300 @@
+package com.landfall.module.stat.internal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.landfall.common.id.UuidV7Generator;
+import com.landfall.support.AbstractIntegrationTest;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+@AutoConfigureMockMvc
+class StatOverviewIT extends AbstractIntegrationTest {
+
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+
+    private final MockMvc mockMvc;
+    private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbcTemplate;
+    private final List<UUID> createdUserIds = new ArrayList<>();
+    private final List<UUID> createdRoleIds = new ArrayList<>();
+
+    @Autowired
+    StatOverviewIT(MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate) {
+        this.mockMvc = mockMvc;
+        this.objectMapper = objectMapper;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @AfterEach
+    void cleanupTestRecords() {
+        for (UUID userId : createdUserIds) {
+            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
+        }
+        createdUserIds.clear();
+        for (UUID roleId : createdRoleIds) {
+            jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?", roleId);
+        }
+        createdRoleIds.clear();
+    }
+
+    @Test
+    void overview_enforcesAuthAdminAccessAndStatViewPermissionMatrix() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/stats/overview"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(20001));
+
+        mockMvc.perform(get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, "Bearer forged-token"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(20006));
+
+        UUID normalUserId = registerUser("stat_norm_");
+        String normalToken = login(accountOf(normalUserId), "Pass123456");
+        mockMvc.perform(get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, bearer(normalToken)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(20007));
+
+        // 仅含 admin:access 但缺少 admin:stat:view 的角色返回 403 + 20003
+        UUID limitedRoleId = createRoleWithPermissions("ROLE_STAT_LIMITED_" + suffix(), List.of("admin:access"));
+        UUID limitedUserId = registerUser("stat_lim_");
+        bindRole(limitedUserId, limitedRoleId);
+        String limitedToken = login(accountOf(limitedUserId), "Pass123456");
+        mockMvc.perform(get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, bearer(limitedToken)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(20003));
+
+        // ROLE_MODERATOR 具备 admin:access 与 admin:stat:view，允许查看
+        UUID modUserId = registerUser("stat_mod_");
+        UUID modRoleId =
+                jdbcTemplate.queryForObject("SELECT id FROM sys_role WHERE code = 'ROLE_MODERATOR'", UUID.class);
+        bindRole(modUserId, modRoleId);
+        String modToken = login(accountOf(modUserId), "Pass123456");
+        mockMvc.perform(get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, bearer(modToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.dailyTrends.length()").value(7));
+    }
+
+    @Test
+    void overview_aggregatesRealtimeRegistrationsDeduplicatedDauSoftDeletesAndShanghaiBuckets() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+        OverviewSnapshot baseline = fetchOverview(adminToken);
+        LocalDate today = baseline.asOfDate();
+
+        assertEquals(7, baseline.dailyTrends().size());
+        assertEquals(today.minusDays(6), baseline.dailyTrends().getFirst().date());
+        assertEquals(today, baseline.dailyTrends().getLast().date());
+
+        // 1. 新注册用户实时计入总用户数与今日新增，但不直接增加今日 DAU
+        UUID todayUserId = registerUser("stat_today_");
+        OverviewSnapshot afterRegister = fetchOverview(adminToken);
+        assertEquals(baseline.totalUsers() + 1, afterRegister.totalUsers());
+        assertEquals(baseline.todayNewUsers() + 1, afterRegister.todayNewUsers());
+        assertEquals(baseline.todayDau(), afterRegister.todayDau());
+        assertEquals(
+                afterRegister.todayNewUsers(),
+                afterRegister.dailyTrends().getLast().newUsers());
+
+        // 2. 同日多次登录去重，仅使今日 DAU +1
+        String todayUsername = accountOf(todayUserId);
+        login(todayUsername, "Pass123456");
+        login(todayUsername, "Pass123456");
+        OverviewSnapshot afterLogin = fetchOverview(adminToken);
+        assertEquals(baseline.todayDau() + 1, afterLogin.todayDau());
+        assertEquals(afterLogin.todayDau(), afterLogin.dailyTrends().getLast().dau());
+
+        // 3. 软删用户不再计入总用户数与新增注册数
+        jdbcTemplate.update("UPDATE sys_user SET deleted_at = now() WHERE id = ?", todayUserId);
+        OverviewSnapshot afterSoftDelete = fetchOverview(adminToken);
+        assertEquals(baseline.totalUsers(), afterSoftDelete.totalUsers());
+        assertEquals(baseline.todayNewUsers(), afterSoftDelete.todayNewUsers());
+
+        // 4. 历史跨日窗口按 Asia/Shanghai 归日（含 00:15 +08:00 跨 UTC 零点边界）并排除 8 天前记录
+        LocalDate threeDaysAgo = today.minusDays(3);
+        LocalDate oneDayAgo = today.minusDays(1);
+        LocalDate eightDaysAgo = today.minusDays(8);
+
+        UUID historicalUserId = registerUser("stat_hist_");
+        Instant threeDaysAgoEarlyShanghai =
+                threeDaysAgo.atTime(0, 15).atZone(SHANGHAI).toInstant();
+        jdbcTemplate.update(
+                "UPDATE sys_user SET created_at = ? WHERE id = ?",
+                threeDaysAgoEarlyShanghai.atOffset(ZoneOffset.UTC),
+                historicalUserId);
+        insertActivityLog(historicalUserId, "LOGIN", threeDaysAgoEarlyShanghai);
+        insertActivityLog(
+                historicalUserId,
+                "POST_CREATE",
+                threeDaysAgo.atTime(23, 50).atZone(SHANGHAI).toInstant());
+        insertActivityLog(
+                historicalUserId,
+                "LOGIN",
+                oneDayAgo.atTime(23, 45).atZone(SHANGHAI).toInstant());
+
+        UUID outsideWindowUserId = registerUser("stat_old_");
+        Instant eightDaysAgoNoon = eightDaysAgo.atTime(12, 0).atZone(SHANGHAI).toInstant();
+        jdbcTemplate.update(
+                "UPDATE sys_user SET created_at = ? WHERE id = ?",
+                eightDaysAgoNoon.atOffset(ZoneOffset.UTC),
+                outsideWindowUserId);
+        insertActivityLog(outsideWindowUserId, "LOGIN", eightDaysAgoNoon);
+
+        OverviewSnapshot afterHistory = fetchOverview(adminToken);
+        assertEquals(baseline.totalUsers() + 2, afterHistory.totalUsers());
+        assertEquals(baseline.todayNewUsers(), afterHistory.todayNewUsers());
+
+        Map<LocalDate, DailyTrendPoint> baselineByDate = indexByDate(baseline.dailyTrends());
+        Map<LocalDate, DailyTrendPoint> actualByDate = indexByDate(afterHistory.dailyTrends());
+
+        assertEquals(
+                baselineByDate.get(threeDaysAgo).newUsers() + 1,
+                actualByDate.get(threeDaysAgo).newUsers());
+        assertEquals(
+                baselineByDate.get(threeDaysAgo).dau() + 1,
+                actualByDate.get(threeDaysAgo).dau());
+        assertEquals(
+                baselineByDate.get(oneDayAgo).dau() + 1,
+                actualByDate.get(oneDayAgo).dau());
+        assertEquals(7, afterHistory.dailyTrends().size());
+    }
+
+    private OverviewSnapshot fetchOverview(String token) throws Exception {
+        MvcResult result = mockMvc.perform(
+                        get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn();
+        JsonNode data =
+                objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
+        List<DailyTrendPoint> trends = new ArrayList<>();
+        for (JsonNode item : data.path("dailyTrends")) {
+            trends.add(new DailyTrendPoint(
+                    LocalDate.parse(item.path("date").asText()),
+                    item.path("newUsers").asLong(),
+                    item.path("dau").asLong()));
+        }
+        return new OverviewSnapshot(
+                data.path("totalUsers").asLong(),
+                data.path("todayNewUsers").asLong(),
+                data.path("todayDau").asLong(),
+                LocalDate.parse(data.path("asOfDate").asText()),
+                trends);
+    }
+
+    private UUID createRoleWithPermissions(String code, List<String> permissionCodes) {
+        UUID roleId = UuidV7Generator.generate();
+        jdbcTemplate.update(
+                "INSERT INTO sys_role (id, code, name, description, is_builtin) VALUES (?, ?, ?, ?, false)",
+                roleId,
+                code,
+                code,
+                "测试角色");
+        createdRoleIds.add(roleId);
+        for (String permCode : permissionCodes) {
+            UUID permId =
+                    jdbcTemplate.queryForObject("SELECT id FROM sys_permission WHERE code = ?", UUID.class, permCode);
+            jdbcTemplate.update(
+                    "INSERT INTO sys_role_permission (id, role_id, permission_id) VALUES (?, ?, ?)",
+                    UuidV7Generator.generate(),
+                    roleId,
+                    permId);
+        }
+        return roleId;
+    }
+
+    private void bindRole(UUID userId, UUID roleId) {
+        jdbcTemplate.update(
+                "INSERT INTO sys_user_role (id, user_id, role_id) VALUES (?, ?, ?)",
+                UuidV7Generator.generate(),
+                userId,
+                roleId);
+    }
+
+    private void insertActivityLog(UUID userId, String actionType, Instant createdAt) {
+        jdbcTemplate.update(
+                "INSERT INTO user_activity_logs (id, user_id, action_type, created_at) VALUES (?, ?, ?, ?)",
+                UuidV7Generator.generate(),
+                userId,
+                actionType,
+                createdAt.atOffset(ZoneOffset.UTC));
+    }
+
+    private UUID registerUser(String usernamePrefix) throws Exception {
+        String username = usernamePrefix + suffix();
+        String email = username + "@landfall.dev";
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("username", username, "email", email, "password", "Pass123456"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID userId = UUID.fromString(objectMapper
+                .readTree(result.getResponse().getContentAsString())
+                .at("/data/userId")
+                .asText());
+        createdUserIds.add(userId);
+        return userId;
+    }
+
+    private String login(String account, String password) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("account", account, "password", password))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper
+                .readTree(result.getResponse().getContentAsString())
+                .at("/data/token")
+                .asText();
+    }
+
+    private String accountOf(UUID userId) {
+        return jdbcTemplate.queryForObject("SELECT username FROM sys_user WHERE id = ?", String.class, userId);
+    }
+
+    private static Map<LocalDate, DailyTrendPoint> indexByDate(List<DailyTrendPoint> trends) {
+        Map<LocalDate, DailyTrendPoint> map = new HashMap<>();
+        for (DailyTrendPoint point : trends) {
+            map.put(point.date(), point);
+        }
+        return map;
+    }
+
+    private static String bearer(String token) {
+        return "Bearer " + token;
+    }
+
+    private static String suffix() {
+        return UuidV7Generator.generate().toString().replace("-", "").substring(24);
+    }
+
+    private record OverviewSnapshot(
+            long totalUsers,
+            long todayNewUsers,
+            long todayDau,
+            LocalDate asOfDate,
+            List<DailyTrendPoint> dailyTrends) {}
+
+    private record DailyTrendPoint(LocalDate date, long newUsers, long dau) {}
+}

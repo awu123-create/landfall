@@ -10,8 +10,10 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.module.auth.AuthContext;
 import com.landfall.module.auth.AuthenticatedUser;
 import com.landfall.module.auth.UserDirectory;
+import com.landfall.module.auth.UserRegistrationMetrics;
 import com.landfall.module.auth.UserSummary;
 import jakarta.annotation.PostConstruct;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -51,6 +53,20 @@ class AuthConfig {
                         SysUserEntity::getId,
                         user -> new UserSummary(
                                 user.getId(), user.getNickname(), user.getAvatarUrl(), user.getBio()))));
+    }
+
+    @Bean
+    UserRegistrationMetrics userRegistrationMetrics(SysUserMapper sysUserMapper) {
+        return new UserRegistrationMetrics(
+                sysUserMapper::countActiveUsers, (fromInclusive, toExclusive, zone) -> sysUserMapper
+                        .selectDailyRegistrations(
+                                fromInclusive.atOffset(ZoneOffset.UTC),
+                                toExclusive.atOffset(ZoneOffset.UTC),
+                                zone.getId())
+                        .stream()
+                        .collect(Collectors.toUnmodifiableMap(
+                                SysUserMapper.DailyRegistrationRow::statDate,
+                                SysUserMapper.DailyRegistrationRow::count)));
     }
 
     @PostConstruct

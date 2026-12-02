@@ -8,5 +8,10 @@ export const router = createRouter({
       name: "admin-home",
       component: () => import("@/views/AdminPlaceholderView.vue"),
     },
+    {
+      path: "/dashboard",
+      name: "admin-dashboard",
+      component: () => import("@/views/DashboardView.vue"),
+    },
   ],
 });
