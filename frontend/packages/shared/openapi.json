@@ -109,6 +109,60 @@
         ],
         "type": "object"
       },
+      "ApiResponsePageResultUserSummaryResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultUserSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseUserProfileResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UserProfileResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseVoid": {
         "properties": {
           "code": {
@@ -288,6 +342,42 @@
         ],
         "type": "object"
       },
+      "PageResultUserSummaryResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UserSummaryResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
       "RegisterReq": {
         "properties": {
           "email": {
@@ -320,6 +410,65 @@
           "password",
           "username"
         ],
+        "type": "object"
+      },
+      "UserProfileResp": {
+        "properties": {
+          "avatarUrl": {
+            "type": "string"
+          },
+          "bio": {
+            "type": "string"
+          },
+          "followerCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "following": {
+            "type": "boolean"
+          },
+          "followingCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mutualFollow": {
+            "type": "boolean"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "self": {
+            "type": "boolean"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UserSummaryResp": {
+        "properties": {
+          "avatarUrl": {
+            "type": "string"
+          },
+          "bio": {
+            "type": "string"
+          },
+          "following": {
+            "type": "boolean"
+          },
+          "mutualFollow": {
+            "type": "boolean"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
         "type": "object"
       }
     },
@@ -508,6 +657,138 @@
         ]
       }
     },
+    "/api/v1/public/users/{userId}/followers": {
+      "get": {
+        "operationId": "followers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultUserSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "粉丝分页列表（关注该用户的人）",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/public/users/{userId}/following": {
+      "get": {
+        "operationId": "following",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultUserSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "关注分页列表（该用户关注的人）",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/public/users/{userId}/profile": {
+      "get": {
+        "operationId": "profile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseUserProfileResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "公开个人主页聚合（游客可读，登录时叠加当前访问者关注状态）",
+        "tags": [
+          "social"
+        ]
+      }
+    },
     "/api/v1/users/{userId}/follow": {
       "delete": {
         "operationId": "unfollow",
@@ -589,6 +870,10 @@
     {
       "description": "公开健康检查",
       "name": "public-health"
+    },
+    {
+      "description": "社交关注关系与用户主页",
+      "name": "social"
     },
     {
       "description": "社交关注关系",
