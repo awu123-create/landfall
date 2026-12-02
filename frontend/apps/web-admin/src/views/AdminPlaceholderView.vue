@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { RefreshCw } from "@lucide/vue";
+import { BarChart3, RefreshCw } from "@lucide/vue";
 import { health, isApiError } from "@landfall/shared";
 import {
   Badge,
   Button,
+  buttonVariants,
   Card,
   CardContent,
   CardDescription,
@@ -13,6 +14,7 @@ import {
   Skeleton,
 } from "@landfall/ui";
 import { useQuery } from "@tanstack/vue-query";
+import { RouterLink } from "vue-router";
 
 const healthQuery = useQuery({
   queryKey: ["admin", "health"] as const,
@@ -57,7 +59,7 @@ function formatErrorMessage(error: unknown): string {
           {{ formatErrorMessage(healthQuery.error.value) }}
         </p>
       </CardContent>
-      <CardFooter>
+      <CardFooter class="flex flex-wrap items-center justify-between gap-2">
         <Button
           type="button"
           variant="outline"
@@ -67,6 +69,10 @@ function formatErrorMessage(error: unknown): string {
           <RefreshCw class="size-4" aria-hidden="true" />
           重新检测后端连通性
         </Button>
+        <RouterLink to="/dashboard" :class="buttonVariants({ variant: 'default' })">
+          <BarChart3 class="size-4" aria-hidden="true" />
+          进入活跃统计看板
+        </RouterLink>
       </CardFooter>
     </Card>
   </main>

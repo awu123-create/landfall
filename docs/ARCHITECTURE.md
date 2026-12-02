@@ -4,13 +4,13 @@
 
 ## 后端包结构与依赖方向
 
-后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`social` 两个业务模块与 `storage` 基础模块：
+后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`social`、`stat` 三个业务模块与 `storage` 基础模块：
 
 ```text
 com.landfall
 ├── LandfallApplication          # @SpringBootApplication + @ConfigurationPropertiesScan
 ├── common
-│   ├── activity                 # ActivityLog 记录器与实体（登录等活跃行为流水）
+│   ├── activity                 # ActivityLogRecorder（写入）与 ActivityLogQuery（按自然日聚合 DAU）
 │   ├── api                      # ApiResponse<T>、ErrorCode、BusinessException、PaginationProperties、PageQuery、PageResult<T>
 │   ├── exception                # GlobalExceptionHandler（@RestControllerAdvice）
 │   ├── id                       # UuidV7Generator（薄封装 uuid-creator 的 RFC 9562 单调 UUIDv7）
@@ -19,14 +19,16 @@ com.landfall
 │   ├── trace                    # TraceIdContext（公开入口）与 TraceIdFilter（package-private）
 │   └── web                      # PublicHealthController（GET /api/v1/public/health）与 HealthResp
 ├── module
-│   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserSummary
+│   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserRegistrationMetrics、UserSummary
 │   │   └── internal             # 注册/登录/OpaqueToken 会话/RBAC 实现与 sys_* 持久化映射
-│   └── social                   # 关注关系与用户主页（关注/取关写入 + 公开主页/列表读取）
-│       └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
+│   ├── social                   # 关注关系与用户主页（关注/取关写入 + 公开主页/列表读取）
+│   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
+│   └── stat                     # 管理后台活跃统计概览（总用户、今日新增、今日 DAU 与近 7 日趋势）
+│       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp
 └── storage                      # StorageAdapter 抽象与 LocalDiskStorageAdapter 实现
 ```
 
-单向依赖关系：`common.exception -> common.api -> common.trace`、`common.web -> common.api`；`common.id`、`common.persistence` 与 `common.openapi` 无内部横向依赖。业务模块通过 `AuthContext`（当前用户）与 `UserDirectory`（按 id 批量读取用户展示信息）访问身份数据，**不得直接依赖 `sys_user` 表或 auth 的 `.internal` 包**。
+单向依赖关系：`common.exception -> common.api -> common.trace`、`common.web -> common.api`；`common.id`、`common.persistence` 与 `common.openapi` 无内部横向依赖。业务模块通过 `AuthContext`（当前用户）、`UserDirectory`（按 id 批量读取用户展示信息）与 `UserRegistrationMetrics`（读取未软删用户总数与按自然日汇总的新增注册数）访问身份数据，通过 `ActivityLogQuery` 读取按自然日汇总的 DAU，**不得直接依赖 `sys_user` 表或 auth 的 `.internal` 包**。
 
 ## 请求追踪与异常处理链路
 
@@ -34,7 +36,7 @@ com.landfall
 flowchart LR
     Req["HTTP Request"] --> Filter["TraceIdFilter\n(Highest Precedence)"]
     Filter -->|"校验或生成 X-Trace-Id\n写 MDC / 响应头 / 请求属性"| Auth["Sa-Token 拦截器\n公开白名单 / 登录会话 / 权限注解"]
-    Auth --> Ctrl["Controller\n(auth / social)"]
+    Auth --> Ctrl["Controller\n(auth / social / stat)"]
     Ctrl -->|"正常"| Ok["200 ApiResponse(0, ok, data, traceId)"]
     Ctrl -->|"4xx BusinessException / 参数绑定校验"| Four["400/401/403/404/405 + 对应业务码\n不打 ERROR 日志"]
     Ctrl -->|"5xx BusinessException / 未预期异常"| Five["唯一一次 log.error（MDC 附 traceId）\n按错误码返回 5xx 脱敏响应（未知异常 500 + 10500）"]
@@ -85,6 +87,16 @@ GET /api/v1/public/users/{userId}/following   → ApiResponse<PageResult<UserSum
 - **分页契约**：统一经 `PaginationProperties.resolve` 归一化，`pageSize` 超过 `maxSize`（默认 100）静默钳位并在 `PageResult.pageSize` 回传实际值，`page < 1` 或 `pageSize < 1` 抛 `400` + `10400`。
 - **不存在或已软删用户**：主页与列表均返回 `404` + `50002`，与关注写入口径一致。
 
+## 管理后台活跃统计链路（stat）
+
+```text
+GET /api/v1/admin/stats/overview → ApiResponse<StatOverviewResp>
+```
+
+- **双层后台鉴权**：路由落在 `/api/v1/admin/**` 下，先由 `AuthConfig` 统一校验登录态与 `admin:access`（缺失返 `403` + `20007`），再由 `StatController` 的 `@SaCheckPermission("admin:stat:view")` 校验细粒度统计查看权限（缺失返 `403` + `20003`）。
+- **统计口径与跨模块隔离**：`StatQueryService` 统一按 `Asia/Shanghai` 自然日构造近 7 日左闭右开区间 `[today - 6d 00:00:00, today + 1d 00:00:00)`，通过 `UserRegistrationMetrics` 读取未软删有效用户总数（`deleted_at IS NULL`）与每日新增注册数，通过 `ActivityLogQuery` 读取 `user_activity_logs` 每日去重活跃用户数（`COUNT(DISTINCT user_id)`）；缺失日统一补 `0` 且按日期升序返回，`todayNewUsers` 与 `todayDau` 直接取自同一窗口当日槽位，保证指标卡与近 7 日趋势末日数值一致。
+- **后台看板挂载**：`frontend/apps/web-admin` 通过 `/dashboard` 路由挂载薄页面壳 `views/DashboardView.vue`，内部组合 `features/dashboard/`（`StatsDashboardPanel` + 按需注册的 ECharts 柱线组合图 + `@tanstack/vue-query` 消费 Orval 生成的 `statOverview`）。
+
 ## 前端四包工作区与契约同步链路
 
 前端源码位于 `frontend/`（`pnpm workspace`，要求 `Node >= 22`、`pnpm 12.23.0`），当前已落盘四包工程底座与契约生成流水线：
@@ -96,7 +108,7 @@ frontend/
 │   └── ui/       # Tailwind CSS v4 语义令牌（theme.css，纯本地系统字体）、cn() 与 9 个 shadcn-vue/reka-ui 基础原语
 └── apps/
     ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token）
-    └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token）
+    └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token，含 /dashboard 活跃统计看板）
 ```
 
 - **免容器 OpenAPI 契约导出与 Orval 转换**：`backend/src/test/java/com/landfall/common/openapi/OpenApiContractExportTest.java` 通过 ArchUnit 扫描生产 `@RestController` 并经 `SpringObjenesis` 零依赖实例化，免连 PostgreSQL/Redis 即可经 `make openapi-export` 写出键序稳定的 `frontend/packages/shared/openapi.json`；`frontend/packages/shared/orval-transformer.ts` 过滤 2xx（含 `206` Range）裸二进制媒体流响应端点并将 2xx 成功响应 `ApiResponse<T>` 解包为内层业务类型（`ApiResponseVoid` 转为 `void`），仅清理不再被引用的外壳 Schema，与 `frontend/packages/shared/src/http/mutator.ts` 运行期解包行为保持编译期/运行期一致。
