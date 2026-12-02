@@ -1,0 +1,165 @@
+import type { PageResultUserSummaryResp, UserProfileResp } from "@landfall/shared";
+import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
+import { createPinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Component } from "vue";
+import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
+import { FollowListPanel, ProfilePanel } from "../index";
+
+const { profileMock, followersMock, followingMock, followMock, unfollowMock } = vi.hoisted(() => ({
+  profileMock: vi.fn(),
+  followersMock: vi.fn(),
+  followingMock: vi.fn(),
+  followMock: vi.fn(),
+  unfollowMock: vi.fn(),
+}));
+
+vi.mock("@landfall/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@landfall/shared")>();
+  return {
+    ...actual,
+    profile: profileMock,
+    followers: followersMock,
+    following: followingMock,
+    follow: followMock,
+    unfollow: unfollowMock,
+  };
+});
+
+function createProfile(overrides: Partial<UserProfileResp> = {}): UserProfileResp {
+  return {
+    userId: "u-1",
+    nickname: "岛屿旅人",
+    bio: "记录生活",
+    followerCount: 1,
+    followingCount: 0,
+    following: false,
+    mutualFollow: false,
+    self: false,
+    ...overrides,
+  };
+}
+
+function createFollowList(): PageResultUserSummaryResp {
+  return {
+    items: [
+      {
+        userId: "019ac0d6-d400-7000-8000-000000000002",
+        nickname: "阿岚",
+        bio: "摄影与徒步",
+        following: false,
+        mutualFollow: false,
+      },
+      {
+        userId: "019ac0d6-d400-7000-8000-000000000003",
+        nickname: "星野",
+        bio: "夜跑爱好者",
+        following: true,
+        mutualFollow: true,
+      },
+    ],
+    page: 1,
+    pageSize: 2,
+    total: 3,
+    hasMore: true,
+  };
+}
+
+function renderView(component: Component, props: Record<string, unknown>) {
+  const pinia = createPinia();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const rendered = render(component, {
+    props,
+    global: { plugins: [pinia, [VueQueryPlugin, { queryClient }]] },
+  });
+  return { ...rendered, pinia, queryClient };
+}
+
+describe("social profile and follow interactions", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("opens the auth dialog instead of calling the API when a guest clicks 关注", async () => {
+    profileMock.mockResolvedValueOnce(createProfile());
+
+    const { getByRole, pinia } = renderView(ProfilePanel, { userId: "u-1" });
+    const followButton = await waitFor(() => getByRole("button", { name: "关注" }));
+
+    await fireEvent.click(followButton);
+
+    const authSession = useAuthSessionStore(pinia);
+    expect(authSession.isAuthDialogOpen).toBe(true);
+    expect(authSession.authNotice).toBe("登录后即可关注 TA");
+    expect(followMock).not.toHaveBeenCalled();
+  });
+
+  it("follows the user when logged in and flips the button to 互相关注 without refetching", async () => {
+    profileMock.mockResolvedValueOnce(createProfile());
+    followMock.mockResolvedValueOnce({ following: true, mutualFollow: true, followerCount: 2 });
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+
+    const { getByRole, findByRole, pinia } = renderView(ProfilePanel, { userId: "u-1" });
+    expect(useAuthSessionStore(pinia).token).toBe("tok-1");
+
+    const followButton = await waitFor(() => getByRole("button", { name: "关注" }));
+    await fireEvent.click(followButton);
+
+    await waitFor(() => {
+      expect(followMock).toHaveBeenCalledWith("u-1");
+    });
+
+    const mutualButton = await findByRole("button", { name: "互相关注" }, { timeout: 3000 });
+    expect(mutualButton).toBeTruthy();
+    expect(profileMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a disabled 本人主页 button on the viewer's own profile", async () => {
+    profileMock.mockResolvedValueOnce(createProfile({ self: true }));
+
+    const { getByRole } = renderView(ProfilePanel, { userId: "u-1" });
+    const selfButton = await waitFor(() => getByRole("button", { name: "本人主页" }));
+
+    expect(selfButton.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("renders follower rows and emits the next page when paginating", async () => {
+    followersMock.mockResolvedValueOnce(createFollowList());
+
+    const { findByText, getByRole, emitted } = renderView(FollowListPanel, {
+      userId: "u-1",
+      mode: "followers",
+      page: 1,
+    });
+
+    expect(await findByText("阿岚")).toBeTruthy();
+    expect(await findByText("星野")).toBeTruthy();
+    expect(followersMock).toHaveBeenCalledWith("u-1", { page: 1 });
+
+    await fireEvent.click(getByRole("button", { name: "下一页" }));
+
+    expect(emitted().changePage?.[0]).toEqual([2]);
+  });
+
+  it("switches between 粉丝 and 关注 lists by emitting the selected mode", async () => {
+    followersMock.mockResolvedValueOnce(createFollowList());
+
+    const { getByRole, emitted } = renderView(FollowListPanel, {
+      userId: "u-1",
+      mode: "followers",
+      page: 1,
+    });
+
+    await fireEvent.click(getByRole("button", { name: "查看关注列表" }));
+
+    expect(emitted().selectMode?.[0]).toEqual(["following"]);
+  });
+});

@@ -7,10 +7,16 @@
  */
 
 export interface UserSummaryResp {
+  /** 头像地址 */
   avatarUrl?: string;
-  bio?: string;
-  following?: boolean;
-  mutualFollow?: boolean;
-  nickname?: string;
-  userId?: string;
+  /** 个人简介 */
+  bio: string;
+  /** 当前访问者是否已关注该用户 */
+  following: boolean;
+  /** 是否与当前访问者互相关注 */
+  mutualFollow: boolean;
+  /** 昵称 */
+  nickname: string;
+  /** 用户主键 UUID */
+  userId: string;
 }
