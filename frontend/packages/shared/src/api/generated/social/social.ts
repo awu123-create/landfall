@@ -5,12 +5,56 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
-import type { FollowStateResp } from "../model";
+import type {
+  FollowStateResp,
+  FollowersParams,
+  FollowingParams,
+  PageResultUserSummaryResp,
+  UserProfileResp,
+} from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
+/**
+ * @summary 粉丝分页列表（关注该用户的人）
+ */
+export const followers = (
+  userId: string,
+  params?: FollowersParams,
+  options?: SecondParameter<typeof customInstance<PageResultUserSummaryResp>>,
+) => {
+  return customInstance<PageResultUserSummaryResp>(
+    { url: `/api/v1/public/users/${userId}/followers`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary 关注分页列表（该用户关注的人）
+ */
+export const following = (
+  userId: string,
+  params?: FollowingParams,
+  options?: SecondParameter<typeof customInstance<PageResultUserSummaryResp>>,
+) => {
+  return customInstance<PageResultUserSummaryResp>(
+    { url: `/api/v1/public/users/${userId}/following`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary 公开个人主页聚合（游客可读，登录时叠加当前访问者关注状态）
+ */
+export const profile = (
+  userId: string,
+  options?: SecondParameter<typeof customInstance<UserProfileResp>>,
+) => {
+  return customInstance<UserProfileResp>(
+    { url: `/api/v1/public/users/${userId}/profile`, method: "GET" },
+    options,
+  );
+};
 /**
  * @summary 取消关注用户
  */
@@ -40,5 +84,8 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
+export type FollowersResult = NonNullable<Awaited<ReturnType<typeof followers>>>;
+export type FollowingResult = NonNullable<Awaited<ReturnType<typeof following>>>;
+export type ProfileResult = NonNullable<Awaited<ReturnType<typeof profile>>>;
 export type UnfollowResult = NonNullable<Awaited<ReturnType<typeof unfollow>>>;
 export type FollowResult = NonNullable<Awaited<ReturnType<typeof follow>>>;
