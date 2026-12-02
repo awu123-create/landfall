@@ -1,34 +1,34 @@
 import { configureApiClient } from "@landfall/shared";
-import { VueQueryPlugin } from "@tanstack/vue-query";
+import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
+import { handleUnauthorizedAuthError } from "./features/auth";
 import { router } from "./router";
 import { useAuthSessionStore } from "./stores/auth-session";
 import "./styles/main.css";
 
 const app = createApp(App);
 const pinia = createPinia();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: false,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 app.use(pinia);
 
 const authSession = useAuthSessionStore(pinia);
 configureApiClient({
   getToken: () => authSession.token,
-  onUnauthorized: () => {
-    authSession.clearSession();
+  onUnauthorized: (error) => {
+    handleUnauthorizedAuthError(error, authSession, queryClient);
   },
 });
 
-app.use(VueQueryPlugin, {
-  queryClientConfig: {
-    defaultOptions: {
-      queries: {
-        retry: false,
-        refetchOnWindowFocus: false,
-      },
-    },
-  },
-});
+app.use(VueQueryPlugin, { queryClient });
 app.use(router);
 app.mount("#app");

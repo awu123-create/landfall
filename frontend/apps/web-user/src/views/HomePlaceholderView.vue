@@ -13,6 +13,7 @@ import {
   Skeleton,
 } from "@landfall/ui";
 import { useQuery } from "@tanstack/vue-query";
+import { AuthAccountMenu } from "@/features/auth";
 
 const healthQuery = useQuery({
   queryKey: ["public", "health"] as const,
@@ -47,7 +48,10 @@ function formatErrorMessage(error: unknown): string {
           Vue 3 + Vue Query + Pinia + Tailwind v4 + @landfall/ui + @landfall/shared 已就绪
         </CardDescription>
       </CardHeader>
-      <CardContent class="space-y-3 text-sm">
+      <CardContent class="space-y-4 text-sm">
+        <div class="rounded-lg border border-border bg-muted/30 p-3">
+          <AuthAccountMenu />
+        </div>
         <Skeleton v-if="healthQuery.isPending.value" class="h-10 w-full" />
         <p v-else-if="healthQuery.isSuccess.value" class="text-muted-foreground">
           已通过生成客户端连通 <code class="font-mono">/api/v1/public/health</code>（服务端时间：
