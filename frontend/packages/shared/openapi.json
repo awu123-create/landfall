@@ -328,16 +328,24 @@
       "FollowStateResp": {
         "properties": {
           "followerCount": {
+            "description": "目标用户的粉丝数",
             "format": "int64",
             "type": "integer"
           },
           "following": {
+            "description": "当前访问者是否已关注目标用户",
             "type": "boolean"
           },
           "mutualFollow": {
+            "description": "双方是否构成互相关注",
             "type": "boolean"
           }
         },
+        "required": [
+          "followerCount",
+          "following",
+          "mutualFollow"
+        ],
         "type": "object"
       },
       "HealthResp": {
@@ -506,60 +514,92 @@
       "UserProfileResp": {
         "properties": {
           "avatarUrl": {
+            "description": "头像地址",
             "type": "string"
           },
           "bio": {
+            "description": "个人简介",
             "type": "string"
           },
           "followerCount": {
+            "description": "粉丝数",
             "format": "int64",
             "type": "integer"
           },
           "following": {
+            "description": "当前访问者是否已关注该用户",
             "type": "boolean"
           },
           "followingCount": {
+            "description": "关注数",
             "format": "int64",
             "type": "integer"
           },
           "mutualFollow": {
+            "description": "是否与当前访问者互相关注",
             "type": "boolean"
           },
           "nickname": {
+            "description": "昵称",
             "type": "string"
           },
           "self": {
+            "description": "是否访问的是自己的主页",
             "type": "boolean"
           },
           "userId": {
+            "description": "用户主键 UUID",
             "format": "uuid",
             "type": "string"
           }
         },
+        "required": [
+          "bio",
+          "followerCount",
+          "following",
+          "followingCount",
+          "mutualFollow",
+          "nickname",
+          "self",
+          "userId"
+        ],
         "type": "object"
       },
       "UserSummaryResp": {
         "properties": {
           "avatarUrl": {
+            "description": "头像地址",
             "type": "string"
           },
           "bio": {
+            "description": "个人简介",
             "type": "string"
           },
           "following": {
+            "description": "当前访问者是否已关注该用户",
             "type": "boolean"
           },
           "mutualFollow": {
+            "description": "是否与当前访问者互相关注",
             "type": "boolean"
           },
           "nickname": {
+            "description": "昵称",
             "type": "string"
           },
           "userId": {
+            "description": "用户主键 UUID",
             "format": "uuid",
             "type": "string"
           }
         },
+        "required": [
+          "bio",
+          "following",
+          "mutualFollow",
+          "nickname",
+          "userId"
+        ],
         "type": "object"
       }
     },
