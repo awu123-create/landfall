@@ -21,8 +21,8 @@ com.landfall
 ├── module
 │   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserSummary
 │   │   └── internal             # 注册/登录/OpaqueToken 会话/RBAC 实现与 sys_* 持久化映射
-│   └── social                   # 关注关系与主页（当前落盘关注/取关写入链路）
-│       └── internal             # FollowController、FollowService、UserFollowMapper、UserFollowEntity
+│   └── social                   # 关注关系与用户主页（关注/取关写入 + 公开主页/列表读取）
+│       └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
 └── storage                      # StorageAdapter 抽象与 LocalDiskStorageAdapter 实现
 ```
 
@@ -70,6 +70,20 @@ sequenceDiagram
 
 - 表结构见迁移 [V002__social_init_follows.sql](../backend/src/main/resources/db/migration/V002__social_init_follows.sql)：单向 `Follow` 记录，**不设 `is_mutual` 冗余列**，双向记录同时存在才构成 `MutualFollow`（见 [GLOSSARY.md](../GLOSSARY.md)）。
 - 关注/取关均为幂等写：唯一约束拦截重复关注，DELETE 对不存在的关系同样返回成功状态。
+
+## 公开主页与关注/粉丝列表读取链路（social）
+
+```text
+GET /api/v1/public/users/{userId}/profile     → ApiResponse<UserProfileResp>
+GET /api/v1/public/users/{userId}/followers   → ApiResponse<PageResult<UserSummaryResp>>?page&pageSize
+GET /api/v1/public/users/{userId}/following   → ApiResponse<PageResult<UserSummaryResp>>?page&pageSize
+```
+
+- **游客可读**：三条路由挂在 `/api/v1/public/**` 白名单下；携带有效 `OpaqueToken` 时由 Sa-Token 注入当前用户上下文，此时叠加 `following`、`mutualFollow` 与 `self`，游客三者恒为 `false`。
+- **计数口径**：`followerCount` 为 `COUNT(followee_id = userId)`、`followingCount` 为 `COUNT(follower_id = userId)`，与列表 `PageResult.total` 同源，保证主页数字与列表条数一致。
+- **固定 SQL 数（无 N+1）**：列表先按 `(created_at DESC, id DESC)` 取一页关注关系 id，再分别批量读取用户展示信息（`UserDirectory.findAllByIds`）、访问者已关注集合与访问者粉丝集合；单次请求 SQL 数量固定，不随行数增长。
+- **分页契约**：统一经 `PaginationProperties.resolve` 归一化，`pageSize` 超过 `maxSize`（默认 100）静默钳位并在 `PageResult.pageSize` 回传实际值，`page < 1` 或 `pageSize < 1` 抛 `400` + `10400`。
+- **不存在或已软删用户**：主页与列表均返回 `404` + `50002`，与关注写入口径一致。
 
 ## 前端四包工作区与契约同步链路
 
