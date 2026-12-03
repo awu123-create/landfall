@@ -50,6 +50,8 @@ if ([string]::IsNullOrWhiteSpace($DatabaseUrl)) {
 $ComposeUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { "landfall" }
 $ComposeDb = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { "landfall" }
 $env:PGCLIENTENCODING = "UTF8"
+# Windows PowerShell 5.1 默认用 ASCII 管道给原生命令，中文注释会被破坏；显式改为 UTF-8（无 BOM）。
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 function Write-Log([string]$Message) { Write-Host "[seed] $Message" }
 function Write-Fail([string]$Message, [int]$Code = 2) {
@@ -86,7 +88,17 @@ function Test-Table([string]$Table) {
 }
 
 function Invoke-RunFile([string]$Path) {
-    Invoke-Psql @("-f", $Path)
+    if ($ViaDocker) {
+        # 容器内看不到宿主机路径，必须把文件内容通过 stdin 管道送进去（-f - 表示读 stdin）
+        $composeFile = Join-Path $RepoRoot "docker-compose.yml"
+        Get-Content -LiteralPath $Path -Raw -Encoding utf8 |
+            & docker compose -f $composeFile exec -T -e PGCLIENTENCODING=UTF8 $ComposeDbService `
+                psql -v ON_ERROR_STOP=1 -f - -U $ComposeUser -d $ComposeDb
+        if ($LASTEXITCODE -ne 0) { Write-Fail "psql 执行失败（退出码 $LASTEXITCODE）：$Path" }
+    }
+    else {
+        Invoke-Psql @("-f", $Path)
+    }
 }
 
 if ($DryRun) {

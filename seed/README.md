@@ -102,6 +102,10 @@ pwsh -File scripts/seed.ps1
 | `--dry-run` / `-DryRun` | 只检查依赖与文件，不连库 |
 | `--psql <路径>` / `-PsqlPath` | 指定 psql 可执行文件 |
 
+> Windows 上若提示 `running scripts is disabled`，用
+> `powershell -ExecutionPolicy Bypass -File scripts\seed.ps1` 运行；
+> `-ViaDocker` 会把 SQL 经 stdin 送进容器（`psql -f -`），不需要把仓库目录挂载进容器。
+
 ## 图片落位与读取方式
 
 `03_media.sql` 中 `media_assets.raw_url` 写的是存储根目录下的相对路径（`/images/post-XX.jpg`），

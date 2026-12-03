@@ -66,6 +66,17 @@ run_sql() {
     fi
 }
 
+run_sql_file() {
+    local path="$1"
+    if [[ "${VIA_DOCKER}" -eq 1 ]]; then
+        # 容器内看不到宿主机路径，必须把文件内容通过 stdin 送进去（-f - 表示读 stdin）
+        docker compose -f "${ROOT_DIR}/docker-compose.yml" exec -T -e PGCLIENTENCODING=UTF8 "${COMPOSE_DB_SERVICE}" \
+            psql -v ON_ERROR_STOP=1 -f - -U "${COMPOSE_DB_USER}" -d "${COMPOSE_DB_NAME}" <"${path}"
+    else
+        PGCLIENTENCODING=UTF8 "${PSQL_BIN}" -v ON_ERROR_STOP=1 "${DATABASE_URL}" -f "${path}"
+    fi
+}
+
 query_scalar() {
     if [[ "${VIA_DOCKER}" -eq 1 ]]; then
         docker compose -f "${ROOT_DIR}/docker-compose.yml" exec -T -e PGCLIENTENCODING=UTF8 "${COMPOSE_DB_SERVICE}" \
@@ -106,7 +117,7 @@ done
 if [[ "${RESET}" -eq 1 ]]; then
     log "步骤 0/5：清理旧种子数据（固定 UUID 前缀 ${SEED_PREFIX}）"
     if [[ "${DRY_RUN}" -eq 0 ]]; then
-        run_sql -f "${ROOT_DIR}/seed/00_reset.sql"
+        run_sql_file "${ROOT_DIR}/seed/00_reset.sql"
     fi
 else
     log "跳过重置（--no-reset）"
@@ -115,13 +126,13 @@ fi
 # ---------- 2. 账号 ----------
 log "步骤 1/5：灌入 3 个演示账号、角色绑定、互关关系与活跃流水"
 if [[ "${DRY_RUN}" -eq 0 ]]; then
-    run_sql -f "${ROOT_DIR}/seed/01_accounts.sql"
+    run_sql_file "${ROOT_DIR}/seed/01_accounts.sql"
 fi
 
 # ---------- 3. 作品 ----------
 log "步骤 2/5：灌入 8 个标签、18 条作品与 24 条作品-标签关联"
 if [[ "${DRY_RUN}" -eq 0 ]]; then
-    if ! run_sql -f "${ROOT_DIR}/seed/02_posts.sql"; then
+    if ! run_sql_file "${ROOT_DIR}/seed/02_posts.sql"; then
         fail "作品层灌入失败：请确认包 2 的 V003（PR #44）已合入且 posts 列与 V003 一致（post_type，无 cover/计数列）。"
     fi
 fi
@@ -129,7 +140,7 @@ fi
 # ---------- 4. 媒体 ----------
 log "步骤 3/5：灌入 14 条 media_assets（图片由 /api/v1/public/media/{assetId}/raw 读取）"
 if [[ "${DRY_RUN}" -eq 0 ]]; then
-    if ! run_sql -f "${ROOT_DIR}/seed/03_media.sql"; then
+    if ! run_sql_file "${ROOT_DIR}/seed/03_media.sql"; then
         fail "媒体层灌入失败：请确认包 2 的 V003（PR #44）已合入且 media_assets 列与 V003 一致。"
     fi
 fi
