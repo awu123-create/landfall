@@ -1,3 +1,4 @@
 @import "tailwindcss";
 @import "@landfall/ui/theme.css";
+@import "./theme.css";
 @source "../../../../packages/ui/src";

@@ -1,0 +1,32 @@
+/* 用户端社区主题令牌
+ *
+ * 在 @landfall/ui 的中性底座之上，只覆盖「见屿」用户端需要的那几组变量：
+ * 品牌主色、卡片圆角、卡片阴影。业务组件引用语义类（bg-primary / rounded-card），
+ * 不直接写色值，保证管理后台与用户端可以各自换肤而互不影响。
+ *
+ * 断点沿用 Tailwind v4 默认阶梯：sm 640 / md 768 / lg 1024 / xl 1280 / 2xl 1536。
+ * 用户端导航壳的分界点是 lg：≥1024 用左侧导航栏，<1024 用底部标签栏。
+ */
+
+:root {
+  /* 品牌主色接管 shadcn 的 primary，使按钮、焦点环、选中态统一呈现社区色 */
+  --primary: oklch(0.58 0.19 22);
+  --primary-foreground: oklch(0.99 0 0);
+  --ring: oklch(0.58 0.19 22 / 55%);
+}
+
+@theme {
+  /* 主色族的浅色变体，用于导航选中态底色与标签底色 */
+  --color-brand: oklch(0.58 0.19 22);
+  --color-brand-foreground: oklch(0.99 0 0);
+  --color-brand-soft: oklch(0.97 0.025 22);
+
+  /* 卡片圆角与阴影：与首页瀑布流原型定稿的 14px 圆角一致 */
+  --radius-card: 0.875rem;
+  --shadow-card: 0 1px 2px oklch(0.2 0 0 / 6%), 0 6px 16px oklch(0.2 0 0 / 6%);
+  --shadow-card-hover: 0 6px 22px oklch(0.2 0 0 / 12%);
+
+  /* 导航壳尺寸：左侧栏宽与底部标签栏高 */
+  --spacing-rail: 13.5rem;
+  --spacing-tabbar: 3.5rem;
+}
