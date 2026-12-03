@@ -104,10 +104,11 @@ python tests/smoke/smoke.py --json docs/testing/artifacts/smoke-$(date +%Y%m%d-%
 | 注册 / 登录 / 退出 / 会话恢复 | 可演示 | 真实接口（auth） |
 | 发现首页（4 列 / 2 列、三形态卡片、三态） | 可演示（**图片依赖公网**） | 数据来自 `features/feed/mock-posts.ts` |
 | 作品详情（单栏、三态、互动挂载点） | 可演示（mock） | `/posts/:postId` |
+| 我的作品（`/my-posts`） | 可演示（mock） | #48 已落盘：6 条 mock 作品，含「已下架」「仅自己可见」标签；编辑按钮待包 2 |
 | 个人主页 / 粉丝 / 关注列表 | 可演示 | 真实 social 接口 + 种子数据 |
 | 关注 / 取关 | 可演示 | `POST/DELETE /api/v1/users/{id}/follow` |
 | 后台 `/dashboard` | 部分可演示 | 看板已落盘；**无登录页与路由守卫**（包 6） |
-| 发布作品 | 不可演示 | `/publish` 与 `POST /api/v1/posts`（PR #44）未合入 |
+| 发布作品 / 我的作品编辑 | 不可演示 | `/publish` 与 `POST /api/v1/posts`（PR #44）未合入；编辑页未落盘 |
 | 点赞 / 收藏 / 评论 / 评分 | 不可演示 | PR #40 未合入 |
 | 检索 | 不可演示 | #25 未启动 |
 
