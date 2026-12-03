@@ -58,5 +58,5 @@ python tests/smoke/smoke.py --username seed_haiyan --password 'Seed@12345'  # pr
 
 ## 与周四冻结 / 周五彩排的关系
 
-执行顺序与门禁清单见 [`docs/testing/sprint-01-freeze-and-rehearsal.md`](../../docs/testing/sprint-01-freeze-and-rehearsal.md)：
+执行顺序与门禁清单见 `docs/testing/sprint-01-freeze-and-rehearsal.md`（该文档由独立的 docs PR 合入，此处不写相对链接，避免单 PR 合并时链接失效）：
 周四中午跑一次（允许 SKIP），冻结后以 `--strict` 跑一次（不允许 SKIP），报告作为周五演示的留档证据。
