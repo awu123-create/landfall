@@ -65,6 +65,24 @@ export function useMyPostsQuery() {
   });
 }
 
+/** 某个作者的作品（个人主页作品区）。 */
+export function useAuthorPostsQuery(authorId: MaybeRefOrGetter<string>) {
+  return useQuery<PostCardItem[]>({
+    queryKey: computed(
+      () => [...feedKeys.lists(), { authorId: toValue(authorId), sort: "LATEST" }] as const,
+    ),
+    queryFn: async () => {
+      const page = await listFeed({
+        authorId: toValue(authorId),
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+      });
+      return toCardItems(page.items);
+    },
+    enabled: computed(() => Boolean(toValue(authorId))),
+  });
+}
+
 /** 多维检索。 */
 export function useSearchQuery(
   criteria: MaybeRefOrGetter<PostSearchCriteria>,

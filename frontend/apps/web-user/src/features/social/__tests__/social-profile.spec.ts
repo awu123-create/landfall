@@ -1,22 +1,31 @@
+import { ApiError } from "@landfall/shared";
 import type { AuthUserResp, PageResultUserSummaryResp, UserProfileResp } from "@landfall/shared";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { createPinia } from "pinia";
+import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { FollowButton, FollowListPanel, ProfilePanel } from "../index";
 
-const { profileMock, followersMock, followingMock, followMock, unfollowMock, meMock } = vi.hoisted(
-  () => ({
-    profileMock: vi.fn(),
-    followersMock: vi.fn(),
-    followingMock: vi.fn(),
-    followMock: vi.fn(),
-    unfollowMock: vi.fn(),
-    meMock: vi.fn(),
-  }),
-);
+const {
+  profileMock,
+  followersMock,
+  followingMock,
+  followMock,
+  unfollowMock,
+  meMock,
+  listFeedMock,
+} = vi.hoisted(() => ({
+  profileMock: vi.fn(),
+  followersMock: vi.fn(),
+  followingMock: vi.fn(),
+  followMock: vi.fn(),
+  unfollowMock: vi.fn(),
+  meMock: vi.fn(),
+  listFeedMock: vi.fn(),
+}));
 
 vi.mock("@landfall/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@landfall/shared")>();
@@ -28,8 +37,13 @@ vi.mock("@landfall/shared", async (importOriginal) => {
     follow: followMock,
     unfollow: unfollowMock,
     me: meMock,
+    listFeed: listFeedMock,
   };
 });
+
+function emptyFeedPage() {
+  return { items: [], page: 1, pageSize: 24, total: 0, hasMore: false };
+}
 
 function createAuthUser(overrides: Partial<AuthUserResp> = {}): AuthUserResp {
   return {
@@ -84,22 +98,38 @@ function createFollowList(): PageResultUserSummaryResp {
   };
 }
 
+function createTestRouter() {
+  const Stub = { template: "<div />" };
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/", component: Stub },
+      { path: "/u/:userId", component: Stub },
+      { path: "/u/:userId/followers", component: Stub },
+      { path: "/posts/:postId", component: Stub },
+      { path: "/my-posts", component: Stub },
+    ],
+  });
+}
+
 function renderView(component: Component, props: Record<string, unknown>) {
   const pinia = createPinia();
+  const router = createTestRouter();
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const rendered = render(component, {
     props,
-    global: { plugins: [pinia, [VueQueryPlugin, { queryClient }]] },
+    global: { plugins: [pinia, router, [VueQueryPlugin, { queryClient }]] },
   });
-  return { ...rendered, pinia, queryClient };
+  return { ...rendered, pinia, queryClient, router };
 }
 
 describe("social profile and follow interactions", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
+    listFeedMock.mockResolvedValue(emptyFeedPage());
   });
 
   afterEach(() => {
@@ -221,5 +251,55 @@ describe("social profile and follow interactions", () => {
 
     const selfButton = await waitFor(() => getByRole("button", { name: "本人主页" }));
     expect(selfButton.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("renders the author's works and the manage link on the viewer's own profile", async () => {
+    profileMock.mockResolvedValueOnce(createProfile({ self: true }));
+    listFeedMock.mockResolvedValueOnce({
+      items: [
+        {
+          postId: "p-1",
+          title: "海边的一天",
+          coverUrl: undefined,
+          contentType: "TEXT",
+          author: { userId: "u-1", nickname: "岛屿旅人", avatarUrl: undefined },
+          tags: [],
+          createdAt: "2026-12-03T00:00:00Z",
+          stats: {
+            likeCount: 0,
+            collectCount: 0,
+            commentCount: 0,
+            ratingCount: 0,
+            ratingAvg: 0,
+          },
+        },
+      ],
+      page: 1,
+      pageSize: 24,
+      total: 1,
+      hasMore: false,
+    });
+
+    const { findByText, getByRole } = renderView(ProfilePanel, { userId: "u-1" });
+
+    expect(await findByText("海边的一天")).toBeTruthy();
+    const manageLink = getByRole("link", { name: "管理我的作品" });
+    expect(manageLink.getAttribute("href")).toBe("/my-posts");
+    expect(listFeedMock).toHaveBeenCalledWith({ authorId: "u-1", page: 1, pageSize: 24 });
+  });
+
+  it("shows a retry button when the profile fails and refetches on click", async () => {
+    profileMock.mockRejectedValueOnce(
+      new ApiError({ code: 50002, message: "该用户不存在或已停用", httpStatus: 404 }),
+    );
+    profileMock.mockResolvedValueOnce(createProfile());
+
+    const { findByText, getByRole } = renderView(ProfilePanel, { userId: "u-1" });
+
+    expect(await findByText("该用户不存在或已停用")).toBeTruthy();
+    await fireEvent.click(getByRole("button", { name: "重新加载" }));
+
+    expect(await findByText("岛屿旅人")).toBeTruthy();
+    expect(profileMock).toHaveBeenCalledTimes(2);
   });
 });
