@@ -217,6 +217,33 @@
         ],
         "type": "object"
       },
+      "ApiResponsePostInteractionStateResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostInteractionStateResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePostResp": {
         "properties": {
           "code": {
@@ -786,6 +813,35 @@
           "stats",
           "tags",
           "title"
+        ],
+        "type": "object"
+      },
+      "PostInteractionStateResp": {
+        "properties": {
+          "collectCount": {
+            "description": "作品收藏总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "collected": {
+            "description": "当前访问者是否已收藏该作品",
+            "type": "boolean"
+          },
+          "likeCount": {
+            "description": "作品点赞总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "liked": {
+            "description": "当前访问者是否已点赞该作品",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "collectCount",
+          "collected",
+          "likeCount",
+          "liked"
         ],
         "type": "object"
       },
@@ -1416,6 +1472,150 @@
         ]
       }
     },
+    "/api/v1/posts/{postId}/collects": {
+      "delete": {
+        "operationId": "uncollect",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostInteractionStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消收藏（幂等，未收藏时同样返回成功）",
+        "tags": [
+          "interaction"
+        ]
+      },
+      "post": {
+        "operationId": "collect",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostInteractionStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "收藏作品（幂等，重复收藏不重复计数）",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
+    "/api/v1/posts/{postId}/likes": {
+      "delete": {
+        "operationId": "unlike",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostInteractionStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消点赞（幂等，未点赞时同样返回成功）",
+        "tags": [
+          "interaction"
+        ]
+      },
+      "post": {
+        "operationId": "like",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostInteractionStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "点赞作品（幂等，重复点赞不重复计数）",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
     "/api/v1/public/health": {
       "get": {
         "operationId": "health",
@@ -1670,6 +1870,38 @@
         ]
       }
     },
+    "/api/v1/public/posts/{postId}/interaction": {
+      "get": {
+        "operationId": "interactionState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostInteractionStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "查询作品互动状态（游客可读，登录时叠加当前访问者点赞/收藏态）",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
     "/api/v1/public/users/{userId}/followers": {
       "get": {
         "operationId": "followers",
@@ -1879,6 +2111,10 @@
     {
       "description": "前台认证与会话管理",
       "name": "auth"
+    },
+    {
+      "description": "作品点赞与收藏",
+      "name": "interaction"
     },
     {
       "description": "媒体文件读取",

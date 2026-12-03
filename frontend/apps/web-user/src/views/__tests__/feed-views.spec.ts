@@ -15,12 +15,15 @@ vi.mock("@/features/auth", () => ({
 }));
 
 // 页面已切到真实接口，测试用桩替换生成的请求函数，避免 happy-dom 发包。
-const { listFeedMock, getDetailMock, searchMock, listMineMock } = vi.hoisted(() => ({
-  listFeedMock: vi.fn(),
-  getDetailMock: vi.fn(),
-  searchMock: vi.fn(),
-  listMineMock: vi.fn(),
-}));
+const { listFeedMock, getDetailMock, searchMock, listMineMock, interactionStateMock } = vi.hoisted(
+  () => ({
+    listFeedMock: vi.fn(),
+    getDetailMock: vi.fn(),
+    searchMock: vi.fn(),
+    listMineMock: vi.fn(),
+    interactionStateMock: vi.fn(),
+  }),
+);
 
 vi.mock("@landfall/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@landfall/shared")>();
@@ -30,6 +33,7 @@ vi.mock("@landfall/shared", async (importOriginal) => {
     getDetail: getDetailMock,
     search: searchMock,
     listMine: listMineMock,
+    interactionState: interactionStateMock,
   };
 });
 
@@ -72,6 +76,12 @@ function apiPage(count: number) {
 beforeEach(() => {
   // 页面测试走真接口分支（用桩替换请求函数），关掉演示数据开关。
   vi.stubEnv("VITE_USE_MOCK_FEED", "false");
+  interactionStateMock.mockResolvedValue({
+    liked: false,
+    likeCount: 0,
+    collected: false,
+    collectCount: 0,
+  });
   listFeedMock.mockResolvedValue(apiPage(10));
   searchMock.mockResolvedValue(apiPage(1));
   getDetailMock.mockResolvedValue({
