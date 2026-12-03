@@ -24,7 +24,7 @@ export const router = createRouter({
       component: () => import("@/views/MyPostsView.vue"),
     },
     {
-      // 「我的作品」入口：按设计跳个人主页，未登录拉登录框
+      // 「我的」入口：按设计跳个人主页，未登录拉登录框
       path: "/me",
       name: "me",
       component: () => import("@/views/MyPageRedirectView.vue"),

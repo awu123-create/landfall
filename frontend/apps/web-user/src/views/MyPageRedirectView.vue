@@ -6,7 +6,7 @@ import { useCurrentUserQuery } from "@/features/auth";
 import { useAuthSessionStore } from "@/stores/auth-session";
 
 /**
- * 「我的作品」入口的中转页。
+ * 「我的」入口的中转页。
  *
  * <p>按设计，个人作品展示在**个人主页**上（主页头 + 作品网格），因此本页不做独立列表，
  * 只负责把访问者带到自己的 `/u/:userId`；未登录时拉起登录框并回首页。
