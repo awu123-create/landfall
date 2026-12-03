@@ -41,7 +41,7 @@ describe("AppShell", () => {
     expect(rail).toBeTruthy();
 
     // 左侧栏与底部栏各渲染一份，因此每个标签出现两次
-    for (const label of ["发现", "关注", "发布", "我的作品"]) {
+    for (const label of ["发现", "关注", "发布", "我的"]) {
       expect(getAllByText(label)).toHaveLength(2);
     }
   });
