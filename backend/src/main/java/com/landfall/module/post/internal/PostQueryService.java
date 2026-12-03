@@ -5,6 +5,7 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.module.post.PostAccessPolicy;
+import com.landfall.module.social.MutualFollowDirectory;
 import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.PreparedStatement;
@@ -31,8 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>可见性口径与 {@link PostAccessPolicy#canView} 保持一致：本类只负责把它翻译成 SQL 谓词，
  * 判定语义仍以策略类为准，两者由 {@code PostReadIT#visibilityPolicyAndSqlAgree} 对拍防漂移。
  *
- * <p>本周的可见性边界（安全默认）：公开流只出 {@code PUBLIC} 与作者本人的作品；
- * 他人的 {@code FRIENDS} 作品一律不出现在公开列表与详情。互关查询门面（#56）就绪后放开。
+ * <p>可见性边界：公开流出 {@code PUBLIC}、作者本人的作品，以及访问者与作者**互相关注**时的
+ * {@code FRIENDS} 作品；互关判定统一走包 5 的 {@link MutualFollowDirectory} 门面，不跨模块读
+ * {@code user_follows}。
  */
 @Service
 public class PostQueryService {
@@ -40,12 +42,22 @@ public class PostQueryService {
     private static final ZoneId ASIA_SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     /**
-     * 公开可见性谓词。
+     * 公开可见性谓词模板（{@code %s} 为互关作者 UUID 数组字面量）。
      *
      * <p>{@code ?::uuid} 为当前访问者；游客传 {@code null}，此时 {@code p.author_id = NULL} 恒为假，
-     * 等价于「只看 PUBLIC」。FRIENDS 分支待互关门面就绪后在此追加。
+     * 等价于「只看 PUBLIC」。FRIENDS 分支只在访问者与作者互关时放行，互关集合为空时
+     * {@code ANY(ARRAY[]::uuid[])} 恒为假。
      */
-    private static final String VISIBILITY_PREDICATE = "(p.visibility = 'PUBLIC' OR p.author_id = ?::uuid)";
+    private static final String VISIBILITY_PREDICATE =
+            """
+            (p.visibility = 'PUBLIC'
+             OR p.author_id = ?::uuid
+             OR (p.visibility = 'FRIENDS' AND p.author_id = ANY(%s)))
+            """;
+
+    /** 互关候选作者来源：只取「仅好友可见且已发布」作品的作者，避免对全表求互关。 */
+    private static final String FRIEND_CANDIDATE_AUTHORS_SQL =
+            "SELECT DISTINCT author_id FROM posts WHERE visibility = 'FRIENDS' AND status = 'PUBLISHED'";
 
     private static final String TOP_RATED_MIN_RATINGS = "p.rating_count >= 3";
 
@@ -107,17 +119,20 @@ public class PostQueryService {
 
     private final JdbcTemplate jdbcTemplate;
     private final PostAccessPolicy postAccessPolicy;
+    private final MutualFollowDirectory mutualFollowDirectory;
 
-    PostQueryService(JdbcTemplate jdbcTemplate, PostAccessPolicy postAccessPolicy) {
+    PostQueryService(
+            JdbcTemplate jdbcTemplate, PostAccessPolicy postAccessPolicy, MutualFollowDirectory mutualFollowDirectory) {
         this.jdbcTemplate = jdbcTemplate;
         this.postAccessPolicy = postAccessPolicy;
+        this.mutualFollowDirectory = mutualFollowDirectory;
     }
 
     /** 发现流分页。 */
     @Transactional(readOnly = true)
     public PageResult<PostSummaryResp> listFeed(UUID viewerId, PageQuery pageQuery, PostSort sort) {
         String viewer = toViewerParam(viewerId);
-        String baseWhere = "p.status = 'PUBLISHED' AND " + VISIBILITY_PREDICATE;
+        String baseWhere = "p.status = 'PUBLISHED' AND " + visibilityPredicate(viewerId);
         // 游客时 viewer 为 null，List.of 不接受 null，必须用允许 null 元素的单元素列表。
         List<Object> baseArgs = Collections.singletonList(viewer);
 
@@ -139,7 +154,7 @@ public class PostQueryService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "至少需要一个筛选条件");
         }
 
-        StringBuilder where = new StringBuilder("p.status = 'PUBLISHED' AND ").append(VISIBILITY_PREDICATE);
+        StringBuilder where = new StringBuilder("p.status = 'PUBLISHED' AND ").append(visibilityPredicate(viewerId));
         List<Object> args = new ArrayList<>();
         args.add(toViewerParam(viewerId));
 
@@ -181,9 +196,10 @@ public class PostQueryService {
         }
 
         DetailRow row = rows.get(0);
-        // 本周无互关数据源，FRIENDS 一律按不可见处理（安全默认可少显示，不能误泄露）。
+        // 互关判定走包 5 的公开门面，不跨模块读 user_follows。
+        boolean mutualFollow = mutualFollowDirectory.isMutualFollow(viewerId, row.authorId());
         boolean canView = postAccessPolicy.canView(
-                toViewerParam(viewerId), row.authorId().toString(), row.status(), row.visibility(), false);
+                toViewerParam(viewerId), row.authorId().toString(), row.status(), row.visibility(), mutualFollow);
         if (!canView) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
@@ -207,7 +223,34 @@ public class PostQueryService {
                 row.stats(),
                 new PostRatingResp(row.ratingAvg(), row.ratingCount()),
                 row.createdAt(),
-                null);
+                // 本周仅填充互关状态：点赞/收藏依赖包 4，双向关注之外的单向关注暂无门面。
+                viewerId == null ? null : new PostViewerStateResp(null, null, null, mutualFollow, null));
+    }
+
+    /** 可见性谓词：把「当前访问者的互关作者集合」拼成 SQL 数组字面量后代入模板。 */
+    private String visibilityPredicate(UUID viewerId) {
+        return VISIBILITY_PREDICATE.formatted(mutualFollowArray(viewerId));
+    }
+
+    /**
+     * 互关作者 UUID 数组字面量。
+     *
+     * <p>只对「仅好友可见且已发布」作品的作者求互关，避免对全表求交集；空集时返回
+     * {@code ARRAY[]::uuid[]}，使 {@code ANY(...)} 恒为假。元素来自 UUID 对象字符串化，
+     * 不接受外部原始输入。
+     */
+    private String mutualFollowArray(UUID viewerId) {
+        if (viewerId == null) {
+            return "ARRAY[]::uuid[]";
+        }
+        List<UUID> candidates =
+                jdbcTemplate.query(FRIEND_CANDIDATE_AUTHORS_SQL, (rs, rowNum) -> rs.getObject("author_id", UUID.class));
+        Set<UUID> mutual = mutualFollowDirectory.findMutualFollows(viewerId, candidates);
+        if (mutual.isEmpty()) {
+            return "ARRAY[]::uuid[]";
+        }
+        String joined = mutual.stream().map(id -> "'" + id + "'").collect(java.util.stream.Collectors.joining(","));
+        return "ARRAY[" + joined + "]::uuid[]";
     }
 
     private PageResult<PostSummaryResp> queryPage(

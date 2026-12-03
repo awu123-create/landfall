@@ -86,4 +86,5 @@
 - `ARCHITECTURE.md` 已补 `module.post` / `module.media` 拓扑与「作品读取链路」小节；
 - `V003` 已含 `idx_posts_feed (status, visibility, created_at DESC, id DESC)` 与 6 个计数字段，与本文检索策略一致；
 - `openapi.json` 与 Orval 客户端已随 #63 / #64 重新生成并提交。
-- **尚未兑现的一项**：D8 的 `mutualFollow` 当前仍返回 `null`。包 5 已交付 `MutualFollowDirectory` 门面，接入排在下一切片。
+- **D8 的 `mutualFollow` 已接入**：包 5 交付 `MutualFollowDirectory` 后，详情聚合填充该字段，
+  `FRIENDS` 作品对互关好友放开；互关判定统一走该门面，包 3 不跨模块读 `user_follows`。

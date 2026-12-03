@@ -99,7 +99,7 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 `PostDetailResp`：`PostSummaryResp` 全部字段，外加 `content`、`media[{ assetId, mediaType, rawUrl, coverUrl, playMode, width, height, durationSeconds }]`、`rating{ avg, count }`、`currentUser`。
 
 - `currentUser` 在游客访问时为 `null`；已登录时为 `{ liked, collected, followingAuthor, mutualFollow, myRating }`。其中互动与关注字段的来源是包 4 的批量互动状态查询（#21）与包 5，未接入前该对象内对应字段返回 `null`，而非编造默认值。
-- `mutualFollow` 表示**作者是否也关注了当前访问者**，与 `followingAuthor`（当前访问者是否关注作者）是两个方向，详情页关注按钮的「互相关注」态依赖它。该字段由服务端计算下发，**不允许前端为它额外发起请求**。
+- `mutualFollow` 表示**作者是否也关注了当前访问者**，与 `followingAuthor`（当前访问者是否关注作者）是两个方向，详情页关注按钮的「互相关注」态依赖它。该字段由服务端计算下发，**不允许前端为它额外发起请求**。当前已接入（走包 5 的 `MutualFollowDirectory` 门面）。
 - `isSelf`（当前访问者是否即作者）**不在响应中下发**，由前端比较 `author.userId` 与当前登录用户 ID 得出，避免同一事实在契约里存两份。
 - `RECOMMEND` 当前**直接等价于 `LATEST`**（包 7 排序服务未接入）。降级标记 `degraded` 随包 7 接入时一并引入到列表响应；在此之前不存在「已降级」与「正常推荐」的区别，无需该字段。
 

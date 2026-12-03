@@ -1,11 +1,13 @@
 package com.landfall.module.post.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.common.id.UuidV7Generator;
@@ -296,6 +298,35 @@ class PostReadIT extends AbstractIntegrationTest {
         mockMvc.perform(get("/api/v1/public/posts/search").param("keyword", "private marker"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test
+    void friendsPostBecomesVisibleOnlyAfterMutualFollow() {
+        UUID author = createUser("作者卯");
+        UUID viewer = createUser("访客辰");
+        UUID friendsPost = createPost(author, PostVisibility.FRIENDS, "PUBLISHED");
+
+        assertThat(visiblePostIds(viewer)).doesNotContain(friendsPost);
+        assertThatThrownBy(() -> postQueryService.getDetail(viewer, friendsPost))
+                .isInstanceOf(BusinessException.class);
+
+        // 单向关注仍不可见
+        follow(viewer, author);
+        assertThat(visiblePostIds(viewer)).doesNotContain(friendsPost);
+
+        // 互关后可见，且详情带出 mutualFollow = true
+        follow(author, viewer);
+        assertThat(visiblePostIds(viewer)).contains(friendsPost);
+        PostDetailResp detail = postQueryService.getDetail(viewer, friendsPost);
+        assertEquals(Boolean.TRUE, detail.currentUser().mutualFollow());
+    }
+
+    private void follow(UUID followerId, UUID followeeId) {
+        jdbcTemplate.update(
+                "INSERT INTO user_follows (id, follower_id, followee_id) VALUES (?::uuid, ?::uuid, ?::uuid)",
+                UuidV7Generator.generate().toString(),
+                followerId.toString(),
+                followeeId.toString());
     }
 
     private UUID createTag(String name) {
