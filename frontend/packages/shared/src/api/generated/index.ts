@@ -1,4 +1,5 @@
 export * from "./auth/auth.ts";
+export * from "./interaction/interaction.ts";
 export * from "./media/media.ts";
 export * from "./my-post/my-post.ts";
 export * from "./post/post.ts";

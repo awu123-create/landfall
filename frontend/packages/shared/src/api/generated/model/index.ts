@@ -26,6 +26,7 @@ export * from "./pageResultPostSummaryResp.ts";
 export * from "./pageResultUserSummaryResp.ts";
 export * from "./postAuthorResp.ts";
 export * from "./postDetailResp.ts";
+export * from "./postInteractionStateResp.ts";
 export * from "./postMediaResp.ts";
 export * from "./postRatingResp.ts";
 export * from "./postResp.ts";

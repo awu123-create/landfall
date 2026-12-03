@@ -4,6 +4,7 @@ import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall
 import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { usePostDetailQuery, useOpenAuthorProfile } from "@/features/feed";
+import { ActionBar } from "@/features/interaction";
 import { AppShell } from "@/layouts";
 
 const route = useRoute();
@@ -146,15 +147,20 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
             </span>
           </div>
 
-          <!-- 包 4 的互动操作栏挂载点；#21 批量互动状态与点赞收藏合入后替换为 <ActionBar /> -->
-          <div class="flex flex-wrap gap-2" data-testid="interaction-mount">
-            <Button type="button" variant="outline" size="sm" disabled title="点赞待接入（包 4）">
-              <Heart class="size-4" aria-hidden="true" />点赞
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled title="收藏待接入（包 4）">
-              <Star class="size-4" aria-hidden="true" />收藏
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled title="评论待接入（包 4）">
+          <!-- 包 4 的点赞/收藏操作栏；评论区见 #19 -->
+          <div class="flex flex-wrap items-center gap-2" data-testid="interaction-mount">
+            <ActionBar
+              :post-id="postId"
+              :post-like-count="post.stats.likeCount"
+              :post-collect-count="post.stats.collectCount"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled
+              title="评论待接入（包 4 #19）"
+            >
               <MessageCircle class="size-4" aria-hidden="true" />评论
             </Button>
           </div>
