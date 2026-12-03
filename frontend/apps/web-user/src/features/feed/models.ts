@@ -39,3 +39,36 @@ export interface PostCardItem {
   excerpt?: string;
   coverAspect?: CoverAspect;
 }
+
+export interface PostMediaItem {
+  assetId: string;
+  mediaType: "IMAGE" | "VIDEO";
+  rawUrl: string;
+  coverUrl: string | null;
+  hlsUrl?: string | null;
+  playMode: "IMAGE" | "RANGE" | "HLS";
+  width?: number | null;
+  height?: number | null;
+  durationSeconds?: number | null;
+}
+
+export interface PostRatingSummary {
+  avg: number;
+  count: number;
+}
+
+/** 当前访问者的互动状态；游客或接口未接入时为 null。 */
+export interface PostViewerState {
+  liked: boolean;
+  collected: boolean;
+  followingAuthor: boolean;
+  myRating: number | null;
+}
+
+/** 详情页视图模型，对应契约里的 `PostDetailResp`。 */
+export interface PostDetailItem extends PostCardItem {
+  content: string;
+  media: PostMediaItem[];
+  rating: PostRatingSummary;
+  currentUser: PostViewerState | null;
+}
