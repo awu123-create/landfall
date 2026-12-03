@@ -2,6 +2,7 @@
 import { isApiError } from "@landfall/shared";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
 import { computed } from "vue";
+import { useCurrentUserQuery } from "@/features/auth";
 import FollowButton from "./FollowButton.vue";
 import { type FollowListMode, useFollowListQuery } from "./queries";
 
@@ -13,6 +14,9 @@ const listQuery = useFollowListQuery(
   () => props.mode,
   () => props.page,
 );
+
+const currentUserQuery = useCurrentUserQuery();
+const viewerId = computed(() => currentUserQuery.data.value?.userId ?? null);
 
 const items = computed(() => listQuery.data.value?.items ?? []);
 const total = computed(() => listQuery.data.value?.total ?? 0);
@@ -115,7 +119,7 @@ function goToPage(nextPage: number): void {
           :user-id="item.userId"
           :is-following="item.following"
           :is-mutual-follow="item.mutualFollow"
-          :is-self="false"
+          :is-self="item.userId === viewerId"
         />
       </li>
     </ul>

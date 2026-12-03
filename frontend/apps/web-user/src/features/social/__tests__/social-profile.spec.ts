@@ -1,4 +1,4 @@
-import type { PageResultUserSummaryResp, UserProfileResp } from "@landfall/shared";
+import type { AuthUserResp, PageResultUserSummaryResp, UserProfileResp } from "@landfall/shared";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { createPinia } from "pinia";
@@ -7,13 +7,16 @@ import type { Component } from "vue";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { FollowListPanel, ProfilePanel } from "../index";
 
-const { profileMock, followersMock, followingMock, followMock, unfollowMock } = vi.hoisted(() => ({
-  profileMock: vi.fn(),
-  followersMock: vi.fn(),
-  followingMock: vi.fn(),
-  followMock: vi.fn(),
-  unfollowMock: vi.fn(),
-}));
+const { profileMock, followersMock, followingMock, followMock, unfollowMock, meMock } = vi.hoisted(
+  () => ({
+    profileMock: vi.fn(),
+    followersMock: vi.fn(),
+    followingMock: vi.fn(),
+    followMock: vi.fn(),
+    unfollowMock: vi.fn(),
+    meMock: vi.fn(),
+  }),
+);
 
 vi.mock("@landfall/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@landfall/shared")>();
@@ -24,8 +27,23 @@ vi.mock("@landfall/shared", async (importOriginal) => {
     following: followingMock,
     follow: followMock,
     unfollow: unfollowMock,
+    me: meMock,
   };
 });
+
+function createAuthUser(overrides: Partial<AuthUserResp> = {}): AuthUserResp {
+  return {
+    userId: "u-1",
+    username: "viewer_1",
+    email: "viewer@landfall.dev",
+    nickname: "当前用户",
+    bio: "",
+    status: "NORMAL" as AuthUserResp["status"],
+    roles: ["ROLE_USER"],
+    permissions: [],
+    ...overrides,
+  };
+}
 
 function createProfile(overrides: Partial<UserProfileResp> = {}): UserProfileResp {
   return {
@@ -161,5 +179,35 @@ describe("social profile and follow interactions", () => {
     await fireEvent.click(getByRole("button", { name: "查看关注列表" }));
 
     expect(emitted().selectMode?.[0]).toEqual(["following"]);
+  });
+
+  it("renders the viewer's own row as a disabled 本人主页 button in the list", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    meMock.mockResolvedValueOnce(createAuthUser({ userId: "u-1" }));
+    followersMock.mockResolvedValueOnce({
+      items: [
+        { userId: "u-1", nickname: "当前用户", bio: "", following: false, mutualFollow: false },
+        { userId: "u-2", nickname: "阿岚", bio: "", following: true, mutualFollow: true },
+      ],
+      page: 1,
+      pageSize: 2,
+      total: 2,
+      hasMore: false,
+    });
+
+    const { findAllByRole } = renderView(FollowListPanel, {
+      userId: "target-1",
+      mode: "followers",
+      page: 1,
+    });
+
+    const [selfButton] = await findAllByRole("button", { name: "本人主页" });
+    expect(selfButton).toBeTruthy();
+    expect(selfButton?.hasAttribute("disabled")).toBe(true);
+
+    if (selfButton) {
+      await fireEvent.click(selfButton);
+    }
+    expect(followMock).not.toHaveBeenCalled();
   });
 });
