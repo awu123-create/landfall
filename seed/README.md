@@ -13,7 +13,7 @@
 | `images/post-01.jpg` ~ `post-14.jpg` | 生成的封面图，已提交入库，演示机无需安装 Pillow |
 | `00_reset.sql` | 按固定 UUID 前缀删除旧种子行，可反复执行 |
 | `01_accounts.sql` | 3 个演示账号、`ROLE_USER` 绑定、互关关系（V002）、活跃行为流水 |
-| `02_posts.sql` | 8 个标签、18 条作品、24 条作品-标签关联；列对齐 V003（`post_type`，无 cover/计数列） |
+| `02_posts.sql` | 8 个标签、18 条作品、24 条作品-标签关联；列对齐 V003（`post_type`；V003 的计数列由 `DEFAULT 0` 填充，不显式写入） |
 | `03_media.sql` | 14 条 `media_assets`，图片由 `GET /api/v1/public/media/{assetId}/raw` 读取 |
 
 一键入口：[`scripts/seed.sh`](../scripts/seed.sh)（Git Bash / WSL / Linux / macOS）与
