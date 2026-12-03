@@ -14,5 +14,6 @@ export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { key: "discover", label: "发现", icon: Compass, to: "/" },
   { key: "following", label: "关注", icon: Users },
   { key: "publish", label: "发布", icon: Plus, to: "/publish" },
-  { key: "my-posts", label: "我的作品", icon: User, to: "/my-posts" },
+  // 「我的作品」按设计落在个人主页上（主页头 + 作品网格），/me 负责按登录态跳转。
+  { key: "my-posts", label: "我的作品", icon: User, to: "/me" },
 ];
