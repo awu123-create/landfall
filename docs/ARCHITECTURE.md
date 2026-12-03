@@ -97,6 +97,22 @@ GET /api/v1/admin/stats/overview → ApiResponse<StatOverviewResp>
 - **统计口径与跨模块隔离**：`StatQueryService` 统一按 `Asia/Shanghai` 自然日构造近 7 日左闭右开区间 `[today - 6d 00:00:00, today + 1d 00:00:00)`，通过 `UserRegistrationMetrics` 读取未软删有效用户总数（`deleted_at IS NULL`）与每日新增注册数，通过 `ActivityLogQuery` 读取 `user_activity_logs` 每日去重活跃用户数（`COUNT(DISTINCT user_id)`）；缺失日统一补 `0` 且按日期升序返回，`todayNewUsers` 与 `todayDau` 直接取自同一窗口当日槽位，保证指标卡与近 7 日趋势末日数值一致。
 - **后台看板挂载**：`frontend/apps/web-admin` 通过 `/dashboard` 路由挂载薄页面壳 `views/DashboardView.vue`，内部组合 `features/dashboard/`（`StatsDashboardPanel` + 按需注册的 ECharts 柱线组合图 + `@tanstack/vue-query` 消费 Orval 生成的 `statOverview`）。
 
+## 管理后台登录与准入链路（web-admin）
+
+```text
+GET /login → LoginForm（features/admin-auth）
+   → POST /api/v1/auth/login（Orval 生成客户端，Token 存 landfall:admin:token）
+   → router.replace(回跳地址，经 resolveSafeAdminRedirect 过滤站外地址)
+   → 路由守卫：me() 拉取权限集合 → admin:access 判定
+        ├── 具备：进入 AdminShell 布局下的 /dashboard
+        └── 缺失：跳转 /403（普通账号登录后即被拦截）
+```
+
+- **准入判定纯函数化**：`frontend/apps/web-admin/src/router/guard.ts` 的 `decideAdminRouteGate` 只接收「当前路由、是否需要后台准入、是否已登录、是否具备 `admin:access`」四项输入并返回放行或跳转目标，`router/index.ts` 负责补齐管理员信息后调用它，因此登录态、无权限、已登录回跳三条分支都能在 Vitest 中直接断言。
+- **登录态与权限集合**：`stores/admin-session.ts` 在 Pinia 中只保存令牌、当前管理员与权限点摘要，`ensureCurrentUser()` 懒加载 `/api/v1/auth/me` 并复用并发请求；令牌失效时清空会话回到 `/login`，不把服务端数据塞进 Pinia 充当缓存。
+- **布局壳与页面壳分层**：`layouts/AdminShell.vue` 提供侧边栏（品牌、主导航、账号卡与退出登录）、顶栏面包屑与移动端抽屉，`views/` 只保留极薄页面壳；包 7 的统计看板以 `DashboardView.vue` 直接挂载进壳内 `RouterView`，后续用户/作品/评论/标签管理页沿用同一挂载点。
+- **无权限页**：`views/ForbiddenView.vue` 展示当前账号、角色与缺失的 `admin:access` 权限点，并提供「退出并重新登录」入口；守卫保证该页只在「已登录但无后台权限」时可见。
+
 ## 前端四包工作区与契约同步链路
 
 前端源码位于 `frontend/`（`pnpm workspace`，要求 `Node >= 22`、`pnpm 12.23.0`），当前已落盘四包工程底座与契约生成流水线：
@@ -108,7 +124,7 @@ frontend/
 │   └── ui/       # Tailwind CSS v4 语义令牌（theme.css，纯本地系统字体）、cn() 与 9 个 shadcn-vue/reka-ui 基础原语
 └── apps/
     ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token，含 features/auth/ 登录/注册弹窗与会话联动）
-    └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token，含 /dashboard 活跃统计看板）
+    └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token；含 /login 登录页、admin:access 路由守卫、/403 无权限页与 AdminShell 布局下的 /dashboard 活跃统计看板）
 ```
 
 - **免容器 OpenAPI 契约导出与 Orval 转换**：`backend/src/test/java/com/landfall/common/openapi/OpenApiContractExportTest.java` 通过 ArchUnit 扫描生产 `@RestController` 并经 `SpringObjenesis` 零依赖实例化，免连 PostgreSQL/Redis 即可经 `make openapi-export` 写出键序稳定的 `frontend/packages/shared/openapi.json`；`frontend/packages/shared/orval-transformer.ts` 过滤 2xx（含 `206` Range）裸二进制媒体流响应端点并将 2xx 成功响应 `ApiResponse<T>` 解包为内层业务类型（`ApiResponseVoid` 转为 `void`），仅清理不再被引用的外壳 Schema，与 `frontend/packages/shared/src/http/mutator.ts` 运行期解包行为保持编译期/运行期一致。
