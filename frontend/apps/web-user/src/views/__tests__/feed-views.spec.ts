@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import DiscoverView from "../DiscoverView.vue";
+import MyPostsView from "../MyPostsView.vue";
 import PostDetailView from "../PostDetailView.vue";
 
 // 导航壳里的登录菜单会打真实请求，页面测试只关心内容区，这里替换掉。
@@ -35,6 +36,7 @@ async function renderPage(path: string, component: unknown) {
     routes: [
       { path: "/", name: "discover", component: DiscoverView },
       { path: "/posts/:postId", name: "post-detail", component: PostDetailView },
+      { path: "/my-posts", name: "my-posts", component: MyPostsView },
     ],
   });
   await router.push(path);
@@ -84,5 +86,21 @@ describe("PostDetailView", () => {
     const { findByTestId } = await renderPage("/posts/unknown-id", PostDetailView);
 
     expect(await findByTestId("post-not-found")).toBeTruthy();
+  });
+});
+
+describe("MyPostsView", () => {
+  it("按列表展示我的作品，并标出下架状态", async () => {
+    const { findByTestId, findAllByText } = await renderPage("/my-posts", MyPostsView);
+
+    expect(await findByTestId("my-posts-list")).toBeTruthy();
+    expect((await findAllByText("已下架")).length).toBeGreaterThan(0);
+    expect((await findAllByText("仅自己可见")).length).toBeGreaterThan(0);
+  });
+
+  it("标题栏显示作品总数", async () => {
+    const { findByText } = await renderPage("/my-posts", MyPostsView);
+
+    expect(await findByText(/共 6 篇/)).toBeTruthy();
   });
 });
