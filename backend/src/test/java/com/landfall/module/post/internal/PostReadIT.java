@@ -172,7 +172,8 @@ class PostReadIT extends AbstractIntegrationTest {
 
     private UUID createUser(String nickname) {
         UUID id = UuidV7Generator.generate();
-        String suffix = id.toString().substring(0, 8);
+        // UUIDv7 是时间有序的：同一毫秒内生成的两个 ID 前缀相同，取尾部随机段才能保证用户名唯一。
+        String suffix = id.toString().replace("-", "").substring(20);
         jdbcTemplate.update(
                 """
                 INSERT INTO sys_user (id, username, email, password_hash, nickname)
