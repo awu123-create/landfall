@@ -18,38 +18,15 @@ import { customInstance } from "../../../http/mutator.ts";
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 /**
- * @summary 关注用户
+ * @summary 粉丝分页列表（关注该用户的人）
  */
-export const follow = (
+export const followers = (
   userId: string,
-  options?: SecondParameter<typeof customInstance<FollowStateResp>>,
+  params?: FollowersParams,
+  options?: SecondParameter<typeof customInstance<PageResultUserSummaryResp>>,
 ) => {
-  return customInstance<FollowStateResp>(
-    { url: `/api/v1/users/${userId}/follow`, method: "POST" },
-    options,
-  );
-};
-/**
- * @summary 取消关注用户
- */
-export const unfollow = (
-  userId: string,
-  options?: SecondParameter<typeof customInstance<FollowStateResp>>,
-) => {
-  return customInstance<FollowStateResp>(
-    { url: `/api/v1/users/${userId}/follow`, method: "DELETE" },
-    options,
-  );
-};
-/**
- * @summary 公开个人主页聚合（游客可读，登录时叠加当前访问者关注状态）
- */
-export const profile = (
-  userId: string,
-  options?: SecondParameter<typeof customInstance<UserProfileResp>>,
-) => {
-  return customInstance<UserProfileResp>(
-    { url: `/api/v1/public/users/${userId}/profile`, method: "GET" },
+  return customInstance<PageResultUserSummaryResp>(
+    { url: `/api/v1/public/users/${userId}/followers`, method: "GET", params },
     options,
   );
 };
@@ -67,15 +44,38 @@ export const following = (
   );
 };
 /**
- * @summary 粉丝分页列表（关注该用户的人）
+ * @summary 公开个人主页聚合（游客可读，登录时叠加当前访问者关注状态）
  */
-export const followers = (
+export const profile = (
   userId: string,
-  params?: FollowersParams,
-  options?: SecondParameter<typeof customInstance<PageResultUserSummaryResp>>,
+  options?: SecondParameter<typeof customInstance<UserProfileResp>>,
 ) => {
-  return customInstance<PageResultUserSummaryResp>(
-    { url: `/api/v1/public/users/${userId}/followers`, method: "GET", params },
+  return customInstance<UserProfileResp>(
+    { url: `/api/v1/public/users/${userId}/profile`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary 取消关注用户
+ */
+export const unfollow = (
+  userId: string,
+  options?: SecondParameter<typeof customInstance<FollowStateResp>>,
+) => {
+  return customInstance<FollowStateResp>(
+    { url: `/api/v1/users/${userId}/follow`, method: "DELETE" },
+    options,
+  );
+};
+/**
+ * @summary 关注用户
+ */
+export const follow = (
+  userId: string,
+  options?: SecondParameter<typeof customInstance<FollowStateResp>>,
+) => {
+  return customInstance<FollowStateResp>(
+    { url: `/api/v1/users/${userId}/follow`, method: "POST" },
     options,
   );
 };
@@ -84,8 +84,8 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
-export type FollowResult = NonNullable<Awaited<ReturnType<typeof follow>>>;
-export type UnfollowResult = NonNullable<Awaited<ReturnType<typeof unfollow>>>;
-export type ProfileResult = NonNullable<Awaited<ReturnType<typeof profile>>>;
-export type FollowingResult = NonNullable<Awaited<ReturnType<typeof following>>>;
 export type FollowersResult = NonNullable<Awaited<ReturnType<typeof followers>>>;
+export type FollowingResult = NonNullable<Awaited<ReturnType<typeof following>>>;
+export type ProfileResult = NonNullable<Awaited<ReturnType<typeof profile>>>;
+export type UnfollowResult = NonNullable<Awaited<ReturnType<typeof unfollow>>>;
+export type FollowResult = NonNullable<Awaited<ReturnType<typeof follow>>>;

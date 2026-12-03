@@ -9,8 +9,8 @@
 export interface DailyStatResp {
   /** 统计日期（Asia/Shanghai，格式 YYYY-MM-DD） */
   date: string;
-  /** 当日新增注册用户数 */
-  newUsers: number;
   /** 当日活跃用户数（DAU） */
   dau: number;
+  /** 当日新增注册用户数 */
+  newUsers: number;
 }

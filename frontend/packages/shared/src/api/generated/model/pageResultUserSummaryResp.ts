@@ -8,10 +8,10 @@
 import type { UserSummaryResp } from "./userSummaryResp.ts";
 
 export interface PageResultUserSummaryResp {
+  cursor?: string;
+  hasMore: boolean;
   items: UserSummaryResp[];
   page: number;
   pageSize: number;
   total: number;
-  hasMore: boolean;
-  cursor?: string;
 }

@@ -8,15 +8,15 @@
 
 export interface ChangePasswordReq {
   /**
-   * 原密码
-   * @minLength 0
-   * @maxLength 64
-   */
-  oldPassword: string;
-  /**
    * 新密码（8~64 位）
    * @minLength 8
    * @maxLength 64
    */
   newPassword: string;
+  /**
+   * 原密码
+   * @minLength 0
+   * @maxLength 64
+   */
+  oldPassword: string;
 }

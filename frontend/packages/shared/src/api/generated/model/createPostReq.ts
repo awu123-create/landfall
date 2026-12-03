@@ -9,18 +9,18 @@ import type { CreatePostReqVisibility } from "./createPostReqVisibility.ts";
 
 export interface CreatePostReq {
   /**
+   * 纯文本正文
+   * @minLength 1
+   */
+  content: string;
+  /** 标签列表，例如 ["Java", "后端"] */
+  tagNames?: string[];
+  /**
    * 作品标题
    * @minLength 0
    * @maxLength 100
    */
   title: string;
-  /**
-   * 纯文本正文
-   * @minLength 1
-   */
-  content: string;
   /** 可见性，缺省 PUBLIC */
   visibility?: CreatePostReqVisibility;
-  /** 标签列表，例如 ["Java", "后端"] */
-  tagNames?: string[];
 }

@@ -7,10 +7,10 @@
  */
 
 export interface FollowStateResp {
+  /** 目标用户的粉丝数 */
+  followerCount: number;
   /** 当前访问者是否已关注目标用户 */
   following: boolean;
   /** 双方是否构成互相关注 */
   mutualFollow: boolean;
-  /** 目标用户的粉丝数 */
-  followerCount: number;
 }
