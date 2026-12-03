@@ -14,6 +14,13 @@ CREATE TABLE posts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
+like_count    INT NOT NULL DEFAULT 0,
+    collect_count INT NOT NULL DEFAULT 0,
+    comment_count INT NOT NULL DEFAULT 0,
+    rating_sum    INT NOT NULL DEFAULT 0,
+    rating_count  INT NOT NULL DEFAULT 0,
+    rating_avg    NUMERIC(3,2) NOT NULL DEFAULT 0,
+
     CONSTRAINT chk_posts_title_not_blank
         CHECK (btrim(title) <> ''),
     CONSTRAINT chk_posts_post_type
@@ -36,6 +43,9 @@ CREATE INDEX idx_posts_author_created_id
     ON posts (author_id, created_at DESC, id DESC);
 CREATE INDEX idx_posts_created_id
     ON posts (created_at DESC, id DESC);
+    -- 首页发现流复合索引（覆盖状态、可见性和排序）
+CREATE INDEX idx_posts_feed
+    ON posts (status, visibility, created_at DESC, id DESC);
 
 CREATE TABLE tags (
     id UUID PRIMARY KEY,
