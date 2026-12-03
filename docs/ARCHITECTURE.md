@@ -4,7 +4,7 @@
 
 ## 后端包结构与依赖方向
 
-后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`social`、`stat` 三个业务模块与 `storage` 基础模块：
+后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`post`、`social`、`stat` 四个业务模块与 `media`、`storage` 两个基础模块：
 
 ```text
 com.landfall
@@ -21,12 +21,31 @@ com.landfall
 ├── module
 │   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserRegistrationMetrics、UserSummary
 │   │   └── internal             # 注册/登录/OpaqueToken 会话/RBAC 实现与 sys_* 持久化映射
+│   ├── post                     # 作品读写：公开读取入口与可见性策略 PostAccessPolicy
+│   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖）、PostQueryService、PostCommandService、读 DTO
+│   ├── media                    # 媒体上传与字节流读取
+│   │   └── internal             # MediaFileController、MediaFileService
 │   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
 │   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
 │   └── stat                     # 管理后台活跃统计概览（总用户、今日新增、今日 DAU 与近 7 日趋势）
 │       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp
 └── storage                      # StorageAdapter 抽象与 LocalDiskStorageAdapter 实现
 ```
+
+## 作品读取链路（包 3）
+
+公开读取统一挂在 `/api/v1/public/**`，由安全配置逐条显式放行；携带有效令牌时注入访问者上下文，用于作者本人可见自己的私密作品。
+
+| 端点 | 用途 | 实现 |
+| :--- | :--- | :--- |
+| `GET /api/v1/public/posts` | 发现流分页（`LATEST` / `HOT` / `TOP_RATED` / `RECOMMEND`） | `PublicPostController` → `PostQueryService#listFeed` |
+| `GET /api/v1/public/posts/search` | 关键词 / 多标签 AND / 发布日期区间 / 内容形态 | `PostQueryService#search` |
+| `GET /api/v1/public/posts/{postId}` | 详情聚合（作品 + 媒体 + 作者 + 统计 + 评分） | `PostQueryService#getDetail` |
+
+- **可见性**：查询层把 `PostAccessPolicy.canView` 的判定翻译成 SQL 谓词，两者由 `PostReadIT#visibilityPolicyAndSqlAgree` 参数化对拍，防止 Java 与 SQL 两份实现漂移。
+- **封面**：`posts` 不存封面，列表用 `LEFT JOIN LATERAL` 取该作品首条媒体的封面/缩略图/原图逐级回退，避免逐行补查。
+- **标签**：按当前页批量 `= ANY(?::uuid[])` 取回后在内存分组，不做 N+1。
+- **无权与不存在**：详情统一返回 `404` / `30001`，不区分二者以防存在性探测。
 
 单向依赖关系：`common.exception -> common.api -> common.trace`、`common.web -> common.api`；`common.id`、`common.persistence` 与 `common.openapi` 无内部横向依赖。业务模块通过 `AuthContext`（当前用户）、`UserDirectory`（按 id 批量读取用户展示信息）与 `UserRegistrationMetrics`（读取未软删用户总数与按自然日汇总的新增注册数）访问身份数据，通过 `ActivityLogQuery` 读取按自然日汇总的 DAU，**不得直接依赖 `sys_user` 表或 auth 的 `.internal` 包**。
 

@@ -1,6 +1,6 @@
 # 0001. 作品读接口与多维检索契约
 
-- **状态**：Proposed（提案中）
+- **状态**：Accepted（已采纳，2026-12-03 随 #24 / #25 合入 `dev`）
 - **日期**：2026-11-26
 - **关联**：Issue #23（本 ADR 与读接口契约正文）、#22（父切片）、#24、#25
 - **影响工作包**：包 3（主）、包 2（表结构与写链路）、包 4（互动状态）、包 7（推荐排序）
@@ -79,3 +79,11 @@
 - 核对 [docs/ARCHITECTURE.md](../ARCHITECTURE.md) 中 `module.post` 的模块拓扑；
 - 若 `posts` 表索引与本 ADR 的检索策略不一致，同步 `docs/standards/database.md`；
 - 导出 `frontend/packages/shared/openapi.json` 并重新生成 Orval 客户端。
+
+**落地情况（2026-12-03）**：
+
+- 状态已转 `Accepted`；
+- `ARCHITECTURE.md` 已补 `module.post` / `module.media` 拓扑与「作品读取链路」小节；
+- `V003` 已含 `idx_posts_feed (status, visibility, created_at DESC, id DESC)` 与 6 个计数字段，与本文检索策略一致；
+- `openapi.json` 与 Orval 客户端已随 #63 / #64 重新生成并提交。
+- **尚未兑现的一项**：D8 的 `mutualFollow` 当前仍返回 `null`。包 5 已交付 `MutualFollowDirectory` 门面，接入排在下一切片。
