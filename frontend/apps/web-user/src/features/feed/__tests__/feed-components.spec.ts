@@ -81,7 +81,13 @@ describe("PostCard", () => {
     const { getByText } = render(PostCard, {
       props: {
         post: createPost({
-          stats: { likeCount: 12800, collectCount: 0, commentCount: 0, ratingCount: 0, ratingAvg: 0 },
+          stats: {
+            likeCount: 12800,
+            collectCount: 0,
+            commentCount: 0,
+            ratingCount: 0,
+            ratingAvg: 0,
+          },
         }),
       },
     });

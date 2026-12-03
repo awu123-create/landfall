@@ -89,7 +89,12 @@ const SKELETON_HEIGHTS = ["14rem", "18rem", "12rem", "16rem", "20rem", "13rem"];
     </div>
 
     <!-- 空态：区分「真的没有内容」与「加载失败」 -->
-    <div v-else-if="posts.length === 0" class="flex flex-col items-center gap-2 py-16" data-testid="feed-empty" role="status">
+    <div
+      v-else-if="posts.length === 0"
+      class="flex flex-col items-center gap-2 py-16"
+      data-testid="feed-empty"
+      role="status"
+    >
       <p class="text-sm font-medium text-foreground">{{ emptyTitle }}</p>
       <p class="text-xs text-muted-foreground">换个筛选条件，或者去发布第一篇作品</p>
     </div>
@@ -105,7 +110,10 @@ const SKELETON_HEIGHTS = ["14rem", "18rem", "12rem", "16rem", "20rem", "13rem"];
         />
       </div>
 
-      <div ref="sentinel" class="flex items-center justify-center py-6 text-xs text-muted-foreground">
+      <div
+        ref="sentinel"
+        class="flex items-center justify-center py-6 text-xs text-muted-foreground"
+      >
         <span v-if="isFetchingMore">加载中…</span>
         <span v-else-if="hasMore">上滑加载更多</span>
         <span v-else>没有更多了</span>

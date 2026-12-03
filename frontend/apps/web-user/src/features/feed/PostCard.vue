@@ -20,7 +20,8 @@ const hasCover = computed(() => !isText.value && Boolean(props.post.coverUrl));
 /** 图文/视频还没有封面时渲染占位块，避免卡片高度塌陷或图片裂开。 */
 const isCoverMissing = computed(() => !isText.value && !props.post.coverUrl);
 const coverStyle = computed(() => ({
-  aspectRatio: ASPECT_RATIO[props.post.coverAspect ?? (props.post.contentType === "VIDEO" ? "9:16" : "4:5")],
+  aspectRatio:
+    ASPECT_RATIO[props.post.coverAspect ?? (props.post.contentType === "VIDEO" ? "9:16" : "4:5")],
 }));
 
 const initial = computed(() => props.post.author.nickname.slice(0, 1).toUpperCase());
@@ -72,13 +73,20 @@ function handleSelect(): void {
         {{ post.title }}
       </p>
 
-      <p v-if="isText && post.excerpt" class="line-clamp-3 text-[13px] leading-relaxed text-muted-foreground">
+      <p
+        v-if="isText && post.excerpt"
+        class="line-clamp-3 text-[13px] leading-relaxed text-muted-foreground"
+      >
         {{ post.excerpt }}
       </p>
 
       <div class="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
         <Avatar class="size-[18px] shrink-0">
-          <AvatarImage v-if="post.author.avatarUrl" :src="post.author.avatarUrl" :alt="`${post.author.nickname}的头像`" />
+          <AvatarImage
+            v-if="post.author.avatarUrl"
+            :src="post.author.avatarUrl"
+            :alt="`${post.author.nickname}的头像`"
+          />
           <AvatarFallback>{{ initial }}</AvatarFallback>
         </Avatar>
         <span class="truncate">{{ post.author.nickname }}</span>
