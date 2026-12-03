@@ -8,7 +8,10 @@ import com.landfall.module.auth.AuthContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -49,8 +52,32 @@ class PublicPostController {
                 postQueryService.listFeed(authContext.currentUserId().orElse(null), query, PostSort.parse(sort)));
     }
 
+    @Operation(summary = "多维检索", description = "关键词 / 多标签 AND / 发布日期区间 / 内容形态；至少一个筛选条件")
+    @GetMapping("/search")
+    ApiResponse<PageResult<PostSummaryResp>> search(
+            @Parameter(description = "关键词，匹配标题与正文（ILIKE）") @RequestParam(required = false) String keyword,
+            @Parameter(description = "标签 ID，可重复传；语义为 AND") @RequestParam(required = false) List<UUID> tagIds,
+            @Parameter(description = "发布日起点，含当日")
+                    @RequestParam(required = false)
+                    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+                    LocalDate from,
+            @Parameter(description = "发布日终点，含当日")
+                    @RequestParam(required = false)
+                    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+                    LocalDate to,
+            @Parameter(description = "内容形态：TEXT / IMAGE / VIDEO") @RequestParam(required = false) String contentType,
+            @Parameter(description = "页码，从 1 起算") @RequestParam(required = false) Integer page,
+            @Parameter(description = "每页条数，超过上限时静默钳位") @RequestParam(required = false) Integer pageSize,
+            @Parameter(description = "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND") @RequestParam(required = false)
+                    String sort) {
+        PageQuery query = paginationProperties.resolve(page, pageSize);
+        PostSearchCriteria criteria = new PostSearchCriteria(keyword, tagIds, from, to, contentType);
+        return ApiResponse.ok(postQueryService.search(
+                authContext.currentUserId().orElse(null), criteria, query, PostSort.parse(sort)));
+    }
+
     @Operation(summary = "作品详情", description = "不存在与无权查看统一返回 404 / 30001")
-    @GetMapping("/{postId}")
+    @GetMapping("/{postId:[0-9a-fA-F\\-]{36}}")
     ApiResponse<PostDetailResp> getDetail(@PathVariable UUID postId) {
         return ApiResponse.ok(
                 postQueryService.getDetail(authContext.currentUserId().orElse(null), postId));

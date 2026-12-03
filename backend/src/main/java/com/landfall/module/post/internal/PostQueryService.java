@@ -10,8 +10,11 @@ import java.sql.Array;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,16 +26,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 包 3 的作品只读查询。
+ * 包 3 的作品只读查询：发现流、多维检索与详情聚合。
  *
  * <p>可见性口径与 {@link PostAccessPolicy#canView} 保持一致：本类只负责把它翻译成 SQL 谓词，
- * 判定语义仍以策略类为准，两者由 {@code PostQueryVisibilityParityIT} 对拍防漂移。
+ * 判定语义仍以策略类为准，两者由 {@code PostReadIT#visibilityPolicyAndSqlAgree} 对拍防漂移。
  *
  * <p>本周的可见性边界（安全默认）：公开流只出 {@code PUBLIC} 与作者本人的作品；
  * 他人的 {@code FRIENDS} 作品一律不出现在公开列表与详情。互关查询门面（#56）就绪后放开。
  */
 @Service
 public class PostQueryService {
+
+    private static final ZoneId ASIA_SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     /**
      * 公开可见性谓词。
@@ -44,7 +49,7 @@ public class PostQueryService {
 
     private static final String TOP_RATED_MIN_RATINGS = "p.rating_count >= 3";
 
-    private static final String FEED_SQL_TEMPLATE =
+    private static final String PAGE_SQL_TEMPLATE =
             """
             SELECT p.id, p.author_id, p.title, p.post_type, p.created_at,
                    p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg,
@@ -97,6 +102,9 @@ public class PostQueryService {
              ORDER BY created_at, id
             """;
 
+    private static final String TAG_FILTER_SQL =
+            " AND EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = p.id AND pt.tag_id = ?::uuid)";
+
     private final JdbcTemplate jdbcTemplate;
     private final PostAccessPolicy postAccessPolicy;
 
@@ -108,38 +116,60 @@ public class PostQueryService {
     /** 发现流分页。 */
     @Transactional(readOnly = true)
     public PageResult<PostSummaryResp> listFeed(UUID viewerId, PageQuery pageQuery, PostSort sort) {
-        String viewer = viewerId == null ? null : viewerId.toString();
-        String where = "p.status = 'PUBLISHED' AND " + VISIBILITY_PREDICATE;
+        String viewer = toViewerParam(viewerId);
+        String baseWhere = "p.status = 'PUBLISHED' AND " + VISIBILITY_PREDICATE;
+        // 游客时 viewer 为 null，List.of 不接受 null，必须用允许 null 元素的单元素列表。
+        List<Object> baseArgs = Collections.singletonList(viewer);
 
-        long total;
         if (sort == PostSort.TOP_RATED) {
             // 契约：默认要求评分人数 >= 3；全站无满足者时降级放宽，而不是返回空列表。
-            String ratedWhere = where + " AND " + TOP_RATED_MIN_RATINGS;
-            total = count(ratedWhere, viewer);
-            if (total == 0) {
-                total = count(where, viewer);
-            } else {
-                where = ratedWhere;
+            String ratedWhere = baseWhere + " AND " + TOP_RATED_MIN_RATINGS;
+            if (count(ratedWhere, baseArgs) > 0) {
+                return queryPage(ratedWhere, baseArgs, pageQuery, sort);
             }
-        } else {
-            total = count(where, viewer);
+        }
+        return queryPage(baseWhere, baseArgs, pageQuery, sort);
+    }
+
+    /** 多维检索：关键词 / 多标签 AND / 发布日期区间 / 内容形态。 */
+    @Transactional(readOnly = true)
+    public PageResult<PostSummaryResp> search(
+            UUID viewerId, PostSearchCriteria criteria, PageQuery pageQuery, PostSort sort) {
+        if (criteria.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "至少需要一个筛选条件");
         }
 
-        if (total == 0) {
-            return PageResult.of(List.of(), pageQuery, 0);
+        StringBuilder where = new StringBuilder("p.status = 'PUBLISHED' AND ").append(VISIBILITY_PREDICATE);
+        List<Object> args = new ArrayList<>();
+        args.add(toViewerParam(viewerId));
+
+        if (criteria.keyword() != null && !criteria.keyword().isBlank()) {
+            String like = "%" + criteria.keyword().strip() + "%";
+            where.append(" AND (p.title ILIKE ? OR p.content ILIKE ?)");
+            args.add(like);
+            args.add(like);
+        }
+        if (criteria.tagIds() != null) {
+            for (UUID tagId : criteria.tagIds()) {
+                where.append(TAG_FILTER_SQL);
+                args.add(tagId.toString());
+            }
+        }
+        if (criteria.from() != null) {
+            where.append(" AND p.created_at >= ?::timestamptz");
+            args.add(startOfDay(criteria.from()));
+        }
+        if (criteria.to() != null) {
+            // 左闭右开：to 当日整天包含在内，故取次日零点做开区间上界。
+            where.append(" AND p.created_at < ?::timestamptz");
+            args.add(startOfDay(criteria.to().plusDays(1)));
+        }
+        if (criteria.contentType() != null && !criteria.contentType().isBlank()) {
+            where.append(" AND p.post_type = ?");
+            args.add(criteria.contentType().strip().toUpperCase(java.util.Locale.ROOT));
         }
 
-        String sql = FEED_SQL_TEMPLATE.formatted(where, sort.orderByClause());
-        List<FeedRow> rows = jdbcTemplate.query(
-                sql, (rs, rowNum) -> mapFeedRow(rs), viewer, pageQuery.pageSize(), pageQuery.offset());
-
-        Map<UUID, List<PostTagResp>> tagsByPost =
-                loadTags(rows.stream().map(FeedRow::postId).toList());
-        List<PostSummaryResp> items = rows.stream()
-                .map(row -> row.toSummary(tagsByPost.getOrDefault(row.postId(), List.of())))
-                .toList();
-
-        return PageResult.of(items, pageQuery, total);
+        return queryPage(where.toString(), args, pageQuery, sort);
     }
 
     /** 详情聚合；无权查看与不存在返回同一错误码，防存在性探测。 */
@@ -153,11 +183,7 @@ public class PostQueryService {
         DetailRow row = rows.get(0);
         // 本周无互关数据源，FRIENDS 一律按不可见处理（安全默认可少显示，不能误泄露）。
         boolean canView = postAccessPolicy.canView(
-                viewerId == null ? null : viewerId.toString(),
-                row.authorId().toString(),
-                row.status(),
-                row.visibility(),
-                false);
+                toViewerParam(viewerId), row.authorId().toString(), row.status(), row.visibility(), false);
         if (!canView) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
@@ -184,8 +210,31 @@ public class PostQueryService {
                 null);
     }
 
-    private long count(String where, String viewer) {
-        Long counted = jdbcTemplate.queryForObject(COUNT_SQL_TEMPLATE.formatted(where), Long.class, viewer);
+    private PageResult<PostSummaryResp> queryPage(
+            String where, List<Object> whereArgs, PageQuery pageQuery, PostSort sort) {
+        long total = count(where, whereArgs);
+        if (total == 0) {
+            return PageResult.of(List.of(), pageQuery, 0);
+        }
+
+        List<Object> args = new ArrayList<>(whereArgs);
+        args.add(pageQuery.pageSize());
+        args.add(pageQuery.offset());
+
+        String sql = PAGE_SQL_TEMPLATE.formatted(where, sort.orderByClause());
+        List<FeedRow> rows = jdbcTemplate.query(sql, (rs, rowNum) -> mapFeedRow(rs), args.toArray());
+
+        Map<UUID, List<PostTagResp>> tagsByPost =
+                loadTags(rows.stream().map(FeedRow::postId).toList());
+        List<PostSummaryResp> items = rows.stream()
+                .map(row -> row.toSummary(tagsByPost.getOrDefault(row.postId(), List.of())))
+                .toList();
+
+        return PageResult.of(items, pageQuery, total);
+    }
+
+    private long count(String where, List<Object> args) {
+        Long counted = jdbcTemplate.queryForObject(COUNT_SQL_TEMPLATE.formatted(where), Long.class, args.toArray());
         return counted == null ? 0L : counted;
     }
 
@@ -262,6 +311,14 @@ public class PostQueryService {
                 parseInteger(rs.getString("width")),
                 parseInteger(rs.getString("height")),
                 parseInteger(rs.getString("duration_seconds")));
+    }
+
+    private static String toViewerParam(UUID viewerId) {
+        return viewerId == null ? null : viewerId.toString();
+    }
+
+    private static OffsetDateTime startOfDay(LocalDate date) {
+        return date.atStartOfDay(ASIA_SHANGHAI).toOffsetDateTime();
     }
 
     /** 纯文本作品没有封面；图文优先缩略图，视频优先封面，逐级回退到原始地址。 */

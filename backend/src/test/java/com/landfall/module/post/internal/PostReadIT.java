@@ -41,6 +41,7 @@ class PostReadIT extends AbstractIntegrationTest {
 
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdUserIds = new ArrayList<>();
+    private final List<UUID> createdTagIds = new ArrayList<>();
 
     @Autowired
     PostReadIT(
@@ -58,9 +59,11 @@ class PostReadIT extends AbstractIntegrationTest {
     void cleanUp() {
         createdPostIds.forEach(
                 postId -> jdbcTemplate.update("DELETE FROM posts WHERE id = ?::uuid", postId.toString()));
+        createdTagIds.forEach(tagId -> jdbcTemplate.update("DELETE FROM tags WHERE id = ?::uuid", tagId.toString()));
         createdUserIds.forEach(
                 userId -> jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?::uuid", userId.toString()));
         createdPostIds.clear();
+        createdTagIds.clear();
         createdUserIds.clear();
     }
 
@@ -219,5 +222,94 @@ class PostReadIT extends AbstractIntegrationTest {
 
         assertEquals(4, detail.rating().count());
         assertEquals(0, new BigDecimal("4.25").compareTo(detail.rating().avg()));
+    }
+
+    @Test
+    void searchWithoutAnyFilterIsRejected() throws Exception {
+        mockMvc.perform(get("/api/v1/public/posts/search"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+    }
+
+    @Test
+    void searchByKeywordIsCaseInsensitive() throws Exception {
+        UUID author = createUser("作者癸");
+        UUID postId = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
+        jdbcTemplate.update(
+                "UPDATE posts SET title = ?, content = ? WHERE id = ?::uuid",
+                "Sunset Beach 随记",
+                "the SUNSET was unreal",
+                postId.toString());
+
+        mockMvc.perform(get("/api/v1/public/posts/search").param("keyword", "sunset"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].postId").value(postId.toString()));
+    }
+
+    @Test
+    void searchByMultipleTagsRequiresAllTags() throws Exception {
+        UUID author = createUser("作者子");
+        UUID firstTag = createTag("海边");
+        UUID secondTag = createTag("日落");
+        UUID bothTagsPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
+        UUID oneTagPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
+        attachTag(bothTagsPost, firstTag);
+        attachTag(bothTagsPost, secondTag);
+        attachTag(oneTagPost, firstTag);
+
+        mockMvc.perform(get("/api/v1/public/posts/search")
+                        .param("tagIds", firstTag.toString())
+                        .param("tagIds", secondTag.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].postId").value(bothTagsPost.toString()))
+                .andExpect(jsonPath("$.data.items.length()").value(1));
+    }
+
+    @Test
+    void searchDateRangeIsLeftClosedRightOpen() throws Exception {
+        UUID author = createUser("作者丑");
+        UUID boundaryPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
+        // 恰好落在 2026-12-01 00:00:00 +08:00，用于验证区间左闭
+        jdbcTemplate.update(
+                "UPDATE posts SET created_at = '2026-12-01 00:00:00+08'::timestamptz WHERE id = ?::uuid",
+                boundaryPost.toString());
+
+        mockMvc.perform(get("/api/v1/public/posts/search")
+                        .param("from", "2026-12-01")
+                        .param("to", "2026-12-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].postId").value(boundaryPost.toString()));
+
+        mockMvc.perform(get("/api/v1/public/posts/search")
+                        .param("from", "2026-11-01")
+                        .param("to", "2026-11-30"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test
+    void searchNeverReturnsInvisiblePosts() throws Exception {
+        UUID author = createUser("作者寅");
+        UUID privatePost = createPost(author, PostVisibility.PRIVATE, "PUBLISHED");
+        jdbcTemplate.update("UPDATE posts SET title = 'private marker' WHERE id = ?::uuid", privatePost.toString());
+
+        mockMvc.perform(get("/api/v1/public/posts/search").param("keyword", "private marker"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    private UUID createTag(String name) {
+        UUID id = UuidV7Generator.generate();
+        jdbcTemplate.update("INSERT INTO tags (id, name) VALUES (?::uuid, ?)", id.toString(), name);
+        createdTagIds.add(id);
+        return id;
+    }
+
+    private void attachTag(UUID postId, UUID tagId) {
+        jdbcTemplate.update(
+                "INSERT INTO post_tags (id, post_id, tag_id) VALUES (?::uuid, ?::uuid, ?::uuid)",
+                UuidV7Generator.generate().toString(),
+                postId.toString(),
+                tagId.toString());
     }
 }

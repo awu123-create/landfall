@@ -1358,6 +1358,110 @@
         ]
       }
     },
+    "/api/v1/public/posts/search": {
+      "get": {
+        "description": "关键词 / 多标签 AND / 发布日期区间 / 内容形态；至少一个筛选条件",
+        "operationId": "search",
+        "parameters": [
+          {
+            "description": "关键词，匹配标题与正文（ILIKE）",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "标签 ID，可重复传；语义为 AND",
+            "in": "query",
+            "name": "tagIds",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "发布日起点，含当日",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "发布日终点，含当日",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "内容形态：TEXT / IMAGE / VIDEO",
+            "in": "query",
+            "name": "contentType",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "多维检索",
+        "tags": [
+          "public-post"
+        ]
+      }
+    },
     "/api/v1/public/posts/{postId}": {
       "get": {
         "description": "不存在与无权查看统一返回 404 / 30001",
