@@ -46,10 +46,11 @@ class PublicPostController {
             @Parameter(description = "页码，从 1 起算") @RequestParam(required = false) Integer page,
             @Parameter(description = "每页条数，超过上限时静默钳位") @RequestParam(required = false) Integer pageSize,
             @Parameter(description = "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND") @RequestParam(required = false)
-                    String sort) {
+                    String sort,
+            @Parameter(description = "只看该作者的作品（个人主页作品区）") @RequestParam(required = false) UUID authorId) {
         PageQuery query = paginationProperties.resolve(page, pageSize);
-        return ApiResponse.ok(
-                postQueryService.listFeed(authContext.currentUserId().orElse(null), query, PostSort.parse(sort)));
+        return ApiResponse.ok(postQueryService.listFeed(
+                authContext.currentUserId().orElse(null), authorId, query, PostSort.parse(sort)));
     }
 
     @Operation(summary = "多维检索", description = "关键词 / 多标签 AND / 发布日期区间 / 内容形态；至少一个筛选条件")

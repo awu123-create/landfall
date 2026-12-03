@@ -15,7 +15,6 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -128,13 +127,18 @@ public class PostQueryService {
         this.mutualFollowDirectory = mutualFollowDirectory;
     }
 
-    /** 发现流分页。 */
+    /** 发现流分页；{@code authorId} 非空时只出该作者的作品（个人主页作品区用）。 */
     @Transactional(readOnly = true)
-    public PageResult<PostSummaryResp> listFeed(UUID viewerId, PageQuery pageQuery, PostSort sort) {
+    public PageResult<PostSummaryResp> listFeed(UUID viewerId, UUID authorId, PageQuery pageQuery, PostSort sort) {
         String viewer = toViewerParam(viewerId);
         String baseWhere = "p.status = 'PUBLISHED' AND " + visibilityPredicate(viewerId);
-        // 游客时 viewer 为 null，List.of 不接受 null，必须用允许 null 元素的单元素列表。
-        List<Object> baseArgs = Collections.singletonList(viewer);
+        // 游客时 viewer 为 null，List.of 不接受 null，必须用允许 null 元素的列表。
+        List<Object> baseArgs = new ArrayList<>();
+        baseArgs.add(viewer);
+        if (authorId != null) {
+            baseWhere = baseWhere + " AND p.author_id = ?::uuid";
+            baseArgs.add(authorId.toString());
+        }
 
         if (sort == PostSort.TOP_RATED) {
             // 契约：默认要求评分人数 >= 3；全站无满足者时降级放宽，而不是返回空列表。
