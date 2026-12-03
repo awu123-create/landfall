@@ -109,6 +109,33 @@
         ],
         "type": "object"
       },
+      "ApiResponsePageResultPostSummaryResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultPostSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePageResultUserSummaryResp": {
         "properties": {
           "code": {
@@ -118,6 +145,33 @@
           },
           "data": {
             "$ref": "#/components/schemas/PageResultUserSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePostDetailResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostDetailResp",
             "description": "业务数据载荷"
           },
           "message": {
@@ -465,6 +519,42 @@
         ],
         "type": "object"
       },
+      "PageResultPostSummaryResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PostSummaryResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
       "PageResultUserSummaryResp": {
         "properties": {
           "cursor": {
@@ -501,6 +591,148 @@
         ],
         "type": "object"
       },
+      "PostAuthorResp": {
+        "description": "作品作者摘要",
+        "properties": {
+          "avatarUrl": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nickname",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "PostDetailResp": {
+        "description": "作品详情",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/PostAuthorResp"
+          },
+          "content": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "currentUser": {
+            "$ref": "#/components/schemas/PostViewerStateResp",
+            "description": "当前访问者互动状态；游客或依赖未接入时为 null"
+          },
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/PostMediaResp"
+            },
+            "type": "array"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/PostRatingResp"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PostStatsResp"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PostTagResp"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "content",
+          "contentType",
+          "createdAt",
+          "media",
+          "postId",
+          "rating",
+          "stats",
+          "tags",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PostMediaResp": {
+        "description": "作品媒体项",
+        "properties": {
+          "assetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "durationSeconds": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "height": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "hlsUrl": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "playMode": {
+            "type": "string"
+          },
+          "rawUrl": {
+            "type": "string"
+          },
+          "width": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assetId",
+          "mediaType",
+          "playMode",
+          "rawUrl"
+        ],
+        "type": "object"
+      },
+      "PostRatingResp": {
+        "description": "评分汇总",
+        "properties": {
+          "avg": {
+            "type": "number"
+          },
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "avg",
+          "count"
+        ],
+        "type": "object"
+      },
       "PostResp": {
         "properties": {
           "postId": {
@@ -512,6 +744,120 @@
         "required": [
           "postId"
         ],
+        "type": "object"
+      },
+      "PostStatsResp": {
+        "description": "作品互动统计",
+        "properties": {
+          "collectCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "commentCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "likeCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "ratingAvg": {
+            "type": "number"
+          },
+          "ratingCount": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collectCount",
+          "commentCount",
+          "likeCount",
+          "ratingAvg",
+          "ratingCount"
+        ],
+        "type": "object"
+      },
+      "PostSummaryResp": {
+        "description": "作品列表项",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/PostAuthorResp"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PostStatsResp"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PostTagResp"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "contentType",
+          "createdAt",
+          "postId",
+          "stats",
+          "tags",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PostTagResp": {
+        "description": "作品标签",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tagId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tagId"
+        ],
+        "type": "object"
+      },
+      "PostViewerStateResp": {
+        "description": "当前访问者的互动状态（本周未接入，登录用户也为 null）",
+        "properties": {
+          "collected": {
+            "type": "boolean"
+          },
+          "followingAuthor": {
+            "type": "boolean"
+          },
+          "liked": {
+            "type": "boolean"
+          },
+          "mutualFollow": {
+            "type": "boolean"
+          },
+          "myRating": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "RegisterReq": {
@@ -959,6 +1305,92 @@
         ]
       }
     },
+    "/api/v1/public/posts": {
+      "get": {
+        "description": "公开可见的作品分页；游客也可访问",
+        "operationId": "listFeed",
+        "parameters": [
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "发现流分页",
+        "tags": [
+          "public-post"
+        ]
+      }
+    },
+    "/api/v1/public/posts/{postId}": {
+      "get": {
+        "description": "不存在与无权查看统一返回 404 / 30001",
+        "operationId": "getDetail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostDetailResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "作品详情",
+        "tags": [
+          "public-post"
+        ]
+      }
+    },
     "/api/v1/public/users/{userId}/followers": {
       "get": {
         "operationId": "followers",
@@ -1180,6 +1612,10 @@
     {
       "description": "公开健康检查",
       "name": "public-health"
+    },
+    {
+      "description": "作品公开读取",
+      "name": "public-post"
     },
     {
       "description": "社交关注关系与用户主页",
