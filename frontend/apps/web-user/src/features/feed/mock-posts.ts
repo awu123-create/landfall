@@ -1,0 +1,114 @@
+/**
+ * ⚠️ 临时数据源，仅用于 #28 的页面壳落地。
+ *
+ * 真实数据由 #24 的 `GET /api/v1/public/posts` 与
+ * `GET /api/v1/public/posts/{postId}` 提供（契约见
+ * `docs/standards/api-contract.md`「作品读接口」）。
+ *
+ * #24 合入后的替换方式：把 `queries.ts` 里两个 `fetch` 依赖换成
+ * `@landfall/shared` 生成的请求函数，并删除本文件。页面与组件不需要改动。
+ */
+
+import type { PostCardItem, PostContentType, PostDetailItem } from "./models";
+
+const TITLES = [
+  "在厦门住到了会呼吸的海景民宿",
+  "第一次拍星空，失败了 37 次",
+  "周末做的三件事：晒被子、磨咖啡、写明信片",
+  "旧书店的下午，翻到一本 1987 年的诗集",
+  "自制柠檬挞：酥皮翻车但内馅救回来了",
+  "城市边缘的野海滩，没有人",
+  "徒步 12 公里的碎碎念",
+  "胶片洗出来才发现全废了",
+  "阳台改造计划 day 3：终于把架子钉上墙",
+  "凌晨四点的便利店，只有我和店员",
+];
+
+const NICKNAMES = ["阿屿", "Momo", "南山", "小满", "林间", "Juno", "一只鹿", "海盐"];
+
+const TAGS = ["旅行", "日常", "摄影", "美食", "手工", "阅读", "露营", "胶片"];
+
+const EXCERPTS = [
+  "它翻身的时候我以为它要醒了，结果只是换了个姿势继续睡。",
+  "最近在练习一件事：把一天里最难的那件事挪到早上第一个做。",
+  "翻到扉页有人用铅笔写了一行字，日期是 1987 年 3 月。",
+];
+
+function contentTypeAt(index: number): PostContentType {
+  if (index % 5 === 3) return "VIDEO";
+  if (index % 7 === 6) return "TEXT";
+  return "IMAGE";
+}
+
+/** 循环取数组元素；索引越界时回退到默认值，避免非空断言。 */
+function pick<T>(list: readonly T[], index: number, fallback: T): T {
+  return list[index % list.length] ?? fallback;
+}
+
+function buildCard(index: number): PostCardItem {
+  const contentType = contentTypeAt(index);
+  return {
+    postId: `mock-post-${index + 1}`,
+    title: pick(TITLES, index, "未命名作品"),
+    contentType,
+    coverUrl:
+      contentType === "TEXT" ? null : `https://picsum.photos/seed/landfall${index + 1}/720/900`,
+    coverAspect:
+      contentType === "VIDEO" ? "9:16" : index % 3 === 0 ? "1:1" : index % 3 === 1 ? "3:4" : "4:5",
+    excerpt: contentType === "TEXT" ? EXCERPTS[index % EXCERPTS.length] : undefined,
+    author: {
+      userId: `mock-user-${(index % NICKNAMES.length) + 1}`,
+      nickname: pick(NICKNAMES, index, "匿名用户"),
+      avatarUrl: null,
+    },
+    tags: [{ tagId: `tag-${index % TAGS.length}`, name: pick(TAGS, index, "日常") }],
+    stats: {
+      likeCount: 380 + index * 264,
+      collectCount: 12 + index,
+      commentCount: 3 + (index % 9),
+      ratingCount: 12 + index * 2,
+      ratingAvg: 4.2 + (index % 8) / 10,
+    },
+    createdAt: new Date(Date.UTC(2026, 10, 26 - index, 2, 30)).toISOString(),
+  };
+}
+
+/** 首页发现流的临时数据。 */
+export async function fetchDiscoverFeed(): Promise<PostCardItem[]> {
+  return Array.from({ length: 10 }, (_, index) => buildCard(index));
+}
+
+function buildDetail(postId: string): PostDetailItem | null {
+  const index = Number(postId.replace("mock-post-", "")) - 1;
+  if (!Number.isInteger(index) || index < 0) return null;
+
+  const card = buildCard(index);
+  return {
+    ...card,
+    content:
+      "这里是被作品正文占位的示例文本。真实内容会在 #24 的详情接口接入后由后端返回，" +
+      "当前长度用来验证详情页在长文本下的行宽与行距是否舒服。\n\n" +
+      "第二段用来观察段落间距。详情页是单栏布局，正文宽度控制在 680px 左右，避免大屏上单行过长。",
+    media:
+      card.contentType === "TEXT"
+        ? []
+        : [
+            {
+              assetId: `asset-${index}-1`,
+              mediaType: card.contentType === "VIDEO" ? "VIDEO" : "IMAGE",
+              rawUrl: card.coverUrl ?? "",
+              coverUrl: card.coverUrl,
+              playMode: card.contentType === "VIDEO" ? "RANGE" : "IMAGE",
+              width: 1080,
+              height: 1440,
+            },
+          ],
+    rating: { avg: card.stats.ratingAvg, count: card.stats.ratingCount },
+    currentUser: null,
+  };
+}
+
+/** 详情页的临时数据；不存在的 ID 返回 null，用于验证 404 分支。 */
+export async function fetchPostDetail(postId: string): Promise<PostDetailItem | null> {
+  return buildDetail(postId);
+}

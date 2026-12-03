@@ -5,8 +5,13 @@ export const router = createRouter({
   routes: [
     {
       path: "/",
-      name: "home",
-      component: () => import("@/views/HomePlaceholderView.vue"),
+      name: "discover",
+      component: () => import("@/views/DiscoverView.vue"),
+    },
+    {
+      path: "/posts/:postId",
+      name: "post-detail",
+      component: () => import("@/views/PostDetailView.vue"),
     },
     {
       path: "/u/:userId",
@@ -24,4 +29,8 @@ export const router = createRouter({
       component: () => import("@/views/FollowListView.vue"),
     },
   ],
+  // 从详情返回列表时恢复原滚动位置，否则瀑布流会跳回顶部丢失浏览进度
+  scrollBehavior(_to, _from, savedPosition) {
+    return savedPosition ?? { top: 0 };
+  },
 });
