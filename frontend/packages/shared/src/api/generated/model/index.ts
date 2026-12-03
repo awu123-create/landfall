@@ -9,6 +9,8 @@
 export * from "./authUserResp.ts";
 export * from "./authUserRespStatus.ts";
 export * from "./changePasswordReq.ts";
+export * from "./createPostReq.ts";
+export * from "./createPostReqVisibility.ts";
 export * from "./dailyStatResp.ts";
 export * from "./followersParams.ts";
 export * from "./followingParams.ts";
@@ -17,6 +19,7 @@ export * from "./healthResp.ts";
 export * from "./loginReq.ts";
 export * from "./loginResp.ts";
 export * from "./pageResultUserSummaryResp.ts";
+export * from "./postResp.ts";
 export * from "./registerReq.ts";
 export * from "./statOverviewResp.ts";
 export * from "./userProfileResp.ts";

@@ -136,6 +136,33 @@
         ],
         "type": "object"
       },
+      "ApiResponsePostResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseStatOverviewResp": {
         "properties": {
           "code": {
@@ -300,6 +327,42 @@
         ],
         "type": "object"
       },
+      "CreatePostReq": {
+        "properties": {
+          "content": {
+            "description": "纯文本正文",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tagNames": {
+            "description": "标签列表，例如 [\"Java\", \"后端\"]",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "作品标题",
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          },
+          "visibility": {
+            "description": "可见性，缺省 PUBLIC",
+            "enum": [
+              "PUBLIC",
+              "FRIENDS",
+              "PRIVATE"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "content",
+          "title"
+        ],
+        "type": "object"
+      },
       "DailyStatResp": {
         "properties": {
           "date": {
@@ -435,6 +498,19 @@
           "page",
           "pageSize",
           "total"
+        ],
+        "type": "object"
+      },
+      "PostResp": {
+        "properties": {
+          "postId": {
+            "description": "新作品 ID",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId"
         ],
         "type": "object"
       },
@@ -793,6 +869,42 @@
         ]
       }
     },
+    "/api/v1/posts": {
+      "post": {
+        "operationId": "createPost",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePostReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发布纯文本作品",
+        "tags": [
+          "post"
+        ]
+      }
+    },
     "/api/v1/public/health": {
       "get": {
         "operationId": "health",
@@ -811,6 +923,39 @@
         "summary": "健康检查",
         "tags": [
           "public-health"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/raw": {
+      "get": {
+        "operationId": "serveImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取图片原始字节流",
+        "tags": [
+          "media"
         ]
       }
     },
@@ -1023,6 +1168,14 @@
     {
       "description": "前台认证与会话管理",
       "name": "auth"
+    },
+    {
+      "description": "媒体文件读取",
+      "name": "media"
+    },
+    {
+      "description": "作品发布",
+      "name": "post"
     },
     {
       "description": "公开健康检查",
