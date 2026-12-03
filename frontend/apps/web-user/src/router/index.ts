@@ -14,6 +14,11 @@ export const router = createRouter({
       component: () => import("@/views/PostDetailView.vue"),
     },
     {
+      path: "/my-posts",
+      name: "my-posts",
+      component: () => import("@/views/MyPostsView.vue"),
+    },
+    {
       path: "/u/:userId",
       name: "profile",
       component: () => import("@/views/ProfileView.vue"),

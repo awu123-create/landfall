@@ -15,7 +15,10 @@ vi.mock("@/features/auth", () => ({
 async function renderShell(path = "/") {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: "/", name: "home", component: { template: "<div />" } }],
+    routes: [
+      { path: "/", name: "home", component: { template: "<div />" } },
+      { path: "/my-posts", name: "my-posts", component: { template: "<div />" } },
+    ],
   });
   await router.push(path);
   await router.isReady();
@@ -53,7 +56,7 @@ describe("AppShell", () => {
   it("未落盘的入口渲染为禁用态而不是死链", async () => {
     const { getAllByText } = await renderShell();
 
-    for (const label of ["关注", "发布", "我的作品"]) {
+    for (const label of ["关注", "发布"]) {
       const nodes = getAllByText(label).map((node) => node.parentElement);
       const disabled = nodes.filter((node) => node?.getAttribute("aria-disabled") === "true");
       expect(disabled.length).toBeGreaterThan(0);

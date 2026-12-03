@@ -9,7 +9,7 @@
  * `@landfall/shared` 生成的请求函数，并删除本文件。页面与组件不需要改动。
  */
 
-import type { PostCardItem, PostContentType, PostDetailItem } from "./models";
+import type { MyPostItem, PostCardItem, PostContentType, PostDetailItem } from "./models";
 
 const TITLES = [
   "在厦门住到了会呼吸的海景民宿",
@@ -111,4 +111,23 @@ function buildDetail(postId: string): PostDetailItem | null {
 /** 详情页的临时数据；不存在的 ID 返回 null，用于验证 404 分支。 */
 export async function fetchPostDetail(postId: string): Promise<PostDetailItem | null> {
   return buildDetail(postId);
+}
+
+const MY_VISIBILITY = ["PUBLIC", "PUBLIC", "PRIVATE", "FRIENDS", "PUBLIC", "FRIENDS"] as const;
+const MY_STATUS = [
+  "PUBLISHED",
+  "PUBLISHED",
+  "PUBLISHED",
+  "PUBLISHED",
+  "TAKEDOWN",
+  "PUBLISHED",
+] as const;
+
+/** 「我的作品」的临时数据：包含私密、仅好友与被下架的作品，用来验证状态展示。 */
+export async function fetchMyPosts(): Promise<MyPostItem[]> {
+  return Array.from({ length: 6 }, (_, index) => ({
+    ...buildCard(index),
+    visibility: MY_VISIBILITY[index % MY_VISIBILITY.length] ?? "PUBLIC",
+    status: MY_STATUS[index % MY_STATUS.length] ?? "PUBLISHED",
+  }));
 }

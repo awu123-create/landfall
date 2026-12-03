@@ -72,3 +72,16 @@ export interface PostDetailItem extends PostCardItem {
   rating: PostRatingSummary;
   currentUser: PostViewerState | null;
 }
+
+export type PostVisibility = "PUBLIC" | "FRIENDS" | "PRIVATE";
+
+export type PostStatus = "PUBLISHED" | "TAKEDOWN" | "DELETED";
+
+/**
+ * 「我的作品」条目，对应契约里的 `MyPostSummaryResp`。
+ * 比公开卡片多出 `visibility` 与 `status`，让作者能区分可见范围与治理状态。
+ */
+export interface MyPostItem extends PostCardItem {
+  visibility: PostVisibility;
+  status: PostStatus;
+}
