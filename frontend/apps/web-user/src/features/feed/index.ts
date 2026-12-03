@@ -1,7 +1,15 @@
 export { default as MyPostList } from "./MyPostList.vue";
 export { default as PostCard } from "./PostCard.vue";
 export { default as WaterfallGrid } from "./WaterfallGrid.vue";
-export { feedKeys, useDiscoverQuery, useMyPostsQuery, usePostDetailQuery } from "./queries";
+export {
+  feedKeys,
+  useDiscoverQuery,
+  useMyPostsQuery,
+  usePostDetailQuery,
+  useSearchQuery,
+} from "./queries";
+export { isEmptyCriteria } from "./search-criteria";
+export type { PostSearchCriteria } from "./search-criteria";
 export type {
   CoverAspect,
   MyPostItem,

@@ -10,6 +10,7 @@
  */
 
 import type { MyPostItem, PostCardItem, PostContentType, PostDetailItem } from "./models";
+import type { PostSearchCriteria } from "./search-criteria";
 
 const TITLES = [
   "在厦门住到了会呼吸的海景民宿",
@@ -111,6 +112,33 @@ function buildDetail(postId: string): PostDetailItem | null {
 /** 详情页的临时数据；不存在的 ID 返回 null，用于验证 404 分支。 */
 export async function fetchPostDetail(postId: string): Promise<PostDetailItem | null> {
   return buildDetail(postId);
+}
+
+/**
+ * 检索的临时实现，镜像后端语义：关键词大小写不敏感、日期左闭右开、内容形态精确匹配。
+ *
+ * <p>TODO(#25)：后端检索接口已合入 dev，接真接口时把 `queries.ts` 里的依赖换成生成的
+ * `search` 请求函数即可，筛选表单与结果网格不需要改动。
+ */
+export async function fetchSearch(criteria: PostSearchCriteria): Promise<PostCardItem[]> {
+  const keyword = criteria.keyword?.trim().toLowerCase();
+  const all = Array.from({ length: 10 }, (_, index) => buildCard(index));
+
+  return all.filter((post) => {
+    if (keyword) {
+      const haystack = `${post.title} ${post.excerpt ?? ""}`.toLowerCase();
+      if (!haystack.includes(keyword)) return false;
+    }
+    if (criteria.contentType && post.contentType !== criteria.contentType) return false;
+    const day = post.createdAt.slice(0, 10);
+    if (criteria.from && day < criteria.from) return false;
+    if (criteria.to && day > criteria.to) return false;
+    if (criteria.tagIds?.length) {
+      const ids = new Set(post.tags?.map((tag) => tag.tagId) ?? []);
+      if (!criteria.tagIds.every((tagId) => ids.has(tagId))) return false;
+    }
+    return true;
+  });
 }
 
 const MY_VISIBILITY = ["PUBLIC", "PUBLIC", "PRIVATE", "FRIENDS", "PUBLIC", "FRIENDS"] as const;
