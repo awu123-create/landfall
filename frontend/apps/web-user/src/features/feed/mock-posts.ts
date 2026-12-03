@@ -46,14 +46,34 @@ function pick<T>(list: readonly T[], index: number, fallback: T): T {
   return list[index % list.length] ?? fallback;
 }
 
+/**
+ * 离线占位封面。
+ *
+ * <p>此前用 picsum.photos 的公网图片，断网演示时会变成空白块（#54）。改为内联 SVG
+ * 的 data URI：不依赖网络、不产生额外请求，颜色按序号稳定变化，仍能分辨不同卡片。
+ */
+function placeholderCover(index: number): string {
+  const hue = (index * 47) % 360;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="900" viewBox="0 0 720 900">` +
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">` +
+    `<stop offset="0" stop-color="hsl(${hue} 62% 80%)"/>` +
+    `<stop offset="1" stop-color="hsl(${(hue + 42) % 360} 52% 60%)"/>` +
+    `</linearGradient></defs>` +
+    `<rect width="720" height="900" fill="url(#g)"/>` +
+    `<circle cx="${180 + (index % 3) * 90}" cy="${420 + (index % 4) * 60}" r="96"` +
+    ` fill="hsl(${hue} 60% 96%)" opacity="0.35"/>` +
+    `</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 function buildCard(index: number): PostCardItem {
   const contentType = contentTypeAt(index);
   return {
     postId: `mock-post-${index + 1}`,
     title: pick(TITLES, index, "未命名作品"),
     contentType,
-    coverUrl:
-      contentType === "TEXT" ? null : `https://picsum.photos/seed/landfall${index + 1}/720/900`,
+    coverUrl: contentType === "TEXT" ? null : placeholderCover(index),
     coverAspect:
       contentType === "VIDEO" ? "9:16" : index % 3 === 0 ? "1:1" : index % 3 === 1 ? "3:4" : "4:5",
     excerpt: contentType === "TEXT" ? EXCERPTS[index % EXCERPTS.length] : undefined,
