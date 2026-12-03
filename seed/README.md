@@ -106,6 +106,25 @@ pwsh -File scripts/seed.ps1
 > `powershell -ExecutionPolicy Bypass -File scripts\seed.ps1` 运行；
 > `-ViaDocker` 会把 SQL 经 stdin 送进容器（`psql -f -`），不需要把仓库目录挂载进容器。
 
+## 一条命令拉起演示环境（Windows）
+
+[`scripts/demo-up.ps1`](../scripts/demo-up.ps1) 按固定顺序一键完成：`docker compose up -d --wait` → 启动后端（等健康检查）→ 灌种子 → 启动前端（`--host`，局域网可访问）。
+已运行的服务会自动复用，失败会停在对应阶段并打印日志路径。
+
+```powershell
+# 启动（首次建议加 -ExecutionPolicy Bypass）
+powershell -ExecutionPolicy Bypass -File scripts\demo-up.ps1
+
+# 只重启后端与前端、不重灌种子
+powershell -ExecutionPolicy Bypass -File scripts\demo-up.ps1 -SkipSeed
+
+# 停止（数据卷保留；种子需重新灌入时再运行 seed.ps1）
+powershell -ExecutionPolicy Bypass -File scripts\demo-up.ps1 -Stop
+```
+
+前提：Docker 镜像已缓存、已安装 JDK 21（脚本会自动探测 IntelliJ JBR）、已安装 Node ≥ 22 与 pnpm 且执行过 `pnpm --dir frontend install`。
+断网可运行；首次启动后端的 Maven 依赖需已下载到本机 `~/.m2`。
+
 ## 图片落位与读取方式
 
 `03_media.sql` 中 `media_assets.raw_url` 写的是存储根目录下的相对路径（`/images/post-XX.jpg`），
