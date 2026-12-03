@@ -1,0 +1,115 @@
+-- Landfall（见屿）Sprint-1 确定性演示种子 · 步骤 3：图文作品的媒体素材
+--
+-- 14 条 media_assets（固定 UUID ...0601–060e），供 GET /api/v1/public/media/{assetId}/raw 读取。
+-- raw_url 是「存储根目录」下的相对路径：默认 landfall.storage.local-path=./uploads，
+-- 而后端由 `make backend-run` 在 backend/ 目录启动，因此图片需复制到 backend/uploads/images/。
+--
+-- 用法：
+--   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f seed/03_media.sql
+--
+-- 依赖：V003 的 media_assets 表（PR #44）。
+
+DO $$
+DECLARE
+    missing text;
+BEGIN
+    IF to_regclass('public.media_assets') IS NULL THEN
+        RAISE EXCEPTION '种子 03 无法执行：public.media_assets 不存在。请先合入包 2 的 V003__post_init_tables.sql（PR #44）。';
+    END IF;
+
+    SELECT string_agg(candidate, ', ' ORDER BY candidate)
+      INTO missing
+      FROM unnest(ARRAY[
+               'id', 'uploader_id', 'post_id', 'media_type', 'raw_url', 'thumb_url',
+               'cover_url', 'hls_url', 'play_mode', 'transcode_status', 'metadata',
+               'created_at', 'updated_at'
+           ]) AS candidate
+     WHERE NOT EXISTS (
+               SELECT 1
+                 FROM information_schema.columns c
+                WHERE c.table_schema = 'public'
+                  AND c.table_name = 'media_assets'
+                  AND c.column_name = candidate
+           );
+    IF missing IS NOT NULL THEN
+        RAISE EXCEPTION '种子 03 与当前 media_assets 表结构不一致，缺少列: %。请按 V003 的列清单调整 seed/03_media.sql。', missing;
+    END IF;
+END
+$$;
+
+INSERT INTO media_assets (
+    id, uploader_id, post_id, media_type, raw_url, thumb_url, cover_url, hls_url,
+    play_mode, transcode_status, metadata, created_at, updated_at
+)
+VALUES
+    ('019ac1a0-5e00-7a00-8a00-000000000601',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000701',
+     'IMAGE', '/images/post-01.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '2 hours', now() - interval '2 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000602',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000702',
+     'IMAGE', '/images/post-02.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '5 hours', now() - interval '5 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000603',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000703',
+     'IMAGE', '/images/post-03.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":600}'::jsonb,
+     now() - interval '9 hours', now() - interval '9 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000604',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000705',
+     'IMAGE', '/images/post-04.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":600}'::jsonb,
+     now() - interval '20 hours', now() - interval '20 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000605',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000706',
+     'IMAGE', '/images/post-05.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '26 hours', now() - interval '26 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000606',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000707',
+     'IMAGE', '/images/post-06.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '31 hours', now() - interval '31 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000607',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000708',
+     'IMAGE', '/images/post-07.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":600}'::jsonb,
+     now() - interval '40 hours', now() - interval '40 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000608',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000709',
+     'IMAGE', '/images/post-08.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '50 hours', now() - interval '50 hours'),
+    ('019ac1a0-5e00-7a00-8a00-000000000609',
+     '019ac1a0-5e00-7a00-8a00-000000000102', '019ac1a0-5e00-7a00-8a00-000000000710',
+     'IMAGE', '/images/post-09.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":600}'::jsonb,
+     now() - interval '58 hours', now() - interval '58 hours'),
+    ('019ac1a0-5e00-7a00-8a00-00000000060a',
+     '019ac1a0-5e00-7a00-8a00-000000000102', '019ac1a0-5e00-7a00-8a00-000000000711',
+     'IMAGE', '/images/post-10.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '70 hours', now() - interval '70 hours'),
+    ('019ac1a0-5e00-7a00-8a00-00000000060b',
+     '019ac1a0-5e00-7a00-8a00-000000000102', '019ac1a0-5e00-7a00-8a00-000000000712',
+     'IMAGE', '/images/post-11.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":600}'::jsonb,
+     now() - interval '80 hours', now() - interval '80 hours'),
+    ('019ac1a0-5e00-7a00-8a00-00000000060c',
+     '019ac1a0-5e00-7a00-8a00-000000000102', '019ac1a0-5e00-7a00-8a00-000000000714',
+     'IMAGE', '/images/post-12.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '110 hours', now() - interval '110 hours'),
+    ('019ac1a0-5e00-7a00-8a00-00000000060d',
+     '019ac1a0-5e00-7a00-8a00-000000000103', '019ac1a0-5e00-7a00-8a00-000000000716',
+     'IMAGE', '/images/post-13.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":600}'::jsonb,
+     now() - interval '150 hours', now() - interval '150 hours'),
+    ('019ac1a0-5e00-7a00-8a00-00000000060e',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000717',
+     'IMAGE', '/images/post-14.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '165 hours', now() - interval '165 hours')
+ON CONFLICT DO NOTHING;
