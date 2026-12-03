@@ -125,7 +125,7 @@ python tests/smoke/smoke.py --json docs/testing/artifacts/smoke-$(date +%Y%m%d-%
 1. 关闭 Wi-Fi / 拔网线，确认 `ping github.com` 失败；
 2. `docker compose down && docker compose up -d --wait`；
 3. `scripts/seed.sh`；
-4. 按 [`acceptance-checklist.md`](./acceptance-checklist.md) 第 1～8 节完整走一遍，记录时间与结果；
+4. 按 `acceptance-checklist.md` 第 1～8 节完整走一遍，记录时间与结果；
 5. 第二轮重复步骤 2～4，确认结果可复现。
 
 ### 7.3 降级预案
@@ -144,7 +144,7 @@ python tests/smoke/smoke.py --json docs/testing/artifacts/smoke-$(date +%Y%m%d-%
 | :--- | :--- | :--- |
 | 门禁命令输出 | 本地日志 / PR 正文 Evidence 段 | 包 8 |
 | 冒烟 JSON 报告 | `docs/testing/artifacts/`（本地） | 包 8 |
-| 验收清单执行记录 | [`acceptance-checklist.md`](./acceptance-checklist.md) 第 9 节 | 包 8 |
+| 验收清单执行记录 | `acceptance-checklist.md` 第 9 节 | 包 8 |
 | 彩排录屏 | 本地视频文件 | 包 8 |
 
 ## 9. 冻结记录
