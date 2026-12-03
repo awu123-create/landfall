@@ -7,22 +7,22 @@
  */
 
 export interface UserProfileResp {
+  /** 用户主键 UUID */
+  userId: string;
+  /** 昵称 */
+  nickname: string;
   /** 头像地址 */
   avatarUrl?: string;
   /** 个人简介 */
   bio: string;
   /** 粉丝数 */
   followerCount: number;
-  /** 当前访问者是否已关注该用户 */
-  following: boolean;
   /** 关注数 */
   followingCount: number;
+  /** 当前访问者是否已关注该用户 */
+  following: boolean;
   /** 是否与当前访问者互相关注 */
   mutualFollow: boolean;
-  /** 昵称 */
-  nickname: string;
   /** 是否访问的是自己的主页 */
   self: boolean;
-  /** 用户主键 UUID */
-  userId: string;
 }

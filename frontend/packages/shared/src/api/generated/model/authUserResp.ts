@@ -8,22 +8,22 @@
 import type { AuthUserRespStatus } from "./authUserRespStatus.ts";
 
 export interface AuthUserResp {
-  /** 头像地址 */
-  avatarUrl?: string;
-  /** 个人简介 */
-  bio: string;
-  /** 邮箱 */
-  email: string;
-  /** 昵称 */
-  nickname: string;
-  /** PermissionCode 权限集合 */
-  permissions: string[];
-  /** 角色编码列表 */
-  roles: string[];
-  /** 账号状态 */
-  status: AuthUserRespStatus;
   /** 用户主键 UUID */
   userId: string;
   /** 用户名 */
   username: string;
+  /** 邮箱 */
+  email: string;
+  /** 昵称 */
+  nickname: string;
+  /** 头像地址 */
+  avatarUrl?: string;
+  /** 个人简介 */
+  bio: string;
+  /** 账号状态 */
+  status: AuthUserRespStatus;
+  /** 角色编码列表 */
+  roles: string[];
+  /** PermissionCode 权限集合 */
+  permissions: string[];
 }

@@ -8,17 +8,17 @@
 
 export interface RegisterReq {
   /**
+   * 用户名（3~32 位字母、数字或下划线）
+   * @minLength 1
+   * @pattern ^[A-Za-z0-9_]{3,32}$
+   */
+  username: string;
+  /**
    * 邮箱地址
    * @minLength 0
    * @maxLength 128
    */
   email: string;
-  /**
-   * 昵称（可选，缺省回填用户名）
-   * @minLength 0
-   * @maxLength 64
-   */
-  nickname?: string;
   /**
    * 登录密码（8~64 位）
    * @minLength 8
@@ -26,9 +26,9 @@ export interface RegisterReq {
    */
   password: string;
   /**
-   * 用户名（3~32 位字母、数字或下划线）
-   * @minLength 1
-   * @pattern ^[A-Za-z0-9_]{3,32}$
+   * 昵称（可选，缺省回填用户名）
+   * @minLength 0
+   * @maxLength 64
    */
-  username: string;
+  nickname?: string;
 }
