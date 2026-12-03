@@ -132,4 +132,4 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 |  |  |  | 阻断/严重/一般 |  |  |
 
-严重级别约定与冻结后处理规则见 [`sprint-01-freeze-and-rehearsal.md`](./sprint-01-freeze-and-rehearsal.md)。
+严重级别约定与冻结后处理规则见 `sprint-01-freeze-and-rehearsal.md`（由独立的 docs PR 合入，此处不写相对链接）。
