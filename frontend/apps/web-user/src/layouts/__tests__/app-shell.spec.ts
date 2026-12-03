@@ -56,7 +56,7 @@ describe("AppShell", () => {
   it("未落盘的入口渲染为禁用态而不是死链", async () => {
     const { getAllByText } = await renderShell();
 
-    for (const label of ["关注", "发布"]) {
+    for (const label of ["关注"]) {
       const nodes = getAllByText(label).map((node) => node.parentElement);
       const disabled = nodes.filter((node) => node?.getAttribute("aria-disabled") === "true");
       expect(disabled.length).toBeGreaterThan(0);

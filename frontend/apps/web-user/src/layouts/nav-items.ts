@@ -13,6 +13,6 @@ export interface AppNavItem {
 export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { key: "discover", label: "发现", icon: Compass, to: "/" },
   { key: "following", label: "关注", icon: Users },
-  { key: "publish", label: "发布", icon: Plus },
+  { key: "publish", label: "发布", icon: Plus, to: "/publish" },
   { key: "my-posts", label: "我的作品", icon: User, to: "/my-posts" },
 ];

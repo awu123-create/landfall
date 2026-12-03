@@ -29,6 +29,11 @@ export const router = createRouter({
       component: () => import("@/views/FollowListView.vue"),
     },
     {
+      path: "/publish",
+      name: "publish",
+      component: () => import("@/views/PublishView.vue"),
+    },
+    {
       path: "/u/:userId/following",
       name: "profile-following",
       component: () => import("@/views/FollowListView.vue"),
