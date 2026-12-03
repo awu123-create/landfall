@@ -1338,6 +1338,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "只看该作者的作品（个人主页作品区）",
+            "in": "query",
+            "name": "authorId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "responses": {

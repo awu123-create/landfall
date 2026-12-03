@@ -13,4 +13,6 @@ export type ListFeedParams = {
   pageSize?: number;
   /** 排序档位：LATEST / HOT / TOP_RATED / RECOMMEND */
   sort?: string;
+  /** 只看该作者的作品（个人主页作品区） */
+  authorId?: string;
 };

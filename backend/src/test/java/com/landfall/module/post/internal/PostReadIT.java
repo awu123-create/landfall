@@ -171,7 +171,8 @@ class PostReadIT extends AbstractIntegrationTest {
     }
 
     private List<UUID> visiblePostIds(UUID viewerId) {
-        PageResult<PostSummaryResp> page = postQueryService.listFeed(viewerId, new PageQuery(1, 100), PostSort.LATEST);
+        PageResult<PostSummaryResp> page =
+                postQueryService.listFeed(viewerId, null, new PageQuery(1, 100), PostSort.LATEST);
         return page.items().stream().map(PostSummaryResp::postId).toList();
     }
 
