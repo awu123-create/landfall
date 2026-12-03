@@ -7,6 +7,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import DiscoverView from "../DiscoverView.vue";
 import MyPostsView from "../MyPostsView.vue";
 import PostDetailView from "../PostDetailView.vue";
+import SearchView from "../SearchView.vue";
 
 // 导航壳里的登录菜单会打真实请求，页面测试只关心内容区，这里替换掉。
 vi.mock("@/features/auth", () => ({
@@ -37,6 +38,7 @@ async function renderPage(path: string, component: unknown) {
       { path: "/", name: "discover", component: DiscoverView },
       { path: "/posts/:postId", name: "post-detail", component: PostDetailView },
       { path: "/my-posts", name: "my-posts", component: MyPostsView },
+      { path: "/search", name: "search", component: SearchView },
     ],
   });
   await router.push(path);
@@ -102,5 +104,20 @@ describe("MyPostsView", () => {
     const { findByText } = await renderPage("/my-posts", MyPostsView);
 
     expect(await findByText(/共 6 篇/)).toBeTruthy();
+  });
+});
+
+describe("SearchView", () => {
+  it("没有筛选条件时提示先选择条件，而不是空列表", async () => {
+    const { findByTestId } = await renderPage("/search", SearchView);
+
+    expect(await findByTestId("search-hint")).toBeTruthy();
+  });
+
+  it("带关键词时渲染匹配的作品卡片", async () => {
+    const { findAllByRole, findByTestId } = await renderPage("/search?keyword=海景", SearchView);
+
+    expect(await findByTestId("feed-grid")).toBeTruthy();
+    expect((await findAllByRole("button")).length).toBeGreaterThan(0);
   });
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { useRouter } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import { WaterfallGrid, useDiscoverQuery, type PostCardItem } from "@/features/feed";
 import { AppShell } from "@/layouts";
 
@@ -19,6 +19,9 @@ function openPost(postId: string): void {
       <div class="mb-4 flex items-baseline gap-3">
         <h1 class="text-base font-semibold text-foreground">发现</h1>
         <p class="text-xs text-muted-foreground">按最新排序</p>
+        <RouterLink to="/search" class="ml-auto text-xs text-brand hover:underline"
+          >搜索</RouterLink
+        >
       </div>
 
       <WaterfallGrid
