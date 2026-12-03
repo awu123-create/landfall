@@ -109,6 +109,33 @@
         ],
         "type": "object"
       },
+      "ApiResponsePageResultMyPostSummaryResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultMyPostSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePageResultPostSummaryResp": {
         "properties": {
           "code": {
@@ -516,6 +543,95 @@
         "required": [
           "token",
           "user"
+        ],
+        "type": "object"
+      },
+      "MyPostSummaryResp": {
+        "description": "我的作品条目",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/PostAuthorResp"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PostStatsResp"
+          },
+          "status": {
+            "description": "PUBLISHED / TAKEDOWN",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PostTagResp"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visibility": {
+            "description": "PUBLIC / FRIENDS / PRIVATE",
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "contentType",
+          "createdAt",
+          "postId",
+          "stats",
+          "status",
+          "tags",
+          "title",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "PageResultMyPostSummaryResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyPostSummaryResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
         ],
         "type": "object"
       },
@@ -1251,6 +1367,55 @@
         ]
       }
     },
+    "/api/v1/posts/mine": {
+      "get": {
+        "description": "含私密与已下架，排除已删除；需登录",
+        "operationId": "listMine",
+        "parameters": [
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultMyPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "我的作品分页",
+        "tags": [
+          "my-post"
+        ]
+      }
+    },
     "/api/v1/public/health": {
       "get": {
         "operationId": "health",
@@ -1718,6 +1883,10 @@
     {
       "description": "媒体文件读取",
       "name": "media"
+    },
+    {
+      "description": "我的作品",
+      "name": "my-post"
     },
     {
       "description": "作品发布",
