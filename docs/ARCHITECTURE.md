@@ -21,7 +21,7 @@ com.landfall
 ├── module
 │   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserRegistrationMetrics、UserSummary
 │   │   └── internal             # 注册/登录/OpaqueToken 会话/RBAC 实现与 sys_* 持久化映射
-│   ├── social                   # 关注关系与用户主页（关注/取关写入 + 公开主页/列表读取）
+│   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
 │   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
 │   └── stat                     # 管理后台活跃统计概览（总用户、今日新增、今日 DAU 与近 7 日趋势）
 │       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp
@@ -86,6 +86,7 @@ GET /api/v1/public/users/{userId}/following   → ApiResponse<PageResult<UserSum
 - **固定 SQL 数（无 N+1）**：列表先按 `(created_at DESC, id DESC)` 取一页关注关系 id，再分别批量读取用户展示信息（`UserDirectory.findAllByIds`）、访问者已关注集合与访问者粉丝集合；单次请求 SQL 数量固定，不随行数增长。
 - **分页契约**：统一经 `PaginationProperties.resolve` 归一化，`pageSize` 超过 `maxSize`（默认 100）静默钳位并在 `PageResult.pageSize` 回传实际值，`page < 1` 或 `pageSize < 1` 抛 `400` + `10400`。
 - **不存在或已软删用户**：主页与列表均返回 `404` + `50002`，与关注写入口径一致。
+- **互关门面**：`module.social.MutualFollowDirectory` 是跨模块唯一允许的互关查询入口（`findMutualFollows(viewerId, candidateIds)` / `isMutualFollow(viewerId, targetUserId)`），内部以双向记录实时计算、按批查询，调用方（如包 3 的作品可见性过滤）不得直接读 `user_follows` 表。
 
 ## 管理后台活跃统计链路（stat）
 

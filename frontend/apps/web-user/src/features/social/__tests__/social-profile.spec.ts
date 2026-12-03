@@ -5,7 +5,7 @@ import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
-import { FollowListPanel, ProfilePanel } from "../index";
+import { FollowButton, FollowListPanel, ProfilePanel } from "../index";
 
 const { profileMock, followersMock, followingMock, followMock, unfollowMock, meMock } = vi.hoisted(
   () => ({
@@ -209,5 +209,17 @@ describe("social profile and follow interactions", () => {
       await fireEvent.click(selfButton);
     }
     expect(followMock).not.toHaveBeenCalled();
+  });
+
+  it("exports FollowButton from the feature index for cross-feature use", async () => {
+    const { getByRole } = renderView(FollowButton, {
+      userId: "u-1",
+      isFollowing: false,
+      isMutualFollow: false,
+      isSelf: true,
+    });
+
+    const selfButton = await waitFor(() => getByRole("button", { name: "本人主页" }));
+    expect(selfButton.hasAttribute("disabled")).toBe(true);
   });
 });
