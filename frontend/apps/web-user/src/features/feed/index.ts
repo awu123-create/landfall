@@ -3,6 +3,7 @@ export { default as PostCard } from "./PostCard.vue";
 export { default as WaterfallGrid } from "./WaterfallGrid.vue";
 export {
   feedKeys,
+  useAuthorPostsQuery,
   useDiscoverQuery,
   useMyPostsQuery,
   usePostDetailQuery,
