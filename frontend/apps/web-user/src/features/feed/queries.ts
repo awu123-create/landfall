@@ -1,8 +1,14 @@
+import { getDetail, isApiError, listFeed, listMine, search } from "@landfall/shared";
 import { useQuery } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
-import { fetchDiscoverFeed, fetchMyPosts, fetchPostDetail, fetchSearch } from "./mock-posts";
+import { toCardItems, toDetailItem, toMyPostItems } from "./api-adapters";
 import type { MyPostItem, PostCardItem, PostDetailItem } from "./models";
 import type { PostSearchCriteria } from "./search-criteria";
+
+/** 作品不存在或无权查看的业务码（契约 30001）。 */
+const POST_NOT_FOUND_CODE = 30001;
+
+const DEFAULT_PAGE_SIZE = 24;
 
 /**
  * 层级 Query Key 工厂：所有信息流相关的缓存都挂在 `["feed"]` 下，
@@ -15,41 +21,71 @@ export const feedKeys = {
   details: () => [...feedKeys.all, "detail"] as const,
   detail: (postId: string) => [...feedKeys.details(), postId] as const,
   mine: () => [...feedKeys.all, "mine"] as const,
+  search: (criteria: PostSearchCriteria) => [...feedKeys.all, "search", criteria] as const,
 };
 
-/** 发现流。TODO(#24)：把 `fetchDiscoverFeed` 换成生成的 `listPosts` 请求函数并接上分页参数。 */
+/** 发现流。 */
 export function useDiscoverQuery() {
   return useQuery<PostCardItem[]>({
     queryKey: feedKeys.list({ sort: "LATEST" }),
-    queryFn: () => fetchDiscoverFeed(),
+    queryFn: async () =>
+      toCardItems((await listFeed({ page: 1, pageSize: DEFAULT_PAGE_SIZE })).items),
   });
 }
 
-/** 作品详情。TODO(#24)：换成生成的 `getPost` 请求函数。 */
+/**
+ * 作品详情。
+ *
+ * <p>后端对「不存在」与「无权查看」统一返回 404 / 30001，这里把它转成 `null`，
+ * 页面据此展示「作品不存在或无权查看」，而不是一条红色错误。
+ */
 export function usePostDetailQuery(postId: MaybeRefOrGetter<string>) {
   return useQuery<PostDetailItem | null>({
     queryKey: computed(() => feedKeys.detail(toValue(postId))),
-    queryFn: () => fetchPostDetail(toValue(postId)),
+    queryFn: async () => {
+      try {
+        return toDetailItem(await getDetail(toValue(postId)));
+      } catch (error) {
+        if (isApiError(error) && error.code === POST_NOT_FOUND_CODE) {
+          return null;
+        }
+        throw error;
+      }
+    },
     enabled: computed(() => Boolean(toValue(postId))),
+    retry: false,
   });
 }
 
-/** 我的作品（含私密与被下架）。TODO(#24)：换成生成的 `listMyPosts` 请求函数。 */
+/** 我的作品（含私密与已下架）。 */
 export function useMyPostsQuery() {
   return useQuery<MyPostItem[]>({
     queryKey: feedKeys.mine(),
-    queryFn: () => fetchMyPosts(),
+    queryFn: async () => toMyPostItems((await listMine({ page: 1, pageSize: 100 })).items),
   });
 }
 
-/** 多维检索。TODO(#25)：换成生成的 `search` 请求函数，参数结构已与契约一致。 */
+/** 多维检索。 */
 export function useSearchQuery(
   criteria: MaybeRefOrGetter<PostSearchCriteria>,
   enabled: MaybeRefOrGetter<boolean>,
 ) {
   return useQuery<PostCardItem[]>({
-    queryKey: computed(() => [...feedKeys.all, "search", toValue(criteria)] as const),
-    queryFn: () => fetchSearch(toValue(criteria)),
+    queryKey: computed(() => feedKeys.search(toValue(criteria))),
+    queryFn: async () => {
+      const current = toValue(criteria);
+      const page = await search({
+        keyword: current.keyword,
+        tagIds: current.tagIds,
+        from: current.from,
+        to: current.to,
+        contentType: current.contentType,
+        sort: current.sort,
+        page: 1,
+        pageSize: DEFAULT_PAGE_SIZE,
+      });
+      return toCardItems(page.items);
+    },
     enabled: computed(() => toValue(enabled)),
   });
 }

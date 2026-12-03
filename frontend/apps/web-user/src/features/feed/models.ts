@@ -59,9 +59,11 @@ export interface PostRatingSummary {
 
 /** 当前访问者的互动状态；游客或接口未接入时为 null。 */
 export interface PostViewerState {
-  liked: boolean;
-  collected: boolean;
-  followingAuthor: boolean;
+  /** 未接入的字段服务端返回 null，表示「不可知」；不要压成 false。 */
+  liked: boolean | null;
+  collected: boolean | null;
+  followingAuthor: boolean | null;
+  mutualFollow: boolean | null;
   myRating: number | null;
 }
 

@@ -82,6 +82,30 @@ public class PostQueryService {
 
     private static final String COUNT_SQL_TEMPLATE = "SELECT count(*) FROM posts p WHERE %s";
 
+    private static final String MINE_WHERE = "p.author_id = ?::uuid AND p.status <> 'DELETED'";
+
+    private static final String MINE_COUNT_SQL = "SELECT count(*) FROM posts p WHERE " + MINE_WHERE;
+
+    private static final String MINE_SQL_TEMPLATE =
+            """
+            SELECT p.id, p.author_id, p.title, p.post_type, p.created_at, p.visibility, p.status,
+                   p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg,
+                   u.nickname, u.avatar_url,
+                   media.cover_url, media.thumb_url, media.raw_url
+              FROM posts p
+              JOIN sys_user u ON u.id = p.author_id
+              LEFT JOIN LATERAL (
+                   SELECT m.cover_url, m.thumb_url, m.raw_url
+                     FROM media_assets m
+                    WHERE m.post_id = p.id
+                    ORDER BY m.created_at, m.id
+                    LIMIT 1
+              ) media ON TRUE
+             WHERE %s
+             ORDER BY p.created_at DESC, p.id DESC
+             LIMIT ? OFFSET ?
+            """;
+
     private static final String DETAIL_SQL =
             """
             SELECT p.id, p.title, p.content, p.post_type, p.visibility, p.status,
@@ -231,6 +255,27 @@ public class PostQueryService {
                 viewerId == null ? null : new PostViewerStateResp(null, null, null, mutualFollow, null));
     }
 
+    /** 「我的作品」：当前用户自己的全部作品，含私密与已下架，排除逻辑删除。 */
+    @Transactional(readOnly = true)
+    public PageResult<MyPostSummaryResp> listMine(UUID authorId, PageQuery pageQuery) {
+        Long counted = jdbcTemplate.queryForObject(MINE_COUNT_SQL, Long.class, authorId.toString());
+        long total = counted == null ? 0L : counted;
+        if (total == 0) {
+            return PageResult.of(List.of(), pageQuery, 0);
+        }
+
+        String sql = MINE_SQL_TEMPLATE.formatted(MINE_WHERE);
+        List<MyRow> rows = jdbcTemplate.query(
+                sql, (rs, rowNum) -> mapMyRow(rs), authorId.toString(), pageQuery.pageSize(), pageQuery.offset());
+
+        Map<UUID, List<PostTagResp>> tagsByPost =
+                loadTags(rows.stream().map(MyRow::postId).toList());
+        List<MyPostSummaryResp> items = rows.stream()
+                .map(row -> row.toResp(tagsByPost.getOrDefault(row.postId(), List.of())))
+                .toList();
+        return PageResult.of(items, pageQuery, total);
+    }
+
     /** 可见性谓词：把「当前访问者的互关作者集合」拼成 SQL 数组字面量后代入模板。 */
     private String visibilityPredicate(UUID viewerId) {
         return VISIBILITY_PREDICATE.formatted(mutualFollowArray(viewerId));
@@ -347,6 +392,28 @@ public class PostQueryService {
                 formatTimestamp(rs.getObject("created_at", OffsetDateTime.class)));
     }
 
+    private MyRow mapMyRow(ResultSet rs) throws SQLException {
+        String postType = rs.getString("post_type");
+        String cover =
+                resolveCover(postType, rs.getString("cover_url"), rs.getString("thumb_url"), rs.getString("raw_url"));
+        UUID authorId = rs.getObject("author_id", UUID.class);
+        return new MyRow(
+                rs.getObject("id", UUID.class),
+                rs.getString("title"),
+                cover,
+                postType,
+                new PostAuthorResp(authorId, rs.getString("nickname"), rs.getString("avatar_url")),
+                new PostStatsResp(
+                        rs.getInt("like_count"),
+                        rs.getInt("collect_count"),
+                        rs.getInt("comment_count"),
+                        rs.getInt("rating_count"),
+                        rs.getBigDecimal("rating_avg")),
+                formatTimestamp(rs.getObject("created_at", OffsetDateTime.class)),
+                rs.getString("visibility"),
+                rs.getString("status"));
+    }
+
     private PostMediaResp mapMedia(ResultSet rs) throws SQLException {
         return new PostMediaResp(
                 rs.getObject("id", UUID.class),
@@ -404,6 +471,23 @@ public class PostQueryService {
     }
 
     /** 发现流投影的中间结果，避免把公开 DTO 当内部载体。 */
+    private record MyRow(
+            UUID postId,
+            String title,
+            String coverUrl,
+            String contentType,
+            PostAuthorResp author,
+            PostStatsResp stats,
+            String createdAt,
+            String visibility,
+            String status) {
+
+        MyPostSummaryResp toResp(List<PostTagResp> tags) {
+            return new MyPostSummaryResp(
+                    postId, title, coverUrl, contentType, author, tags, stats, createdAt, visibility, status);
+        }
+    }
+
     private record FeedRow(
             UUID postId,
             String title,
