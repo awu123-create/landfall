@@ -5,7 +5,12 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
-import type { ListFeedParams, PageResultPostSummaryResp, PostDetailResp } from "../model";
+import type {
+  ListFeedParams,
+  PageResultPostSummaryResp,
+  PostDetailResp,
+  SearchParams,
+} from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
 
@@ -21,6 +26,19 @@ export const listFeed = (
 ) => {
   return customInstance<PageResultPostSummaryResp>(
     { url: `/api/v1/public/posts`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * 关键词 / 多标签 AND / 发布日期区间 / 内容形态；至少一个筛选条件
+ * @summary 多维检索
+ */
+export const search = (
+  params?: SearchParams,
+  options?: SecondParameter<typeof customInstance<PageResultPostSummaryResp>>,
+) => {
+  return customInstance<PageResultPostSummaryResp>(
+    { url: `/api/v1/public/posts/search`, method: "GET", params },
     options,
   );
 };
@@ -43,4 +61,5 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 export type ListFeedResult = NonNullable<Awaited<ReturnType<typeof listFeed>>>;
+export type SearchResult = NonNullable<Awaited<ReturnType<typeof search>>>;
 export type GetDetailResult = NonNullable<Awaited<ReturnType<typeof getDetail>>>;

@@ -31,6 +31,7 @@ export * from "./postSummaryResp.ts";
 export * from "./postTagResp.ts";
 export * from "./postViewerStateResp.ts";
 export * from "./registerReq.ts";
+export * from "./searchParams.ts";
 export * from "./statOverviewResp.ts";
 export * from "./userProfileResp.ts";
 export * from "./userSummaryResp.ts";
