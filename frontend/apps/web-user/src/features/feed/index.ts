@@ -12,6 +12,7 @@ export {
 export { isEmptyCriteria } from "./search-criteria";
 export type { PostSearchCriteria } from "./search-criteria";
 export { useOpenAuthorProfile } from "./use-open-author";
+export { isMockFeedEnabled } from "./mock-switch";
 export type {
   CoverAspect,
   MyPostItem,
