@@ -7,7 +7,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import java.util.UUID;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -26,14 +25,10 @@ class PostController {
         this.authContext = authContext;
     }
 
-        @Operation(summary = "发布纯文本作品")
+    @Operation(summary = "发布纯文本作品")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
     @PostMapping
     ApiResponse<PostResp> createPost(@Valid @RequestBody CreatePostReq req) {
-        // 调用 Service 获取生成的 UUID
-        UUID postId = postCommandService.createTextPost(authContext.requireUserId(), req);
-        
-        // 返回 DTO，因为我们本周只做纯文本，所以 contentType 固定传 "TEXT"
-        return ApiResponse.ok(new PostResp(postId, "TEXT"));
+        return ApiResponse.ok(new PostResp(postCommandService.createTextPost(authContext.requireUserId(), req)));
     }
 }

@@ -14,7 +14,7 @@ CREATE TABLE posts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-like_count    INT NOT NULL DEFAULT 0,
+    like_count    INT NOT NULL DEFAULT 0,
     collect_count INT NOT NULL DEFAULT 0,
     comment_count INT NOT NULL DEFAULT 0,
     rating_sum    INT NOT NULL DEFAULT 0,
@@ -34,8 +34,16 @@ like_count    INT NOT NULL DEFAULT 0,
             'PENDING_AI', 'AI_PASSED', 'MANUAL_REVIEW',
             'AI_REJECTED', 'MANUAL_PASSED', 'MANUAL_REJECTED'
         )),
+
     CONSTRAINT chk_posts_text_content
-        CHECK (post_type <> 'TEXT' OR (content IS NOT NULL AND btrim(content) <> ''))
+        CHECK (post_type <> 'TEXT' OR (content IS NOT NULL AND btrim(content) <> '')),
+    CONSTRAINT chk_posts_counts_non_negative
+        CHECK (
+            like_count >= 0 AND collect_count >= 0 AND comment_count >= 0
+            AND rating_sum >= 0 AND rating_count >= 0
+        ),
+    CONSTRAINT chk_posts_rating_avg_range
+        CHECK (rating_avg BETWEEN 0 AND 5)
 );
 
 -- 首页/个人主页按时间倒序；id 作为同毫秒的 tie-breaker

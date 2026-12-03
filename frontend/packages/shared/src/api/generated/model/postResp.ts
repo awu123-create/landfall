@@ -7,8 +7,6 @@
  */
 
 export interface PostResp {
-  /** 作品类型 */
-  contentType: string;
   /** 新作品 ID */
   postId: string;
 }

@@ -503,10 +503,6 @@
       },
       "PostResp": {
         "properties": {
-          "contentType": {
-            "description": "作品类型",
-            "type": "string"
-          },
           "postId": {
             "description": "新作品 ID",
             "format": "uuid",
@@ -514,7 +510,6 @@
           }
         },
         "required": [
-          "contentType",
           "postId"
         ],
         "type": "object"
