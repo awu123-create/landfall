@@ -2,6 +2,8 @@ import { getDetail, isApiError, listFeed, listMine, search } from "@landfall/sha
 import { useQuery } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { toCardItems, toDetailItem, toMyPostItems } from "./api-adapters";
+import { fetchDiscoverFeed, fetchMyPosts, fetchPostDetail, fetchSearch } from "./mock-posts";
+import { isMockFeedEnabled } from "./mock-switch";
 import type { MyPostItem, PostCardItem, PostDetailItem } from "./models";
 import type { PostSearchCriteria } from "./search-criteria";
 
@@ -28,8 +30,12 @@ export const feedKeys = {
 export function useDiscoverQuery() {
   return useQuery<PostCardItem[]>({
     queryKey: feedKeys.list({ sort: "LATEST" }),
-    queryFn: async () =>
-      toCardItems((await listFeed({ page: 1, pageSize: DEFAULT_PAGE_SIZE })).items),
+    queryFn: async () => {
+      if (isMockFeedEnabled()) {
+        return fetchDiscoverFeed();
+      }
+      return toCardItems((await listFeed({ page: 1, pageSize: DEFAULT_PAGE_SIZE })).items);
+    },
   });
 }
 
@@ -43,6 +49,9 @@ export function usePostDetailQuery(postId: MaybeRefOrGetter<string>) {
   return useQuery<PostDetailItem | null>({
     queryKey: computed(() => feedKeys.detail(toValue(postId))),
     queryFn: async () => {
+      if (isMockFeedEnabled()) {
+        return fetchPostDetail(toValue(postId));
+      }
       try {
         return toDetailItem(await getDetail(toValue(postId)));
       } catch (error) {
@@ -61,7 +70,12 @@ export function usePostDetailQuery(postId: MaybeRefOrGetter<string>) {
 export function useMyPostsQuery() {
   return useQuery<MyPostItem[]>({
     queryKey: feedKeys.mine(),
-    queryFn: async () => toMyPostItems((await listMine({ page: 1, pageSize: 100 })).items),
+    queryFn: async () => {
+      if (isMockFeedEnabled()) {
+        return fetchMyPosts();
+      }
+      return toMyPostItems((await listMine({ page: 1, pageSize: 100 })).items);
+    },
   });
 }
 
@@ -74,6 +88,9 @@ export function useSearchQuery(
     queryKey: computed(() => feedKeys.search(toValue(criteria))),
     queryFn: async () => {
       const current = toValue(criteria);
+      if (isMockFeedEnabled()) {
+        return fetchSearch(current);
+      }
       const page = await search({
         keyword: current.keyword,
         tagIds: current.tagIds,

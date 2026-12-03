@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { AuthAccountMenu } from "@/features/auth";
+import { isMockFeedEnabled } from "@/features/feed";
 import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { APP_NAV_ITEMS } from "./nav-items";
@@ -18,6 +19,9 @@ const route = useRoute();
 const activeKey = computed(
   () => APP_NAV_ITEMS.find((item) => item.to !== undefined && item.to === route.path)?.key ?? null,
 );
+
+/** 演示数据角标：避免把本地演示数据误当成真实接口返回。 */
+const showDemoBadge = computed(() => isMockFeedEnabled());
 </script>
 
 <template>
@@ -93,6 +97,13 @@ const activeKey = computed(
         <slot />
       </main>
     </div>
+
+    <span
+      v-if="showDemoBadge"
+      class="pointer-events-none fixed bottom-2 left-2 z-40 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-medium text-white shadow"
+    >
+      演示数据
+    </span>
 
     <nav
       aria-label="主导航"

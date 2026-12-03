@@ -70,6 +70,8 @@ function apiPage(count: number) {
 }
 
 beforeEach(() => {
+  // 页面测试走真接口分支（用桩替换请求函数），关掉演示数据开关。
+  vi.stubEnv("VITE_USE_MOCK_FEED", "false");
   listFeedMock.mockResolvedValue(apiPage(10));
   searchMock.mockResolvedValue(apiPage(1));
   getDetailMock.mockResolvedValue({
