@@ -3,10 +3,11 @@ import { ArrowLeft, Heart, MessageCircle, Star } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
 import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
-import { usePostDetailQuery } from "@/features/feed";
+import { usePostDetailQuery, useOpenAuthorProfile } from "@/features/feed";
 import { AppShell } from "@/layouts";
 
 const route = useRoute();
+const openAuthorProfile = useOpenAuthorProfile();
 const postId = computed(() => String(route.params.postId ?? ""));
 const detailQuery = usePostDetailQuery(postId);
 
@@ -78,18 +79,27 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
 
         <div class="flex flex-col gap-4 p-5 lg:p-6">
           <div class="flex items-center gap-3">
-            <Avatar class="size-9">
-              <AvatarImage
-                v-if="post.author.avatarUrl"
-                :src="post.author.avatarUrl"
-                :alt="`${post.author.nickname}的头像`"
-              />
-              <AvatarFallback>{{ initial }}</AvatarFallback>
-            </Avatar>
-            <div class="min-w-0">
-              <p class="truncate text-sm font-medium text-foreground">{{ post.author.nickname }}</p>
-              <p class="text-xs text-muted-foreground">{{ post.createdAt.slice(0, 10) }}</p>
-            </div>
+            <button
+              type="button"
+              class="flex min-w-0 items-center gap-3 rounded-full hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              :aria-label="`查看 ${post.author.nickname} 的主页`"
+              @click="openAuthorProfile(post.author.userId)"
+            >
+              <Avatar class="size-9">
+                <AvatarImage
+                  v-if="post.author.avatarUrl"
+                  :src="post.author.avatarUrl"
+                  :alt="`${post.author.nickname}的头像`"
+                />
+                <AvatarFallback>{{ initial }}</AvatarFallback>
+              </Avatar>
+              <div class="min-w-0 text-left">
+                <p class="truncate text-sm font-medium text-foreground">
+                  {{ post.author.nickname }}
+                </p>
+                <p class="text-xs text-muted-foreground">{{ post.createdAt.slice(0, 10) }}</p>
+              </div>
+            </button>
             <!-- 包 5 的关注按钮挂载点：<FollowButton :user-id="post.author.userId" /> -->
             <Button
               type="button"

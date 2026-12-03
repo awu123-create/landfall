@@ -95,12 +95,23 @@ describe("PostCard", () => {
     expect(getByText("1.3万")).toBeTruthy();
   });
 
-  it("点击卡片抛出作品 ID", async () => {
-    const { getByRole, emitted } = render(PostCard, { props: { post: createPost() } });
+  it("点击卡片主体抛出作品 ID", async () => {
+    const { getAllByRole, emitted } = render(PostCard, { props: { post: createPost() } });
+    const mainButton = getAllByRole("button")[0];
+    if (!mainButton) throw new Error("卡片没有渲染出主体按钮");
 
-    await fireEvent.click(getByRole("button"));
+    await fireEvent.click(mainButton);
 
     expect(emitted().select?.[0]).toEqual(["p-1"]);
+  });
+
+  it("点击作者头像抛出作者 ID，且不触发打开作品", async () => {
+    const { getByRole, emitted } = render(PostCard, { props: { post: createPost() } });
+
+    await fireEvent.click(getByRole("button", { name: "查看 阿屿 的主页" }));
+
+    expect(emitted().author?.[0]).toEqual(["u-1"]);
+    expect(emitted().select).toBeUndefined();
   });
 });
 
@@ -134,12 +145,12 @@ describe("WaterfallGrid", () => {
   });
 
   it("有数据时渲染卡片网格，并提示没有更多", () => {
-    const { getByTestId, getAllByRole, getByText } = render(WaterfallGrid, {
+    const { getByTestId, getAllByTestId, getByText } = render(WaterfallGrid, {
       props: { posts: [createPost(), createPost({ postId: "p-2", title: "第二篇" })] },
     });
 
     expect(getByTestId("feed-grid")).toBeTruthy();
-    expect(getAllByRole("button")).toHaveLength(2);
+    expect(getAllByTestId("post-card")).toHaveLength(2);
     expect(getByText("没有更多了")).toBeTruthy();
   });
 

@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { RouterLink, useRouter } from "vue-router";
-import { WaterfallGrid, useDiscoverQuery, type PostCardItem } from "@/features/feed";
+import {
+  WaterfallGrid,
+  useDiscoverQuery,
+  useOpenAuthorProfile,
+  type PostCardItem,
+} from "@/features/feed";
 import { AppShell } from "@/layouts";
 
 const router = useRouter();
+const openAuthorProfile = useOpenAuthorProfile();
 const feedQuery = useDiscoverQuery();
 const posts = computed<PostCardItem[]>(() => feedQuery.data.value ?? []);
 
@@ -30,6 +36,7 @@ function openPost(postId: string): void {
         :is-error="feedQuery.isError.value"
         empty-title="还没有作品"
         @select="openPost"
+        @author="openAuthorProfile"
         @retry="feedQuery.refetch()"
       />
     </div>
