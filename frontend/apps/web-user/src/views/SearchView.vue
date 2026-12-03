@@ -5,6 +5,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   WaterfallGrid,
+  useOpenAuthorProfile,
   useSearchQuery,
   type PostCardItem,
   type PostContentType,
@@ -14,6 +15,7 @@ import { AppShell } from "@/layouts";
 
 const route = useRoute();
 const router = useRouter();
+const openAuthorProfile = useOpenAuthorProfile();
 
 const keyword = ref(String(route.query.keyword ?? ""));
 const contentType = ref(String(route.query.type ?? ""));
@@ -126,6 +128,7 @@ function openPost(postId: string): void {
         :is-error="searchQuery.isError.value"
         empty-title="没有符合条件的作品"
         @select="openPost"
+        @author="openAuthorProfile"
         @retry="searchQuery.refetch()"
       />
     </div>

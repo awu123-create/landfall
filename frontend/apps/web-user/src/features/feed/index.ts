@@ -10,6 +10,7 @@ export {
 } from "./queries";
 export { isEmptyCriteria } from "./search-criteria";
 export type { PostSearchCriteria } from "./search-criteria";
+export { useOpenAuthorProfile } from "./use-open-author";
 export type {
   CoverAspect,
   MyPostItem,

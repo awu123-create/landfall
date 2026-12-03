@@ -53,10 +53,10 @@ async function renderPage(path: string, component: unknown) {
 
 describe("DiscoverView", () => {
   it("加载完成后渲染瀑布流卡片", async () => {
-    const { findAllByRole } = await renderPage("/", DiscoverView);
+    const { findAllByTestId } = await renderPage("/", DiscoverView);
 
     await waitFor(async () => {
-      expect(await findAllByRole("button")).toHaveLength(10);
+      expect(await findAllByTestId("post-card")).toHaveLength(10);
     });
   });
 

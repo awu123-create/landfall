@@ -29,6 +29,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   select: [postId: string];
+  author: [authorId: string];
   retry: [];
   loadMore: [];
 }>();
@@ -107,6 +108,7 @@ const SKELETON_HEIGHTS = ["14rem", "18rem", "12rem", "16rem", "20rem", "13rem"];
           :post="post"
           class="mb-3 break-inside-avoid"
           @select="emit('select', $event)"
+          @author="emit('author', $event)"
         />
       </div>
 

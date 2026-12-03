@@ -5,7 +5,7 @@ import { computed } from "vue";
 import type { CoverAspect, PostCardItem } from "./models";
 
 const props = defineProps<{ post: PostCardItem }>();
-const emit = defineEmits<{ select: [postId: string] }>();
+const emit = defineEmits<{ select: [postId: string]; author: [authorId: string] }>();
 
 const ASPECT_RATIO: Record<CoverAspect, string> = {
   "1:1": "1 / 1",
@@ -30,57 +30,68 @@ function formatCount(value: number): string {
   if (value < 10000) return String(value);
   return `${(value / 10000).toFixed(1).replace(/\.0$/, "")}万`;
 }
-
-function handleSelect(): void {
-  emit("select", props.post.postId);
-}
 </script>
 
 <template>
-  <button
-    type="button"
-    class="group flex w-full flex-col overflow-hidden rounded-card bg-card text-left shadow-card transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-    @click="handleSelect"
+  <!--
+    根节点是 article 而不是 button：卡片里有两个独立可点的目标（进详情 / 进作者主页），
+    button 内再嵌可聚焦控件是非法 HTML，读屏也会把两个动作混成一个。
+  -->
+  <article
+    :data-testid="'post-card'"
+    class="group flex w-full flex-col overflow-hidden rounded-card bg-card shadow-card transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-card-hover"
   >
-    <div v-if="hasCover" class="relative w-full overflow-hidden bg-muted" :style="coverStyle">
-      <img
-        :src="post.coverUrl ?? ''"
-        :alt="`${post.title} 的封面`"
-        class="size-full object-cover"
-        loading="lazy"
-        decoding="async"
-      />
-      <span
-        v-if="post.contentType === 'VIDEO'"
-        class="absolute right-2 top-2 grid size-7 place-items-center rounded-full bg-foreground/60 text-background"
+    <button
+      type="button"
+      class="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      @click="emit('select', post.postId)"
+    >
+      <div v-if="hasCover" class="relative w-full overflow-hidden bg-muted" :style="coverStyle">
+        <img
+          :src="post.coverUrl ?? ''"
+          :alt="`${post.title} 的封面`"
+          class="size-full object-cover"
+          loading="lazy"
+          decoding="async"
+        />
+        <span
+          v-if="post.contentType === 'VIDEO'"
+          class="absolute right-2 top-2 grid size-7 place-items-center rounded-full bg-foreground/60 text-background"
+          aria-hidden="true"
+        >
+          <Play class="size-3.5 fill-current" />
+        </span>
+      </div>
+
+      <div
+        v-else-if="isCoverMissing"
+        class="grid w-full place-items-center bg-muted text-xs text-muted-foreground"
+        :style="coverStyle"
         aria-hidden="true"
       >
-        <Play class="size-3.5 fill-current" />
-      </span>
-    </div>
+        封面生成中
+      </div>
 
-    <div
-      v-else-if="isCoverMissing"
-      class="grid w-full place-items-center bg-muted text-xs text-muted-foreground"
-      :style="coverStyle"
-      aria-hidden="true"
-    >
-      封面生成中
-    </div>
+      <div class="flex flex-col gap-2 px-3 pt-2.5">
+        <p class="line-clamp-2 text-[13px] font-medium leading-snug text-card-foreground">
+          {{ post.title }}
+        </p>
+        <p
+          v-if="isText && post.excerpt"
+          class="line-clamp-3 text-[13px] leading-relaxed text-muted-foreground"
+        >
+          {{ post.excerpt }}
+        </p>
+      </div>
+    </button>
 
-    <div class="flex flex-col gap-2 px-3 pb-3 pt-2.5">
-      <p class="line-clamp-2 text-[13px] font-medium leading-snug text-card-foreground">
-        {{ post.title }}
-      </p>
-
-      <p
-        v-if="isText && post.excerpt"
-        class="line-clamp-3 text-[13px] leading-relaxed text-muted-foreground"
+    <div class="flex items-center gap-1.5 px-3 pb-3 pt-2 text-[11.5px] text-muted-foreground">
+      <button
+        type="button"
+        class="flex min-w-0 items-center gap-1.5 rounded-full hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        :aria-label="`查看 ${post.author.nickname} 的主页`"
+        @click="emit('author', post.author.userId)"
       >
-        {{ post.excerpt }}
-      </p>
-
-      <div class="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
         <Avatar class="size-[18px] shrink-0">
           <AvatarImage
             v-if="post.author.avatarUrl"
@@ -90,11 +101,11 @@ function handleSelect(): void {
           <AvatarFallback>{{ initial }}</AvatarFallback>
         </Avatar>
         <span class="truncate">{{ post.author.nickname }}</span>
-        <span class="ml-auto shrink-0 tabular-nums">
-          <span aria-hidden="true">♥ </span>
-          <span class="sr-only">点赞数</span>{{ formatCount(post.stats.likeCount) }}
-        </span>
-      </div>
+      </button>
+      <span class="ml-auto shrink-0 tabular-nums">
+        <span aria-hidden="true">♥ </span>
+        <span class="sr-only">点赞数</span>{{ formatCount(post.stats.likeCount) }}
+      </span>
     </div>
-  </button>
+  </article>
 </template>
