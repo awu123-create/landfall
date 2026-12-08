@@ -13,5 +13,10 @@ export const router = createRouter({
       name: "admin-dashboard",
       component: () => import("@/views/DashboardView.vue"),
     },
+    {
+      path: "/words",
+      name: "admin-words",
+      component: () => import("@/views/SensitiveWordsView.vue"),
+    },
   ],
 });

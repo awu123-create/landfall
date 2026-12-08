@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BarChart3, RefreshCw } from "@lucide/vue";
+import { BarChart3, RefreshCw, ShieldAlert } from "@lucide/vue";
 import { health, isApiError } from "@landfall/shared";
 import {
   Badge,
@@ -69,10 +69,16 @@ function formatErrorMessage(error: unknown): string {
           <RefreshCw class="size-4" aria-hidden="true" />
           重新检测后端连通性
         </Button>
-        <RouterLink to="/dashboard" :class="buttonVariants({ variant: 'default' })">
-          <BarChart3 class="size-4" aria-hidden="true" />
-          进入活跃统计看板
-        </RouterLink>
+        <div class="flex flex-wrap items-center gap-2">
+          <RouterLink to="/words" :class="buttonVariants({ variant: 'secondary' })">
+            <ShieldAlert class="size-4" aria-hidden="true" />
+            进入敏感词库管理
+          </RouterLink>
+          <RouterLink to="/dashboard" :class="buttonVariants({ variant: 'default' })">
+            <BarChart3 class="size-4" aria-hidden="true" />
+            进入活跃统计看板
+          </RouterLink>
+        </div>
       </CardFooter>
     </Card>
   </main>

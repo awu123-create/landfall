@@ -4,7 +4,7 @@
 
 ## 后端包结构与依赖方向
 
-后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`post`、`social`、`stat` 四个业务模块与 `media`、`storage` 两个基础模块：
+后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`moderation`、`post`、`social`、`stat` 五个业务模块与 `media`、`storage` 两个基础模块：
 
 ```text
 com.landfall
@@ -21,6 +21,8 @@ com.landfall
 ├── module
 │   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserRegistrationMetrics、UserSummary
 │   │   └── internal             # 注册/登录/OpaqueToken 会话/RBAC 实现与 sys_* 持久化映射
+│   ├── moderation               # 敏感词同步检测门面：SensitiveWordGuard、SensitiveCheckResult、SensitiveWordLevel、SensitiveWordMatch
+│   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
 │   ├── post                     # 作品读写：公开读取入口与可见性策略 PostAccessPolicy
 │   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖）、PostQueryService、PostCommandService、读 DTO
 │   ├── media                    # 媒体上传与字节流读取
@@ -118,6 +120,20 @@ GET /api/v1/admin/stats/overview → ApiResponse<StatOverviewResp>
 - **统计口径与跨模块隔离**：`StatQueryService` 统一按 `Asia/Shanghai` 自然日构造近 7 日左闭右开区间 `[today - 6d 00:00:00, today + 1d 00:00:00)`，通过 `UserRegistrationMetrics` 读取未软删有效用户总数（`deleted_at IS NULL`）与每日新增注册数，通过 `ActivityLogQuery` 读取 `user_activity_logs` 每日去重活跃用户数（`COUNT(DISTINCT user_id)`）；缺失日统一补 `0` 且按日期升序返回，`todayNewUsers` 与 `todayDau` 直接取自同一窗口当日槽位，保证指标卡与近 7 日趋势末日数值一致。
 - **后台看板挂载**：`frontend/apps/web-admin` 通过 `/dashboard` 路由挂载薄页面壳 `views/DashboardView.vue`，内部组合 `features/dashboard/`（`StatsDashboardPanel` + 按需注册的 ECharts 柱线组合图 + `@tanstack/vue-query` 消费 Orval 生成的 `statOverview`）。
 
+## 敏感词同步检测与热更新链路（moderation）
+
+```text
+GET    /api/v1/admin/sensitive-words         → ApiResponse<PageResult<SensitiveWordResp>>
+POST   /api/v1/admin/sensitive-words         → ApiResponse<SensitiveWordResp>
+PUT    /api/v1/admin/sensitive-words/{wordId}→ ApiResponse<SensitiveWordResp>
+DELETE /api/v1/admin/sensitive-words/{wordId}→ ApiResponse<Void>
+POST   /api/v1/admin/sensitive-words/check   → ApiResponse<SensitiveWordCheckResp>
+```
+
+- **表与词条归一化**：表结构见迁移 [V004__moderation_init_sensitive_words.sql](../backend/src/main/resources/db/migration/V004__moderation_init_sensitive_words.sql)；敏感词统一去首尾空白转小写入库并设唯一索引 `uk_sensitive_words_word`，按 `HIGH` / `NORMAL` 分级。
+- **DFA + Redis 版本号热更新**：`DfaMatcher` 构建不可变内存前缀树（支持大小写不敏感与重叠长词捕获）；`SensitiveWordEngine` 热路径比对 Redis 键 `landfall:moderation:words:version`（一致时零 DB 读），词库增删改/启停后立即自增版本号并重建本地前缀树。
+- **跨模块接入与后台页面**：`com.landfall.module.moderation.SensitiveWordGuard` 向全组暴露 `check` / `assertClean`（命中返 `400` + `30004`），已接入作品发布（标题/正文/标签）与注册昵称校验；`web-admin` 挂载 `/words`（`views/SensitiveWordsView.vue` → `features/words/`），受 `admin:access` 与 `@SaCheckPermission("admin:word:manage")` 保护。
+
 ## 前端四包工作区与契约同步链路
 
 前端源码位于 `frontend/`（`pnpm workspace`，要求 `Node >= 22`、`pnpm 12.23.0`），当前已落盘四包工程底座与契约生成流水线：
@@ -129,7 +145,7 @@ frontend/
 │   └── ui/       # Tailwind CSS v4 语义令牌（theme.css，纯本地系统字体）、cn() 与 9 个 shadcn-vue/reka-ui 基础原语
 └── apps/
     ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token，含 features/auth/ 登录/注册弹窗与会话联动）
-    └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token，含 /dashboard 活跃统计看板）
+    └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token，含 /dashboard 活跃统计看板与 /words 敏感词库管理）
 ```
 
 - **免容器 OpenAPI 契约导出与 Orval 转换**：`backend/src/test/java/com/landfall/common/openapi/OpenApiContractExportTest.java` 通过 ArchUnit 扫描生产 `@RestController` 并经 `SpringObjenesis` 零依赖实例化，免连 PostgreSQL/Redis 即可经 `make openapi-export` 写出键序稳定的 `frontend/packages/shared/openapi.json`；`frontend/packages/shared/orval-transformer.ts` 过滤 2xx（含 `206` Range）裸二进制媒体流响应端点并将 2xx 成功响应 `ApiResponse<T>` 解包为内层业务类型（`ApiResponseVoid` 转为 `void`），仅清理不再被引用的外壳 Schema，与 `frontend/packages/shared/src/http/mutator.ts` 运行期解包行为保持编译期/运行期一致。
