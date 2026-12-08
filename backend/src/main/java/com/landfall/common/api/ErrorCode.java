@@ -31,12 +31,17 @@ public enum ErrorCode {
     INVALID_FILE_EXTENSION(30103, HttpStatus.BAD_REQUEST, "不支持的文件扩展名"),
     INVALID_FILE_HEADER(30104, HttpStatus.BAD_REQUEST, "文件内容与扩展名不符（魔数校验失败）"),
 
-    // 包 3 作品读取 (300xx)
+    // 包 3 作品读取与包 7 同步敏感词拦截 (300xx)
     POST_NOT_FOUND(30001, HttpStatus.NOT_FOUND, "作品不存在或无权查看"),
+    SENSITIVE_WORD_DETECTED(30004, HttpStatus.BAD_REQUEST, "内容包含敏感词"),
 
     // 包 5 社交与关注 (500xx)
     CANNOT_FOLLOW_SELF(50001, HttpStatus.BAD_REQUEST, "不能关注自己"),
-    USER_NOT_FOUND(50002, HttpStatus.NOT_FOUND, "目标用户不存在");
+    USER_NOT_FOUND(50002, HttpStatus.NOT_FOUND, "目标用户不存在"),
+
+    // 包 7 敏感词库与内容审核治理 (701xx)
+    SENSITIVE_WORD_ALREADY_EXISTS(70101, HttpStatus.BAD_REQUEST, "敏感词已存在"),
+    SENSITIVE_WORD_NOT_FOUND(70102, HttpStatus.NOT_FOUND, "敏感词不存在");
 
     private final int code;
     private final HttpStatus httpStatus;
