@@ -4,13 +4,13 @@
 
 ## 后端包结构与依赖方向
 
-后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`moderation`、`post`、`social`、`stat` 五个业务模块与 `media`、`storage` 两个基础模块：
+后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`moderation`、`post`、`recommendation`、`social`、`stat` 六个业务模块与 `media`、`storage` 两个基础模块：
 
 ```text
 com.landfall
 ├── LandfallApplication          # @SpringBootApplication + @ConfigurationPropertiesScan
 ├── common
-│   ├── activity                 # ActivityLogRecorder（写入）与 ActivityLogQuery（按自然日聚合 DAU）
+│   ├── activity                 # ActivityLogRecorder（写入）与 ActivityLogQuery（按自然日聚合 DAU 与读取近期作品互动流水）
 │   ├── api                      # ApiResponse<T>、ErrorCode、BusinessException、PaginationProperties、PageQuery、PageResult<T>
 │   ├── exception                # GlobalExceptionHandler（@RestControllerAdvice）
 │   ├── id                       # UuidV7Generator（薄封装 uuid-creator 的 RFC 9562 单调 UUIDv7）
@@ -25,6 +25,7 @@ com.landfall
 │   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
 │   ├── post                     # 作品读写：公开读取入口、可见性策略 PostAccessPolicy 与统计门面 PostStatMetrics（TagPostCount/TopRatedPostMetric）
 │   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖）、PostQueryService、PostCommandService、PostStatConfig、读 DTO
+│   ├── recommendation           # 推荐排序服务：PostRecommendationRanker、RecommendationCandidate（互动热度 × 时间衰减 × 用户标签偏好）
 │   ├── media                    # 媒体上传与字节流读取
 │   │   └── internal             # MediaFileController、MediaFileService
 │   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
@@ -48,6 +49,7 @@ com.landfall
 - **封面**：`posts` 不存封面，列表用 `LEFT JOIN LATERAL` 取该作品首条媒体的封面/缩略图/原图逐级回退，避免逐行补查。
 - **标签**：按当前页批量 `= ANY(?::uuid[])` 取回后在内存分组，不做 N+1。
 - **无权与不存在**：详情统一返回 `404` / `30001`，不区分二者以防存在性探测。
+- **推荐排序（`sort=RECOMMEND`）**：`PostQueryService` 在保持全部可见性与筛选 SQL 谓词不变的前提下取近期 500 条可见候选作品，调用 `com.landfall.module.recommendation.PostRecommendationRanker` 读取访问者近 30 天内有目标作品的互动流水（`ActivityLogQuery#findRecentPostActivities`），单批 `loadTags` 汇总候选作品与已互动作品标签后，按「互动热度（赞×3 + 藏×4 + 评×2 + 评分数×均分×1.5） × 时间衰减（重力曲线） × 标签偏好加权（`1 + ln(1 + tagAffinity) × 1.5`）」重排并切片分页；游客或无近期互动记录的冷启动用户自动退化为纯互动热度 + 时间衰减，深分页（offset ≥ 500）退化为 `LATEST`。`PostCommandService#createTextPost` 发文同步写入 `ActivityAction.POST_CREATE` 流水以支撑 DAU 与标签偏好积累。
 
 单向依赖关系：`common.exception -> common.api -> common.trace`、`common.web -> common.api`；`common.id`、`common.persistence` 与 `common.openapi` 无内部横向依赖。业务模块通过 `AuthContext`（当前用户）、`UserDirectory`（按 id 批量读取用户展示信息）与 `UserRegistrationMetrics`（读取未软删用户总数与按自然日汇总的新增注册数）访问身份数据，通过 `ActivityLogQuery` 读取按自然日汇总的 DAU，**不得直接依赖 `sys_user` 表或 auth 的 `.internal` 包**。
 
