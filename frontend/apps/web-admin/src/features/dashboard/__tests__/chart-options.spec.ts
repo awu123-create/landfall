@@ -1,10 +1,23 @@
-import { AUTH_ERROR_CODES, ApiError, type DailyStatResp } from "@landfall/shared";
+import {
+  AUTH_ERROR_CODES,
+  ApiError,
+  type ContentTypeStatResp,
+  type DailyStatResp,
+  type TagStatResp,
+  type TopRatedPostStatResp,
+} from "@landfall/shared";
 import { describe, expect, it } from "vitest";
 import {
   buildActivityTrendChartOption,
+  buildContentTypePieOption,
+  buildTopRatedPostsChartOption,
+  buildTopTagsBarOption,
   describeOverviewError,
   formatAxisDate,
+  formatContentTypeLabel,
+  summarizeContentTypeDistribution,
   summarizeSevenDayWindow,
+  truncateChartLabel,
 } from "../chart-options";
 import { statKeys } from "../queries";
 
@@ -18,6 +31,42 @@ const SAMPLE_TRENDS: DailyStatResp[] = [
   { date: "2026-12-02", newUsers: 5, dau: 12 },
 ];
 
+const SAMPLE_CONTENT_TYPES: ContentTypeStatResp[] = [
+  { contentType: "TEXT", count: 6 },
+  { contentType: "IMAGE", count: 10 },
+  { contentType: "VIDEO", count: 4 },
+];
+
+const SAMPLE_TOP_TAGS: TagStatResp[] = [
+  { tagId: "01960000-0000-7000-8000-000000000001", name: "摄影", postCount: 12 },
+  {
+    tagId: "01960000-0000-7000-8000-000000000002",
+    name: "海岛延时风光记录与随笔分享",
+    postCount: 7,
+  },
+];
+
+const SAMPLE_TOP_RATED: TopRatedPostStatResp[] = [
+  {
+    postId: "01960000-0000-7000-8000-000000000011",
+    title: "星夜灯塔延时摄影记录",
+    authorNickname: "观星者",
+    contentType: "VIDEO",
+    ratingAvg: 4.95,
+    ratingCount: 18,
+    likeCount: 64,
+  },
+  {
+    postId: "01960000-0000-7000-8000-000000000012",
+    title: "礁石手记",
+    authorNickname: "岛主",
+    contentType: "TEXT",
+    ratingAvg: 4.7,
+    ratingCount: 9,
+    likeCount: 25,
+  },
+];
+
 describe("dashboard stat helpers", () => {
   it("keeps statKeys hierarchical under admin stats prefix", () => {
     expect(statKeys.all).toEqual(["admin", "stats"]);
@@ -25,9 +74,16 @@ describe("dashboard stat helpers", () => {
     expect(statKeys.overview().slice(0, statKeys.all.length)).toEqual(statKeys.all);
   });
 
-  it("formats ISO dates into MM/DD axis labels and summarizes seven-day totals", () => {
+  it("formats labels, truncates long text, and summarizes seven-day & content-type windows", () => {
     expect(formatAxisDate("2026-12-02")).toBe("12/02");
     expect(formatAxisDate("custom")).toBe("custom");
+    expect(formatContentTypeLabel("TEXT")).toBe("纯文本");
+    expect(formatContentTypeLabel("IMAGE")).toBe("多图图文");
+    expect(formatContentTypeLabel("VIDEO")).toBe("短视频");
+    expect(formatContentTypeLabel("OTHER")).toBe("OTHER");
+    expect(truncateChartLabel("短标题", 6)).toBe("短标题");
+    expect(truncateChartLabel("超过长度限制的作品标题", 6)).toBe("超过长度限…");
+
     expect(summarizeSevenDayWindow(SAMPLE_TRENDS)).toEqual({
       totalNewUsers: 15,
       peakDau: 12,
@@ -35,6 +91,21 @@ describe("dashboard stat helpers", () => {
     expect(summarizeSevenDayWindow([])).toEqual({
       totalNewUsers: 0,
       peakDau: 0,
+    });
+
+    expect(summarizeContentTypeDistribution(SAMPLE_CONTENT_TYPES)).toEqual({
+      total: 20,
+      dominantLabel: "多图图文",
+    });
+    expect(
+      summarizeContentTypeDistribution([
+        { contentType: "TEXT", count: 0 },
+        { contentType: "IMAGE", count: 0 },
+        { contentType: "VIDEO", count: 0 },
+      ]),
+    ).toEqual({
+      total: 0,
+      dominantLabel: null,
     });
   });
 
@@ -59,6 +130,49 @@ describe("dashboard stat helpers", () => {
     expect(series[0]?.data).toEqual([2, 0, 4, 1, 3, 0, 5]);
     expect(series[1]?.type).toBe("line");
     expect(series[1]?.data).toEqual([5, 3, 9, 4, 8, 6, 12]);
+  });
+
+  it("builds content-type donut pie chart, top-tags horizontal bar, and top-rated 0..5 bar options", () => {
+    const pieOption = buildContentTypePieOption(SAMPLE_CONTENT_TYPES);
+    const pieSeries = Array.isArray(pieOption.series) ? pieOption.series : [];
+    expect(pieSeries).toHaveLength(1);
+    expect(pieSeries[0]?.type).toBe("pie");
+    const pieItems = Array.isArray(pieSeries[0]?.data) ? pieSeries[0].data : [];
+    expect(
+      pieItems.map((entry) =>
+        entry && typeof entry === "object" && "name" in entry && "value" in entry
+          ? { name: entry.name, value: entry.value }
+          : null,
+      ),
+    ).toEqual([
+      { name: "纯文本", value: 6 },
+      { name: "多图图文", value: 10 },
+      { name: "短视频", value: 4 },
+    ]);
+
+    const tagOption = buildTopTagsBarOption(SAMPLE_TOP_TAGS);
+    const tagXAxis = Array.isArray(tagOption.xAxis) ? tagOption.xAxis[0] : tagOption.xAxis;
+    const tagYAxis = Array.isArray(tagOption.yAxis) ? tagOption.yAxis[0] : tagOption.yAxis;
+    const tagSeries = Array.isArray(tagOption.series) ? tagOption.series : [];
+    expect(tagXAxis && "minInterval" in tagXAxis ? tagXAxis.minInterval : undefined).toBe(1);
+    expect(tagYAxis && "inverse" in tagYAxis ? tagYAxis.inverse : undefined).toBe(true);
+    expect(tagYAxis && "data" in tagYAxis ? tagYAxis.data : []).toEqual([
+      "#摄影",
+      "#海岛延时风光记录与随笔分享",
+    ]);
+    expect(tagSeries[0]?.data).toEqual([12, 7]);
+
+    const ratedOption = buildTopRatedPostsChartOption(SAMPLE_TOP_RATED);
+    const ratedXAxis = Array.isArray(ratedOption.xAxis) ? ratedOption.xAxis[0] : ratedOption.xAxis;
+    const ratedYAxis = Array.isArray(ratedOption.yAxis) ? ratedOption.yAxis[0] : ratedOption.yAxis;
+    const ratedSeries = Array.isArray(ratedOption.series) ? ratedOption.series : [];
+    expect(ratedXAxis && "max" in ratedXAxis ? ratedXAxis.max : undefined).toBe(5);
+    expect(ratedYAxis && "inverse" in ratedYAxis ? ratedYAxis.inverse : undefined).toBe(true);
+    expect(ratedYAxis && "data" in ratedYAxis ? ratedYAxis.data : []).toEqual([
+      "1. 星夜灯塔延时摄影记录",
+      "2. 礁石手记",
+    ]);
+    expect(ratedSeries[0]?.data).toEqual([4.95, 4.7]);
   });
 
   it("classifies auth, permission, business, and transport errors by numeric ErrorCode", () => {

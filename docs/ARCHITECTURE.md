@@ -23,14 +23,14 @@ com.landfall
 │   │   └── internal             # 注册/登录/OpaqueToken 会话、后台 RBAC 角色权限树管理与 sys_* 持久化映射
 │   ├── moderation               # 敏感词同步检测门面：SensitiveWordGuard、SensitiveCheckResult、SensitiveWordLevel、SensitiveWordMatch
 │   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
-│   ├── post                     # 作品读写：公开读取入口与可见性策略 PostAccessPolicy
-│   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖）、PostQueryService、PostCommandService、读 DTO
+│   ├── post                     # 作品读写：公开读取入口、可见性策略 PostAccessPolicy 与统计门面 PostStatMetrics（TagPostCount/TopRatedPostMetric）
+│   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖）、PostQueryService、PostCommandService、PostStatConfig、读 DTO
 │   ├── media                    # 媒体上传与字节流读取
 │   │   └── internal             # MediaFileController、MediaFileService
 │   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
 │   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
-│   └── stat                     # 管理后台活跃统计概览（总用户、今日新增、今日 DAU 与近 7 日趋势）
-│       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp
+│   └── stat                     # 管理后台统计看板概览（活跃指标、近 7 日趋势、热门标签、内容形态占比与高分作品榜）
+│       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp/TagStatResp/ContentTypeStatResp/TopRatedPostStatResp
 └── storage                      # StorageAdapter 抽象与 LocalDiskStorageAdapter 实现
 ```
 
@@ -132,8 +132,8 @@ GET /api/v1/admin/stats/overview → ApiResponse<StatOverviewResp>
 ```
 
 - **双层后台鉴权**：路由落在 `/api/v1/admin/**` 下，先由 `AuthConfig` 统一校验登录态与 `admin:access`（缺失返 `403` + `20007`），再由 `StatController` 的 `@SaCheckPermission("admin:stat:view")` 校验细粒度统计查看权限（缺失返 `403` + `20003`）。
-- **统计口径与跨模块隔离**：`StatQueryService` 统一按 `Asia/Shanghai` 自然日构造近 7 日左闭右开区间 `[today - 6d 00:00:00, today + 1d 00:00:00)`，通过 `UserRegistrationMetrics` 读取未软删有效用户总数（`deleted_at IS NULL`）与每日新增注册数，通过 `ActivityLogQuery` 读取 `user_activity_logs` 每日去重活跃用户数（`COUNT(DISTINCT user_id)`）；缺失日统一补 `0` 且按日期升序返回，`todayNewUsers` 与 `todayDau` 直接取自同一窗口当日槽位，保证指标卡与近 7 日趋势末日数值一致。
-- **后台看板挂载**：`frontend/apps/web-admin` 通过 `/dashboard` 路由挂载薄页面壳 `views/DashboardView.vue`，内部组合 `features/dashboard/`（`StatsDashboardPanel` + 按需注册的 ECharts 柱线组合图 + `@tanstack/vue-query` 消费 Orval 生成的 `statOverview`）。
+- **统计口径与跨模块隔离**：`StatQueryService` 统一按 `Asia/Shanghai` 自然日构造近 7 日左闭右开区间 `[today - 6d 00:00:00, today + 1d 00:00:00)`，通过 `UserRegistrationMetrics` 读取未软删有效用户总数（`deleted_at IS NULL`）与每日新增注册数，通过 `ActivityLogQuery` 读取 `user_activity_logs` 每日去重活跃用户数（`COUNT(DISTINCT user_id)`），并通过 `PostStatMetrics` 跨模块聚合已发布作品总量（`status = 'PUBLISHED'`）、热门标签 Top 10、内容形态占比（固定按 `TEXT` / `IMAGE` / `VIDEO` 补 0）与高分作品榜 Top 8（`rating_count > 0`，作者昵称经 `UserDirectory` 批量解析）；缺失日统一补 `0` 且按日期升序返回，`todayNewUsers` 与 `todayDau` 直接取自同一窗口当日槽位。
+- **后台看板挂载**：`frontend/apps/web-admin` 通过 `/dashboard` 路由挂载薄页面壳 `views/DashboardView.vue`，内部组合 `features/dashboard/`（`StatsDashboardPanel` + 统一复用的 `EChartCanvas` + 按需注册的 ECharts 柱线趋势图 / 内容形态环形饼图 / 热门标签与高分作品横向条形图 + `@tanstack/vue-query` 消费 Orval 生成的 `statOverview`）。
 
 ## 敏感词同步检测与热更新链路（moderation）
 

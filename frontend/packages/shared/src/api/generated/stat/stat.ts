@@ -12,7 +12,7 @@ import { customInstance } from "../../../http/mutator.ts";
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 /**
- * @summary 查询管理后台核心统计指标与近 7 日活跃趋势
+ * @summary 查询管理后台统计看板概览（核心指标、近 7 日趋势、热门标签、内容类型占比与高分作品榜）
  */
 export const statOverview = (
   options?: SecondParameter<typeof customInstance<StatOverviewResp>>,

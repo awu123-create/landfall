@@ -1,5 +1,12 @@
-import { AUTH_ERROR_CODES, isApiError, type DailyStatResp } from "@landfall/shared";
-import type { BarSeriesOption, LineSeriesOption } from "echarts/charts";
+import {
+  AUTH_ERROR_CODES,
+  isApiError,
+  type ContentTypeStatResp,
+  type DailyStatResp,
+  type TagStatResp,
+  type TopRatedPostStatResp,
+} from "@landfall/shared";
+import type { BarSeriesOption, LineSeriesOption, PieSeriesOption } from "echarts/charts";
 import type {
   GridComponentOption,
   LegendComponentOption,
@@ -7,9 +14,10 @@ import type {
 } from "echarts/components";
 import type { ComposeOption } from "echarts/core";
 
-export type ActivityTrendChartOption = ComposeOption<
+export type DashboardChartOption = ComposeOption<
   | BarSeriesOption
   | LineSeriesOption
+  | PieSeriesOption
   | GridComponentOption
   | TooltipComponentOption
   | LegendComponentOption
@@ -18,6 +26,11 @@ export type ActivityTrendChartOption = ComposeOption<
 export interface SevenDaySummary {
   totalNewUsers: number;
   peakDau: number;
+}
+
+export interface ContentTypeSummary {
+  total: number;
+  dominantLabel: string | null;
 }
 
 export interface OverviewErrorState {
@@ -32,11 +45,25 @@ const SERIES_LABELS = {
   dau: "日活 (DAU)",
 } as const;
 
+const CONTENT_TYPE_LABELS: Readonly<Record<string, string>> = {
+  TEXT: "纯文本",
+  IMAGE: "多图图文",
+  VIDEO: "短视频",
+};
+
+const CONTENT_TYPE_COLORS: Readonly<Record<string, string>> = {
+  TEXT: "#3b82f6",
+  IMAGE: "#10b981",
+  VIDEO: "#f59e0b",
+};
+
 const CHART_PALETTE = {
   newUsersBar: "#3b82f6",
   dauLine: "#0f766e",
   dauAreaTop: "rgba(15, 118, 110, 0.22)",
   dauAreaBottom: "rgba(15, 118, 110, 0.02)",
+  topTagsBar: "#0d9488",
+  topRatedBar: "#f59e0b",
   axisLabel: "#64748b",
   axisLine: "#cbd5e1",
   splitLine: "#e2e8f0",
@@ -44,12 +71,33 @@ const CHART_PALETTE = {
 
 const ISO_DATE_RE = /^\d{4}-(\d{2})-(\d{2})$/;
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 export function formatAxisDate(isoDate: string): string {
   const match = ISO_DATE_RE.exec(isoDate);
   if (!match) {
     return isoDate;
   }
   return `${match[1]}/${match[2]}`;
+}
+
+export function formatContentTypeLabel(contentType: string): string {
+  return CONTENT_TYPE_LABELS[contentType] ?? contentType;
+}
+
+export function truncateChartLabel(text: string, maxLength = 12): string {
+  const chars = Array.from(text);
+  if (chars.length <= maxLength) {
+    return text;
+  }
+  return `${chars.slice(0, Math.max(1, maxLength - 1)).join("")}…`;
 }
 
 export function summarizeSevenDayWindow(trends: readonly DailyStatResp[]): SevenDaySummary {
@@ -64,9 +112,26 @@ export function summarizeSevenDayWindow(trends: readonly DailyStatResp[]): Seven
   return { totalNewUsers, peakDau };
 }
 
+export function summarizeContentTypeDistribution(
+  distribution: readonly ContentTypeStatResp[],
+): ContentTypeSummary {
+  let total = 0;
+  let best: ContentTypeStatResp | null = null;
+  for (const item of distribution) {
+    total += item.count;
+    if (item.count > 0 && (!best || item.count > best.count)) {
+      best = item;
+    }
+  }
+  return {
+    total,
+    dominantLabel: best ? formatContentTypeLabel(best.contentType) : null,
+  };
+}
+
 export function buildActivityTrendChartOption(
   trends: readonly DailyStatResp[],
-): ActivityTrendChartOption {
+): DashboardChartOption {
   const fullDates = trends.map((item) => item.date);
   const axisLabels = fullDates.map(formatAxisDate);
   const newUsersSeries = trends.map((item) => item.newUsers);
@@ -86,10 +151,10 @@ export function buildActivityTrendChartOption(
           return "";
         }
         const index = typeof first.dataIndex === "number" ? first.dataIndex : -1;
-        const header = fullDates[index] ?? first.name ?? "";
+        const header = escapeHtml(fullDates[index] ?? first.name ?? "");
         const lines = items.map((entry) => {
           const marker = typeof entry.marker === "string" ? entry.marker : "";
-          const label = entry.seriesName ?? "";
+          const label = escapeHtml(entry.seriesName ?? "");
           const count = typeof entry.value === "number" ? entry.value.toLocaleString("zh-CN") : "0";
           return `${marker}${label}：<strong>${count}</strong> 人`;
         });
@@ -155,6 +220,205 @@ export function buildActivityTrendChartOption(
           },
         },
         data: dauSeries,
+      },
+    ],
+  };
+}
+
+export function buildContentTypePieOption(
+  distribution: readonly ContentTypeStatResp[],
+): DashboardChartOption {
+  const pieData = distribution.map((item) => ({
+    name: formatContentTypeLabel(item.contentType),
+    value: item.count,
+    itemStyle: {
+      color: CONTENT_TYPE_COLORS[item.contentType] ?? CHART_PALETTE.newUsersBar,
+    },
+  }));
+
+  return {
+    tooltip: {
+      trigger: "item",
+      formatter: (rawParams) => {
+        const entry = Array.isArray(rawParams) ? rawParams[0] : rawParams;
+        if (!entry) {
+          return "";
+        }
+        const marker = typeof entry.marker === "string" ? entry.marker : "";
+        const label = escapeHtml(entry.name ?? "");
+        const count = typeof entry.value === "number" ? entry.value.toLocaleString("zh-CN") : "0";
+        const percent = typeof entry.percent === "number" ? entry.percent.toFixed(1) : "0.0";
+        return `${marker}${label}：<strong>${count}</strong> 篇（${percent}%）`;
+      },
+    },
+    legend: {
+      bottom: 0,
+      left: "center",
+      textStyle: {
+        color: CHART_PALETTE.axisLabel,
+      },
+    },
+    series: [
+      {
+        name: "内容形态占比",
+        type: "pie",
+        radius: ["48%", "74%"],
+        center: ["50%", "44%"],
+        avoidLabelOverlap: true,
+        itemStyle: {
+          borderRadius: 6,
+          borderColor: "#ffffff",
+          borderWidth: 2,
+        },
+        label: {
+          formatter: "{b} {d}%",
+          color: CHART_PALETTE.axisLabel,
+        },
+        data: pieData,
+      },
+    ],
+  };
+}
+
+export function buildTopTagsBarOption(topTags: readonly TagStatResp[]): DashboardChartOption {
+  const fullNames = topTags.map((tag) => `#${tag.name}`);
+  const axisLabels = topTags.map((tag) => `#${truncateChartLabel(tag.name, 14)}`);
+  const values = topTags.map((tag) => tag.postCount);
+
+  return {
+    color: [CHART_PALETTE.topTagsBar],
+    tooltip: {
+      trigger: "axis",
+      axisPointer: {
+        type: "shadow",
+      },
+      formatter: (rawParams) => {
+        const items = Array.isArray(rawParams) ? rawParams : [rawParams];
+        const first = items[0];
+        if (!first) {
+          return "";
+        }
+        const index = typeof first.dataIndex === "number" ? first.dataIndex : -1;
+        const name = escapeHtml(fullNames[index] ?? first.name ?? "");
+        const marker = typeof first.marker === "string" ? first.marker : "";
+        const count = typeof first.value === "number" ? first.value.toLocaleString("zh-CN") : "0";
+        return `<div style="font-weight:600;margin-bottom:4px;">${name}</div>${marker}关联作品：<strong>${count}</strong> 篇`;
+      },
+    },
+    grid: {
+      top: 12,
+      right: 36,
+      bottom: 12,
+      left: 12,
+      containLabel: true,
+    },
+    xAxis: {
+      type: "value",
+      minInterval: 1,
+      axisLabel: { color: CHART_PALETTE.axisLabel },
+      splitLine: { lineStyle: { color: CHART_PALETTE.splitLine, type: "dashed" } },
+    },
+    yAxis: {
+      type: "category",
+      inverse: true,
+      data: axisLabels,
+      axisLine: { lineStyle: { color: CHART_PALETTE.axisLine } },
+      axisLabel: { color: CHART_PALETTE.axisLabel },
+    },
+    series: [
+      {
+        name: "作品数",
+        type: "bar",
+        barMaxWidth: 22,
+        itemStyle: {
+          borderRadius: [0, 6, 6, 0],
+        },
+        label: {
+          show: true,
+          position: "right",
+          color: CHART_PALETTE.axisLabel,
+        },
+        data: values,
+      },
+    ],
+  };
+}
+
+export function buildTopRatedPostsChartOption(
+  posts: readonly TopRatedPostStatResp[],
+): DashboardChartOption {
+  const axisLabels = posts.map(
+    (post, index) => `${index + 1}. ${truncateChartLabel(post.title, 14)}`,
+  );
+  const scores = posts.map((post) => post.ratingAvg);
+
+  return {
+    color: [CHART_PALETTE.topRatedBar],
+    tooltip: {
+      trigger: "axis",
+      axisPointer: {
+        type: "shadow",
+      },
+      formatter: (rawParams) => {
+        const items = Array.isArray(rawParams) ? rawParams : [rawParams];
+        const first = items[0];
+        if (!first) {
+          return "";
+        }
+        const index = typeof first.dataIndex === "number" ? first.dataIndex : -1;
+        const post = posts[index];
+        if (!post) {
+          return "";
+        }
+        const marker = typeof first.marker === "string" ? first.marker : "";
+        const title = escapeHtml(post.title);
+        const author = escapeHtml(post.authorNickname);
+        const typeLabel = escapeHtml(formatContentTypeLabel(post.contentType));
+        return [
+          `<div style="font-weight:600;margin-bottom:4px;">${title}</div>`,
+          `${marker}均分：<strong>${post.ratingAvg.toFixed(2)}</strong> / 5.00（${post.ratingCount.toLocaleString("zh-CN")} 人评分）`,
+          `作者：${author} · ${typeLabel} · 点赞 ${post.likeCount.toLocaleString("zh-CN")}`,
+        ].join("<br/>");
+      },
+    },
+    grid: {
+      top: 12,
+      right: 44,
+      bottom: 12,
+      left: 12,
+      containLabel: true,
+    },
+    xAxis: {
+      type: "value",
+      min: 0,
+      max: 5,
+      interval: 1,
+      axisLabel: { color: CHART_PALETTE.axisLabel },
+      splitLine: { lineStyle: { color: CHART_PALETTE.splitLine, type: "dashed" } },
+    },
+    yAxis: {
+      type: "category",
+      inverse: true,
+      data: axisLabels,
+      axisLine: { lineStyle: { color: CHART_PALETTE.axisLine } },
+      axisLabel: { color: CHART_PALETTE.axisLabel },
+    },
+    series: [
+      {
+        name: "平均评分",
+        type: "bar",
+        barMaxWidth: 22,
+        itemStyle: {
+          borderRadius: [0, 6, 6, 0],
+        },
+        label: {
+          show: true,
+          position: "right",
+          color: CHART_PALETTE.axisLabel,
+          formatter: (params) =>
+            typeof params.value === "number" ? params.value.toFixed(2) : "0.00",
+        },
+        data: scores,
       },
     ],
   };
