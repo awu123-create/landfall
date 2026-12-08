@@ -1,6 +1,7 @@
 package com.landfall.module.stat.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -10,6 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -37,6 +39,8 @@ class StatOverviewIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final List<UUID> createdPostIds = new ArrayList<>();
+    private final List<UUID> createdTagIds = new ArrayList<>();
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdRoleIds = new ArrayList<>();
 
@@ -49,6 +53,14 @@ class StatOverviewIT extends AbstractIntegrationTest {
 
     @AfterEach
     void cleanupTestRecords() {
+        for (UUID postId : createdPostIds) {
+            jdbcTemplate.update("DELETE FROM posts WHERE id = ?", postId);
+        }
+        createdPostIds.clear();
+        for (UUID tagId : createdTagIds) {
+            jdbcTemplate.update("DELETE FROM tags WHERE id = ?", tagId);
+        }
+        createdTagIds.clear();
         for (UUID userId : createdUserIds) {
             jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
         }
@@ -93,7 +105,8 @@ class StatOverviewIT extends AbstractIntegrationTest {
         mockMvc.perform(get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, bearer(modToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.dailyTrends.length()").value(7));
+                .andExpect(jsonPath("$.data.dailyTrends.length()").value(7))
+                .andExpect(jsonPath("$.data.contentTypeDistribution.length()").value(3));
     }
 
     @Test
@@ -179,6 +192,86 @@ class StatOverviewIT extends AbstractIntegrationTest {
         assertEquals(7, afterHistory.dailyTrends().size());
     }
 
+    @Test
+    void overview_aggregatesPublishedPostsTopTagsContentTypeDistributionAndTopRatedPosts() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+        OverviewSnapshot baseline = fetchOverview(adminToken);
+
+        UUID authorId = registerUser("stat_author_");
+        String authorNickname =
+                jdbcTemplate.queryForObject("SELECT nickname FROM sys_user WHERE id = ?", String.class, authorId);
+
+        String runSuffix = suffix();
+        String tagAlpha = "stat_alpha_" + runSuffix;
+        String tagBeta = "stat_beta_" + runSuffix;
+        String tagGamma = "stat_gamma_" + runSuffix;
+        UUID tagAlphaId = insertTag(tagAlpha);
+        UUID tagBetaId = insertTag(tagBeta);
+        UUID tagGammaId = insertTag(tagGamma);
+
+        UUID textRatedPostId = insertPost(authorId, "岛屿手记", "TEXT", "PUBLISHED", new BigDecimal("4.80"), 5, 10);
+        UUID imageRatedPostId = insertPost(authorId, "礁石日出图集", "IMAGE", "PUBLISHED", new BigDecimal("4.80"), 8, 3);
+        UUID videoRatedPostId = insertPost(authorId, "浪潮延时短片", "VIDEO", "PUBLISHED", new BigDecimal("4.95"), 2, 1);
+        UUID unratedTextPostId = insertPost(authorId, "无评分草稿笔记", "TEXT", "PUBLISHED", BigDecimal.ZERO, 0, 20);
+        UUID takedownVideoPostId = insertPost(authorId, "已下架高分视频", "VIDEO", "TAKEDOWN", new BigDecimal("5.00"), 99, 50);
+        insertPost(authorId, "已删除高分图文", "IMAGE", "DELETED", new BigDecimal("5.00"), 50, 40);
+
+        bindPostTag(textRatedPostId, tagAlphaId);
+        bindPostTag(textRatedPostId, tagBetaId);
+        bindPostTag(imageRatedPostId, tagAlphaId);
+        bindPostTag(videoRatedPostId, tagAlphaId);
+        bindPostTag(videoRatedPostId, tagGammaId);
+        bindPostTag(unratedTextPostId, tagBetaId);
+        bindPostTag(takedownVideoPostId, tagGammaId);
+
+        OverviewSnapshot actual = fetchOverview(adminToken);
+
+        // 1. 仅统计 PUBLISHED 作品（排除 TAKEDOWN 与 DELETED）
+        assertEquals(baseline.totalPosts() + 4, actual.totalPosts());
+
+        // 2. 内容类型占比固定按 TEXT / IMAGE / VIDEO 返回并精确递增
+        assertEquals(
+                List.of("TEXT", "IMAGE", "VIDEO"),
+                actual.contentTypeDistribution().stream()
+                        .map(ContentTypePoint::contentType)
+                        .toList());
+        Map<String, Long> baseTypes = indexByType(baseline.contentTypeDistribution());
+        Map<String, Long> actualTypes = indexByType(actual.contentTypeDistribution());
+        assertEquals(baseTypes.get("TEXT") + 2, actualTypes.get("TEXT"));
+        assertEquals(baseTypes.get("IMAGE") + 1, actualTypes.get("IMAGE"));
+        assertEquals(baseTypes.get("VIDEO") + 1, actualTypes.get("VIDEO"));
+
+        // 3. 热门标签仅计入 PUBLISHED 作品，按作品数倒序（alpha=3, beta=2, gamma=1）
+        List<TagPoint> ourTags = actual.topTags().stream()
+                .filter(tag -> tag.name().endsWith(runSuffix))
+                .toList();
+        assertEquals(
+                List.of(
+                        new TagPoint(tagAlphaId, tagAlpha, 3L),
+                        new TagPoint(tagBetaId, tagBeta, 2L),
+                        new TagPoint(tagGammaId, tagGamma, 1L)),
+                ourTags);
+
+        // 4. 高分作品榜：排除未评分、TAKEDOWN 与 DELETED，按 rating_avg DESC, rating_count DESC 排序
+        List<TopRatedPoint> ourTopRated = actual.topRatedPosts().stream()
+                .filter(item -> item.postId().equals(videoRatedPostId)
+                        || item.postId().equals(imageRatedPostId)
+                        || item.postId().equals(textRatedPostId))
+                .toList();
+        assertEquals(
+                List.of(
+                        new TopRatedPoint(
+                                videoRatedPostId, "浪潮延时短片", authorNickname, "VIDEO", new BigDecimal("4.95"), 2, 1),
+                        new TopRatedPoint(
+                                imageRatedPostId, "礁石日出图集", authorNickname, "IMAGE", new BigDecimal("4.80"), 8, 3),
+                        new TopRatedPoint(
+                                textRatedPostId, "岛屿手记", authorNickname, "TEXT", new BigDecimal("4.80"), 5, 10)),
+                ourTopRated);
+        assertFalse(actual.topRatedPosts().stream()
+                .anyMatch(item ->
+                        item.postId().equals(unratedTextPostId) || item.postId().equals(takedownVideoPostId)));
+    }
+
     private OverviewSnapshot fetchOverview(String token) throws Exception {
         MvcResult result = mockMvc.perform(
                         get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, bearer(token)))
@@ -194,12 +287,88 @@ class StatOverviewIT extends AbstractIntegrationTest {
                     item.path("newUsers").asLong(),
                     item.path("dau").asLong()));
         }
+        List<TagPoint> topTags = new ArrayList<>();
+        for (JsonNode item : data.path("topTags")) {
+            topTags.add(new TagPoint(
+                    UUID.fromString(item.path("tagId").asText()),
+                    item.path("name").asText(),
+                    item.path("postCount").asLong()));
+        }
+        List<ContentTypePoint> contentTypes = new ArrayList<>();
+        for (JsonNode item : data.path("contentTypeDistribution")) {
+            contentTypes.add(new ContentTypePoint(
+                    item.path("contentType").asText(), item.path("count").asLong()));
+        }
+        List<TopRatedPoint> topRatedPosts = new ArrayList<>();
+        for (JsonNode item : data.path("topRatedPosts")) {
+            topRatedPosts.add(new TopRatedPoint(
+                    UUID.fromString(item.path("postId").asText()),
+                    item.path("title").asText(),
+                    item.path("authorNickname").asText(),
+                    item.path("contentType").asText(),
+                    item.path("ratingAvg").decimalValue(),
+                    item.path("ratingCount").asInt(),
+                    item.path("likeCount").asInt()));
+        }
         return new OverviewSnapshot(
                 data.path("totalUsers").asLong(),
                 data.path("todayNewUsers").asLong(),
                 data.path("todayDau").asLong(),
                 LocalDate.parse(data.path("asOfDate").asText()),
-                trends);
+                trends,
+                data.path("totalPosts").asLong(),
+                topTags,
+                contentTypes,
+                topRatedPosts);
+    }
+
+    private UUID insertTag(String name) {
+        UUID tagId = UuidV7Generator.generate();
+        jdbcTemplate.update("INSERT INTO tags (id, name) VALUES (?, ?)", tagId, name);
+        createdTagIds.add(tagId);
+        return tagId;
+    }
+
+    private UUID insertPost(
+            UUID authorId,
+            String title,
+            String postType,
+            String status,
+            BigDecimal ratingAvg,
+            int ratingCount,
+            int likeCount) {
+        UUID postId = UuidV7Generator.generate();
+        String content = "TEXT".equals(postType) ? "测试正文内容：" + title : null;
+        int ratingSum = ratingCount == 0
+                ? 0
+                : ratingAvg.multiply(BigDecimal.valueOf(ratingCount)).intValue();
+        jdbcTemplate.update(
+                """
+                INSERT INTO posts (
+                    id, author_id, title, content, post_type, visibility, status,
+                    like_count, rating_sum, rating_count, rating_avg
+                ) VALUES (?, ?, ?, ?, ?, 'PUBLIC', ?, ?, ?, ?, ?)
+                """,
+                postId,
+                authorId,
+                title,
+                content,
+                postType,
+                status,
+                likeCount,
+                ratingSum,
+                ratingCount,
+                ratingAvg);
+        createdPostIds.add(postId);
+        return postId;
+    }
+
+    private void bindPostTag(UUID postId, UUID tagId) {
+        jdbcTemplate.update(
+                "INSERT INTO post_tags (id, post_id, tag_id) VALUES (?, ?, ?)",
+                UuidV7Generator.generate(),
+                postId,
+                tagId);
     }
 
     private UUID createRoleWithPermissions(String code, List<String> permissionCodes) {
@@ -281,6 +450,14 @@ class StatOverviewIT extends AbstractIntegrationTest {
         return map;
     }
 
+    private static Map<String, Long> indexByType(List<ContentTypePoint> distribution) {
+        Map<String, Long> map = new HashMap<>();
+        for (ContentTypePoint point : distribution) {
+            map.put(point.contentType(), point.count());
+        }
+        return map;
+    }
+
     private static String bearer(String token) {
         return "Bearer " + token;
     }
@@ -294,7 +471,24 @@ class StatOverviewIT extends AbstractIntegrationTest {
             long todayNewUsers,
             long todayDau,
             LocalDate asOfDate,
-            List<DailyTrendPoint> dailyTrends) {}
+            List<DailyTrendPoint> dailyTrends,
+            long totalPosts,
+            List<TagPoint> topTags,
+            List<ContentTypePoint> contentTypeDistribution,
+            List<TopRatedPoint> topRatedPosts) {}
 
     private record DailyTrendPoint(LocalDate date, long newUsers, long dau) {}
+
+    private record TagPoint(UUID tagId, String name, long postCount) {}
+
+    private record ContentTypePoint(String contentType, long count) {}
+
+    private record TopRatedPoint(
+            UUID postId,
+            String title,
+            String authorNickname,
+            String contentType,
+            BigDecimal ratingAvg,
+            int ratingCount,
+            int likeCount) {}
 }

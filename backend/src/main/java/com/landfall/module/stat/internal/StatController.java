@@ -21,7 +21,7 @@ class StatController {
         this.statQueryService = statQueryService;
     }
 
-    @Operation(summary = "查询管理后台核心统计指标与近 7 日活跃趋势")
+    @Operation(summary = "查询管理后台统计看板概览（核心指标、近 7 日趋势、热门标签、内容类型占比与高分作品榜）")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
     @SaCheckPermission("admin:stat:view")
     @GetMapping("/overview")
