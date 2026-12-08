@@ -22,6 +22,27 @@ class SysRoleEntity {
     private Instant createdAt;
     private Instant updatedAt;
 
+    static SysRoleEntity newCustomRole(String code, String name, String description, Instant now) {
+        SysRoleEntity role = new SysRoleEntity();
+        role.code = code;
+        role.name = name;
+        role.description = description;
+        role.builtin = false;
+        role.createdAt = now;
+        role.updatedAt = now;
+        return role;
+    }
+
+    void updateMetadata(String name, String description, Instant updatedAt) {
+        this.name = name;
+        this.description = description;
+        this.updatedAt = updatedAt;
+    }
+
+    void touch(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
     UUID getId() {
         return id;
     }

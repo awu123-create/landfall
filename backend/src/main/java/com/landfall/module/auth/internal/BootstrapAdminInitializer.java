@@ -13,8 +13,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 class BootstrapAdminInitializer implements ApplicationRunner {
 
-    private static final String ROLE_ADMIN = "ROLE_ADMIN";
-
     private final AuthProperties authProperties;
     private final SysUserMapper sysUserMapper;
     private final SysRoleMapper sysRoleMapper;
@@ -81,8 +79,8 @@ class BootstrapAdminInitializer implements ApplicationRunner {
     }
 
     private boolean bindAdminRoleIfMissing(UUID userId) {
-        SysRoleEntity adminRole =
-                sysRoleMapper.selectOne(Wrappers.<SysRoleEntity>lambdaQuery().eq(SysRoleEntity::getCode, ROLE_ADMIN));
+        SysRoleEntity adminRole = sysRoleMapper.selectOne(
+                Wrappers.<SysRoleEntity>lambdaQuery().eq(SysRoleEntity::getCode, RbacConstants.ROLE_ADMIN));
         if (adminRole == null) {
             throw new IllegalStateException("Built-in role ROLE_ADMIN is missing");
         }
