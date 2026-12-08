@@ -1,5 +1,7 @@
 package com.landfall.module.post.internal;
 
+import com.landfall.common.activity.ActivityAction;
+import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.module.moderation.SensitiveWordGuard;
 import com.landfall.module.post.PostVisibility;
@@ -16,10 +18,13 @@ public class PostCommandService {
 
     private final JdbcTemplate jdbcTemplate;
     private final SensitiveWordGuard sensitiveWordGuard;
+    private final ActivityLogRecorder activityLogRecorder;
 
-    public PostCommandService(JdbcTemplate jdbcTemplate, SensitiveWordGuard sensitiveWordGuard) {
+    public PostCommandService(
+            JdbcTemplate jdbcTemplate, SensitiveWordGuard sensitiveWordGuard, ActivityLogRecorder activityLogRecorder) {
         this.jdbcTemplate = jdbcTemplate;
         this.sensitiveWordGuard = sensitiveWordGuard;
+        this.activityLogRecorder = activityLogRecorder;
     }
 
     @Transactional
@@ -65,6 +70,8 @@ public class PostCommandService {
                     postId.toString(),
                     tagIdStr);
         }
+
+        activityLogRecorder.record(authorId, ActivityAction.POST_CREATE, postId);
 
         return postId;
     }

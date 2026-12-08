@@ -5,12 +5,15 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.module.post.PostAccessPolicy;
+import com.landfall.module.recommendation.PostRecommendationRanker;
+import com.landfall.module.recommendation.RecommendationCandidate;
 import com.landfall.module.social.MutualFollowDirectory;
 import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -21,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,6 +63,7 @@ public class PostQueryService {
             "SELECT DISTINCT author_id FROM posts WHERE visibility = 'FRIENDS' AND status = 'PUBLISHED'";
 
     private static final String TOP_RATED_MIN_RATINGS = "p.rating_count >= 3";
+    private static final int RECOMMEND_CANDIDATE_LIMIT = 500;
 
     private static final String PAGE_SQL_TEMPLATE =
             """
@@ -143,12 +148,17 @@ public class PostQueryService {
     private final JdbcTemplate jdbcTemplate;
     private final PostAccessPolicy postAccessPolicy;
     private final MutualFollowDirectory mutualFollowDirectory;
+    private final PostRecommendationRanker postRecommendationRanker;
 
     PostQueryService(
-            JdbcTemplate jdbcTemplate, PostAccessPolicy postAccessPolicy, MutualFollowDirectory mutualFollowDirectory) {
+            JdbcTemplate jdbcTemplate,
+            PostAccessPolicy postAccessPolicy,
+            MutualFollowDirectory mutualFollowDirectory,
+            PostRecommendationRanker postRecommendationRanker) {
         this.jdbcTemplate = jdbcTemplate;
         this.postAccessPolicy = postAccessPolicy;
         this.mutualFollowDirectory = mutualFollowDirectory;
+        this.postRecommendationRanker = postRecommendationRanker;
     }
 
     /** 发现流分页；{@code authorId} 非空时只出该作者的作品（个人主页作品区用）。 */
@@ -168,10 +178,10 @@ public class PostQueryService {
             // 契约：默认要求评分人数 >= 3；全站无满足者时降级放宽，而不是返回空列表。
             String ratedWhere = baseWhere + " AND " + TOP_RATED_MIN_RATINGS;
             if (count(ratedWhere, baseArgs) > 0) {
-                return queryPage(ratedWhere, baseArgs, pageQuery, sort);
+                return queryPage(viewerId, ratedWhere, baseArgs, pageQuery, sort);
             }
         }
-        return queryPage(baseWhere, baseArgs, pageQuery, sort);
+        return queryPage(viewerId, baseWhere, baseArgs, pageQuery, sort);
     }
 
     /** 多维检索：关键词 / 多标签 AND / 发布日期区间 / 内容形态。 */
@@ -212,7 +222,7 @@ public class PostQueryService {
             args.add(criteria.contentType().strip().toUpperCase(java.util.Locale.ROOT));
         }
 
-        return queryPage(where.toString(), args, pageQuery, sort);
+        return queryPage(viewerId, where.toString(), args, pageQuery, sort);
     }
 
     /** 详情聚合；无权查看与不存在返回同一错误码，防存在性探测。 */
@@ -303,12 +313,19 @@ public class PostQueryService {
     }
 
     private PageResult<PostSummaryResp> queryPage(
-            String where, List<Object> whereArgs, PageQuery pageQuery, PostSort sort) {
+            UUID viewerId, String where, List<Object> whereArgs, PageQuery pageQuery, PostSort sort) {
         long total = count(where, whereArgs);
         if (total == 0) {
             return PageResult.of(List.of(), pageQuery, 0);
         }
+        if (sort == PostSort.RECOMMEND) {
+            return queryRecommendedPage(viewerId, where, whereArgs, pageQuery, total);
+        }
+        return queryOrderedPage(where, whereArgs, pageQuery, sort, total);
+    }
 
+    private PageResult<PostSummaryResp> queryOrderedPage(
+            String where, List<Object> whereArgs, PageQuery pageQuery, PostSort sort, long total) {
         List<Object> args = new ArrayList<>(whereArgs);
         args.add(pageQuery.pageSize());
         args.add(pageQuery.offset());
@@ -320,6 +337,69 @@ public class PostQueryService {
                 loadTags(rows.stream().map(FeedRow::postId).toList());
         List<PostSummaryResp> items = rows.stream()
                 .map(row -> row.toSummary(tagsByPost.getOrDefault(row.postId(), List.of())))
+                .toList();
+
+        return PageResult.of(items, pageQuery, total);
+    }
+
+    private PageResult<PostSummaryResp> queryRecommendedPage(
+            UUID viewerId, String where, List<Object> whereArgs, PageQuery pageQuery, long total) {
+        if (pageQuery.offset() >= RECOMMEND_CANDIDATE_LIMIT) {
+            return queryOrderedPage(where, whereArgs, pageQuery, PostSort.LATEST, total);
+        }
+
+        List<Object> candidateArgs = new ArrayList<>(whereArgs);
+        candidateArgs.add(RECOMMEND_CANDIDATE_LIMIT);
+        candidateArgs.add(0);
+
+        String sql = PAGE_SQL_TEMPLATE.formatted(where, PostSort.LATEST.orderByClause());
+        List<FeedRow> candidateRows = jdbcTemplate.query(sql, (rs, rowNum) -> mapFeedRow(rs), candidateArgs.toArray());
+        if (candidateRows.isEmpty()) {
+            return PageResult.of(List.of(), pageQuery, total);
+        }
+
+        Map<UUID, Double> interactedPostWeights = postRecommendationRanker.loadUserInteractedPostWeights(viewerId);
+        List<UUID> postIdsForTags = new ArrayList<>(candidateRows.size() + interactedPostWeights.size());
+        Map<UUID, FeedRow> rowsById = new HashMap<>(candidateRows.size() * 2);
+        for (FeedRow row : candidateRows) {
+            postIdsForTags.add(row.postId());
+            rowsById.put(row.postId(), row);
+        }
+        postIdsForTags.addAll(interactedPostWeights.keySet());
+
+        Map<UUID, List<PostTagResp>> tagsByPost = loadTags(postIdsForTags);
+        Map<UUID, Double> preferredTagWeights = new HashMap<>();
+        for (Map.Entry<UUID, Double> entry : interactedPostWeights.entrySet()) {
+            for (PostTagResp tag : tagsByPost.getOrDefault(entry.getKey(), List.of())) {
+                preferredTagWeights.merge(tag.tagId(), entry.getValue(), Double::sum);
+            }
+        }
+
+        List<RecommendationCandidate> candidates = candidateRows.stream()
+                .map(row -> {
+                    Set<UUID> tagIds = tagsByPost.getOrDefault(row.postId(), List.of()).stream()
+                            .map(PostTagResp::tagId)
+                            .collect(Collectors.toSet());
+                    return new RecommendationCandidate(
+                            row.postId(),
+                            row.stats().likeCount(),
+                            row.stats().collectCount(),
+                            row.stats().commentCount(),
+                            row.stats().ratingCount(),
+                            row.stats().ratingAvg(),
+                            row.createdAtInstant(),
+                            tagIds);
+                })
+                .toList();
+
+        List<UUID> rankedIds = postRecommendationRanker.rank(candidates, preferredTagWeights);
+        int fromIndex = Math.toIntExact(pageQuery.offset());
+        if (fromIndex >= rankedIds.size()) {
+            return PageResult.of(List.of(), pageQuery, total);
+        }
+        int toIndex = Math.min(fromIndex + pageQuery.pageSize(), rankedIds.size());
+        List<PostSummaryResp> items = rankedIds.subList(fromIndex, toIndex).stream()
+                .map(postId -> rowsById.get(postId).toSummary(tagsByPost.getOrDefault(postId, List.of())))
                 .toList();
 
         return PageResult.of(items, pageQuery, total);
@@ -354,6 +434,7 @@ public class PostQueryService {
         String postType = rs.getString("post_type");
         String cover =
                 resolveCover(postType, rs.getString("cover_url"), rs.getString("thumb_url"), rs.getString("raw_url"));
+        OffsetDateTime createdAt = rs.getObject("created_at", OffsetDateTime.class);
         return new FeedRow(
                 rs.getObject("id", UUID.class),
                 rs.getString("title"),
@@ -367,7 +448,8 @@ public class PostQueryService {
                         rs.getInt("comment_count"),
                         rs.getInt("rating_count"),
                         rs.getBigDecimal("rating_avg")),
-                formatTimestamp(rs.getObject("created_at", OffsetDateTime.class)));
+                formatTimestamp(createdAt),
+                createdAt == null ? Instant.EPOCH : createdAt.toInstant());
     }
 
     private DetailRow mapDetailRow(ResultSet rs) throws SQLException {
@@ -495,7 +577,8 @@ public class PostQueryService {
             String contentType,
             PostAuthorResp author,
             PostStatsResp stats,
-            String createdAt) {
+            String createdAt,
+            Instant createdAtInstant) {
 
         PostSummaryResp toSummary(List<PostTagResp> tags) {
             return new PostSummaryResp(postId, title, coverUrl, contentType, author, tags, stats, createdAt);

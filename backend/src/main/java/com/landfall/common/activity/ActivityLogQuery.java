@@ -4,13 +4,15 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 /**
- * 跨模块活跃行为流水聚合查询器，按调用方指定时区汇总每日去重活跃用户数（DAU）。
+ * 跨模块活跃行为流水聚合查询器：提供按自然日汇总 DAU 与读取用户近期作品互动行为流水两种只读能力。
  */
 @Service
 public class ActivityLogQuery {
@@ -34,5 +36,19 @@ public class ActivityLogQuery {
                 .stream()
                 .collect(Collectors.toUnmodifiableMap(
                         ActivityLogMapper.DailyCountRow::statDate, ActivityLogMapper.DailyCountRow::count));
+    }
+
+    public List<UserPostActivity> findRecentPostActivities(UUID userId, Instant sinceInclusive, int limit) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(sinceInclusive, "sinceInclusive must not be null");
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        return activityLogMapper
+                .selectRecentPostActivities(userId, sinceInclusive.atOffset(ZoneOffset.UTC), limit)
+                .stream()
+                .map(row -> new UserPostActivity(
+                        row.targetId(), row.actionType(), row.createdAt().toInstant()))
+                .toList();
     }
 }
