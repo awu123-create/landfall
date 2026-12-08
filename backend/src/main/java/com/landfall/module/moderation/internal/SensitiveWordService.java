@@ -6,6 +6,7 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.common.api.PaginationProperties;
+import com.landfall.common.persistence.SqlPatterns;
 import com.landfall.module.moderation.SensitiveWordLevel;
 import java.time.Instant;
 import java.util.List;
@@ -35,7 +36,7 @@ class SensitiveWordService {
     PageResult<SensitiveWordResp> list(
             String keyword, SensitiveWordLevel level, Boolean enabled, Integer page, Integer pageSize) {
         PageQuery query = paginationProperties.resolve(page, pageSize);
-        String keywordPattern = buildIlikePattern(keyword);
+        String keywordPattern = SqlPatterns.containsIlike(keyword);
         String levelCode = level == null ? null : level.name();
         long total = sensitiveWordMapper.countFiltered(keywordPattern, levelCode, enabled);
         if (total == 0L) {
@@ -113,14 +114,5 @@ class SensitiveWordService {
             return DEFAULT_CATEGORY;
         }
         return raw.strip().toUpperCase(Locale.ROOT);
-    }
-
-    private static String buildIlikePattern(String rawKeyword) {
-        if (rawKeyword == null || rawKeyword.isBlank()) {
-            return null;
-        }
-        String escaped =
-                rawKeyword.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-        return "%" + escaped + "%";
     }
 }
