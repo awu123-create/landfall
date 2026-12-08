@@ -63,6 +63,90 @@
         ],
         "type": "object"
       },
+      "AdminUserResp": {
+        "properties": {
+          "avatarUrl": {
+            "description": "头像地址",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "description": "邮箱",
+            "type": "string"
+          },
+          "nickname": {
+            "description": "昵称",
+            "type": "string"
+          },
+          "roles": {
+            "description": "已绑定角色列表",
+            "items": {
+              "$ref": "#/components/schemas/AdminUserRoleResp"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "账号状态",
+            "enum": [
+              "NORMAL",
+              "BANNED"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "最后更新时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "description": "用户主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "email",
+          "nickname",
+          "roles",
+          "status",
+          "updatedAt",
+          "userId",
+          "username"
+        ],
+        "type": "object"
+      },
+      "AdminUserRoleResp": {
+        "properties": {
+          "code": {
+            "description": "角色唯一编码",
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称",
+            "type": "string"
+          },
+          "roleId": {
+            "description": "角色主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "roleId"
+        ],
+        "type": "object"
+      },
       "ApiResponseAdminRoleResp": {
         "properties": {
           "code": {
@@ -258,6 +342,33 @@
         ],
         "type": "object"
       },
+      "ApiResponsePageResultAdminUserResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultAdminUserResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePageResultMyPostSummaryResp": {
         "properties": {
           "code": {
@@ -402,6 +513,33 @@
           },
           "data": {
             "$ref": "#/components/schemas/PostResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseResetPasswordResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ResetPasswordResp",
             "description": "业务数据载荷"
           },
           "message": {
@@ -907,6 +1045,42 @@
         ],
         "type": "object"
       },
+      "PageResultAdminUserResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminUserResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
       "PageResultMyPostSummaryResp": {
         "properties": {
           "cursor": {
@@ -1406,6 +1580,34 @@
         ],
         "type": "object"
       },
+      "ReplaceUserRolesReq": {
+        "properties": {
+          "roleIds": {
+            "description": "全量覆盖的角色 UUID 列表（可为空数组）",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "roleIds"
+        ],
+        "type": "object"
+      },
+      "ResetPasswordResp": {
+        "properties": {
+          "temporaryPassword": {
+            "description": "一次性 12 位随机临时密码（包含大写字母、小写字母与数字，仅本次响应返回）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "temporaryPassword"
+        ],
+        "type": "object"
+      },
       "SensitiveWordCheckReq": {
         "properties": {
           "text": {
@@ -1707,6 +1909,22 @@
           "enabled",
           "level",
           "word"
+        ],
+        "type": "object"
+      },
+      "UpdateUserStatusReq": {
+        "properties": {
+          "status": {
+            "description": "目标账号状态（NORMAL / BANNED）",
+            "enum": [
+              "NORMAL",
+              "BANNED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -2285,6 +2503,244 @@
         "summary": "查询管理后台统计看板概览（核心指标、近 7 日趋势、热门标签、内容类型占比与高分作品榜）",
         "tags": [
           "stat"
+        ]
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "operationId": "listUsers",
+        "parameters": [
+          {
+            "description": "按用户名、邮箱或昵称模糊搜索",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "按账号状态过滤：NORMAL / BANNED",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "NORMAL",
+                "BANNED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultAdminUserResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "分页查询管理后台用户列表",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}": {
+      "delete": {
+        "operationId": "deleteUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "软删除用户账号并全端踢下线",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}/reset-password": {
+      "post": {
+        "operationId": "resetUserPassword",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseResetPasswordResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "重置用户密码并全端踢下线",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}/roles": {
+      "put": {
+        "operationId": "replaceUserRoles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceUserRolesReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "全量覆盖用户绑定的角色集合",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}/status": {
+      "put": {
+        "operationId": "updateUserStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserStatusReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "封禁或解封用户账号",
+        "tags": [
+          "admin-users"
         ]
       }
     },
@@ -2986,6 +3442,10 @@
     {
       "description": "管理后台角色与权限树",
       "name": "admin-rbac"
+    },
+    {
+      "description": "管理后台用户管理",
+      "name": "admin-users"
     },
     {
       "description": "前台认证与会话管理",
