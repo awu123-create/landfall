@@ -31,7 +31,6 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 class AuthConfig {
 
-    private static final String ADMIN_ACCESS_PERMISSION = "admin:access";
     private static final List<String> ADMIN_PATH_PATTERNS = List.of("/api/v1/admin", "/api/v1/admin/**");
     private static final SaHttpMethod[] POST_METHODS = {SaHttpMethod.POST};
     private static final String SESSION_ATTR = AuthConfig.class.getName() + ".SESSION";
@@ -132,7 +131,7 @@ class AuthConfig {
                 AuthRequestAuthenticator.AuthenticatedSession session = authenticator.requireActive(!isLogout);
                 setCurrentSession(session);
                 if (SaRouter.isMatchCurrURI(ADMIN_PATH_PATTERNS)
-                        && !session.user().hasPermission(ADMIN_ACCESS_PERMISSION)) {
+                        && !session.user().hasPermission(RbacConstants.PERMISSION_ADMIN_ACCESS)) {
                     throw new BusinessException(ErrorCode.ADMIN_ACCESS_DENIED);
                 }
                 if (handler instanceof HandlerMethod handlerMethod) {

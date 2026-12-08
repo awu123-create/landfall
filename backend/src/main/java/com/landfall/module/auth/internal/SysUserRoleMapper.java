@@ -22,4 +22,7 @@ interface SysUserRoleMapper extends BaseMapper<SysUserRoleEntity> {
     List<RolePermissionRow> selectRolePermissionsByUserId(@Param("userId") UUID userId);
 
     record RolePermissionRow(String roleCode, String permissionCode) {}
+
+    @Select("SELECT user_id FROM sys_user_role WHERE role_id = #{roleId}")
+    List<UUID> selectUserIdsByRoleId(@Param("roleId") UUID roleId);
 }

@@ -109,6 +109,10 @@ class OpenApiContractExportTest {
         assertFalse(parsed.at("/paths").isEmpty(), "expected production controllers in OpenAPI paths");
         assertTrue(parsed.at("/paths").has("/api/v1/public/health"));
         assertTrue(parsed.at("/paths").has("/api/v1/auth/login"));
+        assertEquals(
+                "#/components/schemas/PermissionTreeNodeResp",
+                parsed.at("/components/schemas/PermissionTreeNodeResp/properties/children/items/$ref")
+                        .asText());
 
         String outputPath = System.getProperty(OUTPUT_PROPERTY);
         if (outputPath != null && !outputPath.isBlank()) {

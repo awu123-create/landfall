@@ -6,11 +6,13 @@
  * OpenAPI spec version: v1
  */
 
+export * from "./adminRoleResp.ts";
 export * from "./authUserResp.ts";
 export * from "./authUserRespStatus.ts";
 export * from "./changePasswordReq.ts";
 export * from "./createPostReq.ts";
 export * from "./createPostReqVisibility.ts";
+export * from "./createRoleReq.ts";
 export * from "./createSensitiveWordReq.ts";
 export * from "./createSensitiveWordReqLevel.ts";
 export * from "./dailyStatResp.ts";
@@ -29,6 +31,7 @@ export * from "./pageResultMyPostSummaryResp.ts";
 export * from "./pageResultPostSummaryResp.ts";
 export * from "./pageResultSensitiveWordResp.ts";
 export * from "./pageResultUserSummaryResp.ts";
+export * from "./permissionTreeNodeResp.ts";
 export * from "./postAuthorResp.ts";
 export * from "./postDetailResp.ts";
 export * from "./postMediaResp.ts";
@@ -39,6 +42,7 @@ export * from "./postSummaryResp.ts";
 export * from "./postTagResp.ts";
 export * from "./postViewerStateResp.ts";
 export * from "./registerReq.ts";
+export * from "./replaceRolePermissionsReq.ts";
 export * from "./searchParams.ts";
 export * from "./sensitiveWordCheckReq.ts";
 export * from "./sensitiveWordCheckResp.ts";
@@ -48,6 +52,7 @@ export * from "./sensitiveWordHitRespLevel.ts";
 export * from "./sensitiveWordResp.ts";
 export * from "./sensitiveWordRespLevel.ts";
 export * from "./statOverviewResp.ts";
+export * from "./updateRoleReq.ts";
 export * from "./updateSensitiveWordReq.ts";
 export * from "./updateSensitiveWordReqLevel.ts";
 export * from "./userProfileResp.ts";

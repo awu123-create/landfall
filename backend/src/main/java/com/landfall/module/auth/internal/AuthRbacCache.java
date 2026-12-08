@@ -4,6 +4,7 @@ import cn.dev33.satoken.stp.StpInterface;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.module.auth.AuthenticatedUser;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -58,6 +59,15 @@ class AuthRbacCache implements StpInterface {
 
     void evict(UUID userId) {
         stringRedisTemplate.delete(KEY_PREFIX + userId);
+    }
+
+    void evictAll(Collection<UUID> userIds) {
+        if (userIds.isEmpty()) {
+            return;
+        }
+        List<String> keys =
+                userIds.stream().distinct().map(id -> KEY_PREFIX + id).toList();
+        stringRedisTemplate.delete(keys);
     }
 
     @Override

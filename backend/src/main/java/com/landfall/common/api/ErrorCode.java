@@ -39,6 +39,13 @@ public enum ErrorCode {
     CANNOT_FOLLOW_SELF(50001, HttpStatus.BAD_REQUEST, "不能关注自己"),
     USER_NOT_FOUND(50002, HttpStatus.NOT_FOUND, "目标用户不存在"),
 
+    // 包 1 后台 RBAC 角色与权限树 (700xx)
+    BUILTIN_ROLE_DELETE_FORBIDDEN(70001, HttpStatus.BAD_REQUEST, "内置角色不可删除"),
+    ROLE_NOT_FOUND(70002, HttpStatus.NOT_FOUND, "角色不存在"),
+    ROLE_CODE_ALREADY_EXISTS(70003, HttpStatus.BAD_REQUEST, "角色编码已存在"),
+    INVALID_PERMISSION_IDS(70004, HttpStatus.BAD_REQUEST, "存在无效的权限点"),
+    ADMIN_CORE_PERMISSION_REQUIRED(70005, HttpStatus.BAD_REQUEST, "超级管理员不可移除核心后台权限"),
+
     // 包 7 敏感词库与内容审核治理 (701xx)
     SENSITIVE_WORD_ALREADY_EXISTS(70101, HttpStatus.BAD_REQUEST, "敏感词已存在"),
     SENSITIVE_WORD_NOT_FOUND(70102, HttpStatus.NOT_FOUND, "敏感词不存在");
