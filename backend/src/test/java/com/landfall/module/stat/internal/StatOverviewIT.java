@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -490,5 +491,9 @@ class StatOverviewIT extends AbstractIntegrationTest {
             String contentType,
             BigDecimal ratingAvg,
             int ratingCount,
-            int likeCount) {}
+            int likeCount) {
+        private TopRatedPoint {
+            ratingAvg = ratingAvg.setScale(2, RoundingMode.HALF_UP);
+        }
+    }
 }
