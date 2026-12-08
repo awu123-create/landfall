@@ -1,6 +1,95 @@
 {
   "components": {
     "schemas": {
+      "AdminRoleResp": {
+        "properties": {
+          "builtin": {
+            "description": "是否系统内置保护角色",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "角色唯一编码",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "角色描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称",
+            "type": "string"
+          },
+          "permissionCodes": {
+            "description": "已绑定权限点编码列表（与 permissionIds 同序）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "permissionIds": {
+            "description": "已绑定权限点 UUID 列表",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roleId": {
+            "description": "角色主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "最后更新时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "builtin",
+          "code",
+          "createdAt",
+          "description",
+          "name",
+          "permissionCodes",
+          "permissionIds",
+          "roleId",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ApiResponseAdminRoleResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminRoleResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseAuthUserResp": {
         "properties": {
           "code": {
@@ -65,6 +154,66 @@
           "data": {
             "$ref": "#/components/schemas/HealthResp",
             "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseListAdminRoleResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "description": "业务数据载荷",
+            "items": {
+              "$ref": "#/components/schemas/AdminRoleResp"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseListPermissionTreeNodeResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "description": "业务数据载荷",
+            "items": {
+              "$ref": "#/components/schemas/PermissionTreeNodeResp"
+            },
+            "type": "array"
           },
           "message": {
             "description": "人类可读提示信息",
@@ -525,6 +674,33 @@
         ],
         "type": "object"
       },
+      "CreateRoleReq": {
+        "properties": {
+          "code": {
+            "description": "角色唯一编码（自动去除首尾空白）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          },
+          "description": {
+            "description": "角色描述（可选，缺省或 null 归一化为空字符串）",
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称（自动去除首尾空白）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object"
+      },
       "CreateSensitiveWordReq": {
         "properties": {
           "category": {
@@ -857,6 +1033,42 @@
         ],
         "type": "object"
       },
+      "PermissionTreeNodeResp": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionTreeNodeResp"
+            },
+            "type": "array"
+          },
+          "code": {
+            "description": "PermissionCode 唯一编码",
+            "type": "string"
+          },
+          "name": {
+            "description": "权限点展示名称",
+            "type": "string"
+          },
+          "permissionId": {
+            "description": "权限点主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "同级排序号",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "children",
+          "code",
+          "name",
+          "permissionId",
+          "sortOrder"
+        ],
+        "type": "object"
+      },
       "PostAuthorResp": {
         "description": "作品作者摘要",
         "properties": {
@@ -1160,6 +1372,22 @@
         ],
         "type": "object"
       },
+      "ReplaceRolePermissionsReq": {
+        "properties": {
+          "permissionIds": {
+            "description": "全量覆盖的权限点 UUID 列表（可为空数组）",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "permissionIds"
+        ],
+        "type": "object"
+      },
       "SensitiveWordCheckReq": {
         "properties": {
           "text": {
@@ -1311,6 +1539,26 @@
         ],
         "type": "object"
       },
+      "UpdateRoleReq": {
+        "properties": {
+          "description": {
+            "description": "角色描述（可选，缺省或 null 清空为空字符串）",
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称（自动去除首尾空白）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "UpdateSensitiveWordReq": {
         "properties": {
           "category": {
@@ -1451,6 +1699,221 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/permissions/tree": {
+      "get": {
+        "operationId": "permissionTree",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseListPermissionTreeNodeResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询管理后台完整权限树",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
+    "/api/v1/admin/roles": {
+      "get": {
+        "operationId": "listRoles",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseListAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询管理后台角色列表及已绑定权限",
+        "tags": [
+          "admin-rbac"
+        ]
+      },
+      "post": {
+        "operationId": "createRole",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建自定义角色",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
+    "/api/v1/admin/roles/{roleId}": {
+      "delete": {
+        "operationId": "deleteRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roleId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除自定义角色",
+        "tags": [
+          "admin-rbac"
+        ]
+      },
+      "put": {
+        "operationId": "updateRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roleId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoleReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "编辑角色名称与描述",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
+    "/api/v1/admin/roles/{roleId}/permissions": {
+      "put": {
+        "operationId": "replaceRolePermissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roleId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceRolePermissionsReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "全量覆盖角色绑定的权限集合",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
     "/api/v1/admin/sensitive-words": {
       "get": {
         "operationId": "listSensitiveWords",
@@ -2403,6 +2866,10 @@
     }
   },
   "tags": [
+    {
+      "description": "管理后台角色与权限树",
+      "name": "admin-rbac"
+    },
     {
       "description": "前台认证与会话管理",
       "name": "auth"
