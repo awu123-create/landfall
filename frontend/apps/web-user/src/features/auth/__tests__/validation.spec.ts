@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   USER_AUTH_ERROR_CODES,
   formatAuthError,
+  validateChangePasswordForm,
   validateLoginForm,
   validateRegisterForm,
 } from "../validation";
@@ -82,7 +83,147 @@ describe("auth form validation", () => {
   });
 });
 
+describe("change password form validation", () => {
+  it.each(["", "   "])("rejects an empty or whitespace-only old password: %j", (oldPassword) => {
+    const result = validateChangePasswordForm({
+      oldPassword,
+      newPassword: "NewPassword123",
+      confirmNewPassword: "NewPassword123",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.oldPassword).toBe("请输入原密码");
+    }
+  });
+
+  it("rejects an old password longer than 64 characters without imposing a minimum", () => {
+    const overlongResult = validateChangePasswordForm({
+      oldPassword: "o".repeat(65),
+      newPassword: "NewPassword123",
+      confirmNewPassword: "NewPassword123",
+    });
+    expect(overlongResult.ok).toBe(false);
+    if (!overlongResult.ok) {
+      expect(overlongResult.errors.oldPassword).toContain("64");
+    }
+
+    const shortOldPasswordResult = validateChangePasswordForm({
+      oldPassword: "x",
+      newPassword: "NewPassword123",
+      confirmNewPassword: "NewPassword123",
+    });
+    expect(shortOldPasswordResult).toEqual({
+      ok: true,
+      data: { oldPassword: "x", newPassword: "NewPassword123" },
+    });
+  });
+
+  it.each(["", "        "])(
+    "rejects an empty or whitespace-only new password: %j",
+    (newPassword) => {
+      const result = validateChangePasswordForm({
+        oldPassword: "OldPassword123",
+        newPassword,
+        confirmNewPassword: newPassword,
+      });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.errors.newPassword).toBe("请输入新密码");
+      }
+    },
+  );
+
+  it.each([7, 65])("rejects a new password with invalid raw length %i", (length) => {
+    const newPassword = "n".repeat(length);
+    const result = validateChangePasswordForm({
+      oldPassword: "OldPassword123",
+      newPassword,
+      confirmNewPassword: newPassword,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.newPassword).toContain("8~64");
+    }
+  });
+
+  it.each([8, 64])("accepts a new password at raw length boundary %i", (length) => {
+    const newPassword = "n".repeat(length);
+    const result = validateChangePasswordForm({
+      oldPassword: "OldPassword123",
+      newPassword,
+      confirmNewPassword: newPassword,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: { oldPassword: "OldPassword123", newPassword },
+    });
+  });
+
+  it("preserves password whitespace, compares raw values, and omits confirmation from payload", () => {
+    const result = validateChangePasswordForm({
+      oldPassword: "  SamePassword123  ",
+      newPassword: "SamePassword123",
+      confirmNewPassword: "SamePassword123",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        oldPassword: "  SamePassword123  ",
+        newPassword: "SamePassword123",
+      },
+    });
+  });
+
+  it("rejects a new password identical to the non-blank old password", () => {
+    const result = validateChangePasswordForm({
+      oldPassword: "SamePassword123",
+      newPassword: "SamePassword123",
+      confirmNewPassword: "SamePassword123",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.newPassword).toBe("新密码不能与原密码相同");
+    }
+  });
+
+  it.each([
+    { confirmNewPassword: "", message: "请再次输入新密码" },
+    { confirmNewPassword: "   ", message: "请再次输入新密码" },
+    { confirmNewPassword: "DifferentPassword123", message: "两次输入的新密码不一致" },
+  ])("rejects invalid new password confirmation: %j", ({ confirmNewPassword, message }) => {
+    const result = validateChangePasswordForm({
+      oldPassword: "OldPassword123",
+      newPassword: "NewPassword123",
+      confirmNewPassword,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.confirmNewPassword).toBe(message);
+    }
+  });
+});
+
 describe("formatAuthError", () => {
+  it("maps 20104 to a specific old-password error", () => {
+    expect(USER_AUTH_ERROR_CODES.INVALID_OLD_PASSWORD).toBe(20104);
+    expect(
+      formatAuthError(
+        new ApiError({
+          code: USER_AUTH_ERROR_CODES.INVALID_OLD_PASSWORD,
+          message: "raw",
+          httpStatus: 400,
+        }),
+      ),
+    ).toBe("原密码错误，请核对后重试");
+  });
+
   it("maps known numeric auth error codes without relying on server message text", () => {
     expect(
       formatAuthError(

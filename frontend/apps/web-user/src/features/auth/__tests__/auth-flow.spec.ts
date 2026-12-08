@@ -7,6 +7,7 @@ import { defineComponent } from "vue";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { AuthAccountMenu, AuthDialog, handleUnauthorizedAuthError } from "../index";
 import { USER_AUTH_ERROR_CODES } from "../validation";
+import { createAuthUser } from "./fixtures";
 
 const { loginMock, registerMock, meMock, logoutMock } = vi.hoisted(() => ({
   loginMock: vi.fn(),
@@ -25,20 +26,6 @@ vi.mock("@landfall/shared", async (importOriginal) => {
     logout: logoutMock,
   };
 });
-
-function createUser(overrides: Partial<AuthUserResp> = {}): AuthUserResp {
-  return {
-    userId: "019ac0d6-d400-7000-8000-000000000010",
-    username: "asuka_dev",
-    email: "asuka@landfall.local",
-    nickname: "见屿创作者",
-    bio: "",
-    status: "NORMAL",
-    roles: ["ROLE_USER"],
-    permissions: [],
-    ...overrides,
-  };
-}
 
 function renderAuthHarness() {
   const pinia = createPinia();
@@ -83,7 +70,7 @@ describe("user auth dialog and account menu flow", () => {
   });
 
   it("logs in from dialog, persists token, closes dialog, and shows user info", async () => {
-    const user = createUser();
+    const user = createAuthUser();
     const loginResp: LoginResp = { token: "tok-login-1", user };
     loginMock.mockResolvedValueOnce(loginResp);
 
@@ -113,7 +100,7 @@ describe("user auth dialog and account menu flow", () => {
   });
 
   it("chains register and auto-login inside one mutation and disables submit while pending", async () => {
-    const user = createUser({ username: "new_creator", nickname: "岛屿旅人" });
+    const user = createAuthUser({ username: "new_creator", nickname: "岛屿旅人" });
     let resolveRegister: ((value: AuthUserResp) => void) | undefined;
     registerMock.mockImplementationOnce(
       () =>
@@ -223,7 +210,7 @@ describe("user auth dialog and account menu flow", () => {
 
   it("restores signed-in session from persisted token via /me and logs out cleanly", async () => {
     window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "persisted-token");
-    meMock.mockResolvedValueOnce(createUser({ nickname: "老朋友" }));
+    meMock.mockResolvedValueOnce(createAuthUser({ nickname: "老朋友" }));
     logoutMock.mockResolvedValueOnce(undefined);
 
     const { findByText, getByRole, findByRole } = renderAuthHarness();
