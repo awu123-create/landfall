@@ -20,7 +20,7 @@ com.landfall
 │   └── web                      # PublicHealthController（GET /api/v1/public/health）与 HealthResp
 ├── module
 │   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserRegistrationMetrics、UserSummary
-│   │   └── internal             # 注册/登录/OpaqueToken 会话/RBAC 实现与 sys_* 持久化映射
+│   │   └── internal             # 注册/登录/OpaqueToken 会话、后台 RBAC 角色权限树管理与 sys_* 持久化映射
 │   ├── moderation               # 敏感词同步检测门面：SensitiveWordGuard、SensitiveCheckResult、SensitiveWordLevel、SensitiveWordMatch
 │   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
 │   ├── post                     # 作品读写：公开读取入口与可见性策略 PostAccessPolicy
@@ -109,6 +109,21 @@ GET /api/v1/public/users/{userId}/following   → ApiResponse<PageResult<UserSum
 - **不存在或已软删用户**：主页与列表均返回 `404` + `50002`，与关注写入口径一致。
 - **互关门面**：`module.social.MutualFollowDirectory` 是跨模块唯一允许的关注关系查询入口（`findMutualFollows(viewerId, candidateIds)` / `isMutualFollow(viewerId, targetUserId)` / `isFollowing(viewerId, targetUserId)`），内部以双向记录实时计算、按批查询，调用方（如包 3 的作品可见性过滤与详情页关注状态）不得直接读 `user_follows` 表。
 - **主页作品区**：复用发现流 `GET /api/v1/public/posts?authorId=`（前端 `useAuthorPostsQuery`），加载中显示瀑布流骨架、失败可重试、空态提示「还没有作品」；自己的主页额外提供「管理我的作品」入口。
+
+## 管理后台 RBAC 角色与权限树管理链路（auth）
+
+```text
+GET    /api/v1/admin/permissions/tree          → ApiResponse<List<PermissionTreeNodeResp>>
+GET    /api/v1/admin/roles                     → ApiResponse<List<AdminRoleResp>>
+POST   /api/v1/admin/roles                     → ApiResponse<AdminRoleResp>
+PUT    /api/v1/admin/roles/{roleId}            → ApiResponse<AdminRoleResp>
+DELETE /api/v1/admin/roles/{roleId}            → ApiResponse<Void>
+PUT    /api/v1/admin/roles/{roleId}/permissions → ApiResponse<AdminRoleResp>
+```
+
+- **双层后台鉴权**：全部端点落在 `/api/v1/admin/**` 下，先由 `AuthConfig` 统一校验登录态与 `admin:access`（缺失返 `403` + `20007`），再由 `AdminRbacController` 类级 `@SaCheckPermission("admin:role:manage")` 校验细粒度角色管理权限（缺失返 `403` + `20003`）。
+- **无 N+1 组装与完整性校验**：权限树按 `(sort_order, id)` 一次拉取后按 `parent_id` 递归组装，并核对已输出节点数等于总行数（环或孤儿节点显式抛 `IllegalStateException`）；角色列表固定不超过 3 条 SQL（角色表 + 角色权限表 `IN` + 权限表 `IN`），各角色的 `permissionIds` 与 `permissionCodes` 按 `(sort_order, id)` 同序对齐。
+- **短事务行锁与提交后批量清缓存**：角色编辑、删除与权限覆盖在 `TransactionTemplate` 短事务内通过 `SysRoleMapper.selectByIdForUpdate` 加行锁串行化同角色写操作；内置角色禁止删除（`400` / `70001`），`ROLE_ADMIN` 不可剥夺 `admin:access` 或 `admin:role:manage`（`400` / `70005`）；删除角色或覆盖权限在事务提交返回后才调用 `AuthRbacCache.evictAll(userIds)` 执行单次 Redis 批量 `DEL`，保障在线账号下一次请求即时生效且不把 Redis I/O 拖入数据库事务。
 
 ## 管理后台活跃统计链路（stat）
 
