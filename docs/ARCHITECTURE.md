@@ -15,12 +15,12 @@ com.landfall
 │   ├── exception                # GlobalExceptionHandler（@RestControllerAdvice）
 │   ├── id                       # UuidV7Generator（薄封装 uuid-creator 的 RFC 9562 单调 UUIDv7）
 │   ├── openapi                  # OpenApiConfig（OpenAPI 3 元信息）
-│   ├── persistence              # PersistenceConfig、UUIDv7 主键兜底拦截器、PostgreSQL UUID 类型处理器
+│   ├── persistence              # PersistenceConfig、SqlPatterns、UUIDv7 主键兜底拦截器、PostgreSQL UUID 类型处理器
 │   ├── trace                    # TraceIdContext（公开入口）与 TraceIdFilter（package-private）
 │   └── web                      # PublicHealthController（GET /api/v1/public/health）与 HealthResp
 ├── module
 │   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserRegistrationMetrics、UserSummary
-│   │   └── internal             # 注册/登录/OpaqueToken 会话、后台 RBAC 角色权限树管理与 sys_* 持久化映射
+│   │   └── internal             # 注册/登录/OpaqueToken 会话、后台用户与 RBAC 角色权限树管理及 sys_* 持久化映射
 │   ├── moderation               # 敏感词同步检测门面：SensitiveWordGuard、SensitiveCheckResult、SensitiveWordLevel、SensitiveWordMatch
 │   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
 │   ├── post                     # 作品读写：公开读取入口、可见性策略 PostAccessPolicy 与统计门面 PostStatMetrics（TagPostCount/TopRatedPostMetric）
@@ -111,6 +111,20 @@ GET /api/v1/public/users/{userId}/following   → ApiResponse<PageResult<UserSum
 - **不存在或已软删用户**：主页与列表均返回 `404` + `50002`，与关注写入口径一致。
 - **互关门面**：`module.social.MutualFollowDirectory` 是跨模块唯一允许的关注关系查询入口（`findMutualFollows(viewerId, candidateIds)` / `isMutualFollow(viewerId, targetUserId)` / `isFollowing(viewerId, targetUserId)`），内部以双向记录实时计算、按批查询，调用方（如包 3 的作品可见性过滤与详情页关注状态）不得直接读 `user_follows` 表。
 - **主页作品区**：复用发现流 `GET /api/v1/public/posts?authorId=`（前端 `useAuthorPostsQuery`），加载中显示瀑布流骨架、失败可重试、空态提示「还没有作品」；自己的主页额外提供「管理我的作品」入口。
+
+## 管理后台用户管理链路（auth）
+
+```text
+GET    /api/v1/admin/users                        → ApiResponse<PageResult<AdminUserResp>>?keyword&status&page&pageSize
+PUT    /api/v1/admin/users/{userId}/status        → ApiResponse<Void>
+POST   /api/v1/admin/users/{userId}/reset-password → ApiResponse<ResetPasswordResp>
+DELETE /api/v1/admin/users/{userId}               → ApiResponse<Void>
+PUT    /api/v1/admin/users/{userId}/roles         → ApiResponse<Void>
+```
+
+- **双层后台鉴权**：全部端点落在 `/api/v1/admin/**` 下，先由 `AuthConfig` 统一校验登录态与 `admin:access`（缺失返 `403` + `20007`），再由 `AdminUserController` 类级 `@SaCheckPermission("admin:user:manage")` 校验用户管理权限（缺失返 `403` + `20003`）。
+- **无 N+1 分页检索**：分页统一经 `PaginationProperties.resolve` 归一化，按 `created_at DESC, id DESC` 过滤未软删用户（`deleted_at IS NULL`），`keyword` 经 `SqlPatterns.containsIlike` 转义 `\`/`%`/`_` 后以 `ILIKE ... ESCAPE '\'` 匹配 `username`/`email`/`nickname`；当前页用户经单条批量 `JOIN sys_role` 回填嵌套角色摘要，固定不超过 3 条 SQL。
+- **行锁、防提权/防自锁与提交后会话失效**：四类写操作均在 `TransactionTemplate` 短事务内按 UUID 升序加锁（目标用户 `SysUserMapper.selectActiveIdForUpdate` `FOR UPDATE`，跨账号时对操作者加 `selectActiveStatusForShare` `FOR SHARE`，消除并发互降/撤权写偏斜；目标未命中或已软删返 `404` + `50002`）；禁止管理员对自己修改状态或软删（`400` + `20105`），允许管理员对自己重置密码；仅持有 `ROLE_ADMIN` 的操作者可变更其他 `ROLE_ADMIN` 账号的状态、密码、删除状态或角色集合，或向任意账号授予 `ROLE_ADMIN`（非超管越权一律返 `403` + `20003`）；超管不得摘除自身 `ROLE_ADMIN`（`400` + `20105`）；重置密码在事务外以 `SecureRandom` 拒绝采样生成 12 位三类字符临时密码并完成 BCrypt 哈希（明文仅本次响应返回、不落日志）；角色覆盖通过 `SysRoleMapper.selectByIdsForKeyShare` 校验角色存在（`404` + `70002`）；封禁、重置密码与软删在事务提交后执行全端踢下线（`StpUtil.logout`）并清除 `AuthRbacCache`，角色覆盖仅清缓存不踢会话。
 
 ## 管理后台 RBAC 角色与权限树管理链路（auth）
 

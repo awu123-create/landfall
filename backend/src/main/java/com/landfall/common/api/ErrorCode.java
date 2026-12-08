@@ -24,6 +24,7 @@ public enum ErrorCode {
     EMAIL_ALREADY_EXISTS(20102, HttpStatus.BAD_REQUEST, "邮箱已被注册"),
     INVALID_CREDENTIALS(20103, HttpStatus.BAD_REQUEST, "账号或密码错误"),
     INVALID_OLD_PASSWORD(20104, HttpStatus.BAD_REQUEST, "原密码错误"),
+    ADMIN_SELF_OPERATION_FORBIDDEN(20105, HttpStatus.BAD_REQUEST, "不能对当前登录管理员账号自身执行该操作"),
 
     // 包 2 媒体上传专用错误码 (301xx)
     FILE_EMPTY(30101, HttpStatus.BAD_REQUEST, "上传的文件不能为空"),

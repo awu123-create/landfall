@@ -12,8 +12,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.landfall.common.id.UuidV7Generator;
-import com.landfall.support.AbstractIntegrationTest;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -23,23 +21,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @AutoConfigureMockMvc
-class AdminRbacIT extends AbstractIntegrationTest {
+class AdminRbacIT extends AdminAuthITSupport {
 
-    private static final String ADMIN_PASSWORD = "Admin123456";
-    private static final String MEMBER_PASSWORD = "Pass123456";
     private static final List<String> ADMIN_PERMISSION_CODES = List.of(
             "admin:access",
             "admin:user:manage",
@@ -59,25 +51,9 @@ class AdminRbacIT extends AbstractIntegrationTest {
             "admin:word:manage",
             "admin:stat:view");
 
-    private final MockMvc mockMvc;
-    private final ObjectMapper objectMapper;
-    private final JdbcTemplate jdbcTemplate;
-    private final List<UUID> createdUserIds = new ArrayList<>();
-    private final List<UUID> createdRoleIds = new ArrayList<>();
-
     @Autowired
     AdminRbacIT(MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate) {
-        this.mockMvc = mockMvc;
-        this.objectMapper = objectMapper;
-        this.jdbcTemplate = jdbcTemplate;
-    }
-
-    @AfterEach
-    void cleanupTestRecords() {
-        createdUserIds.forEach(id -> jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", id));
-        createdUserIds.clear();
-        createdRoleIds.forEach(id -> jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?", id));
-        createdRoleIds.clear();
+        super(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @Test
@@ -335,22 +311,6 @@ class AdminRbacIT extends AbstractIntegrationTest {
         }
     }
 
-    private ResultActions call(String token, MockHttpServletRequestBuilder req, Object body) throws Exception {
-        req.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
-        if (body != null) {
-            req.contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body));
-        }
-        return mockMvc.perform(req);
-    }
-
-    private JsonNode okData(String token, MockHttpServletRequestBuilder req, Object body) throws Exception {
-        MvcResult result = call(token, req, body)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
-    }
-
     private JsonNode createTrackedRole(String adminToken, String code, String name, String description)
             throws Exception {
         Map<String, Object> body = new HashMap<>();
@@ -404,90 +364,9 @@ class AdminRbacIT extends AbstractIntegrationTest {
         assertFalse(role.get("updatedAt").isNull());
     }
 
-    private Map<String, UUID> loadPermissionIdsByCode() {
-        Map<String, UUID> map = new HashMap<>();
-        jdbcTemplate.query("SELECT id, code FROM sys_permission", rs -> {
-            map.put(rs.getString("code"), rs.getObject("id", UUID.class));
-        });
-        return map;
-    }
-
-    private UUID roleIdByCode(String code) {
-        return jdbcTemplate.queryForObject("SELECT id FROM sys_role WHERE code = ?", UUID.class, code);
-    }
-
-    private UUID registerUser(String username) throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/v1/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "username",
-                                username,
-                                "email",
-                                username + "@landfall.dev",
-                                "password",
-                                MEMBER_PASSWORD))))
-                .andExpect(status().isOk())
-                .andReturn();
-        UUID userId = UUID.fromString(objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .at("/data/userId")
-                .asText());
-        createdUserIds.add(userId);
-        return userId;
-    }
-
-    private String login(String account, String password) throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("account", account, "password", password))))
-                .andExpect(status().isOk())
-                .andReturn();
-        return objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .at("/data/token")
-                .asText();
-    }
-
-    private void bindRole(UUID userId, UUID roleId) {
-        jdbcTemplate.update(
-                "INSERT INTO sys_user_role (id, user_id, role_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                roleId);
-    }
-
-    private void bindRolePermission(UUID roleId, UUID permissionId) {
-        jdbcTemplate.update(
-                "INSERT INTO sys_role_permission (id, role_id, permission_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                roleId,
-                permissionId);
-    }
-
-    private void insertRole(String code, Map<String, UUID> permIds, String... permissionCodes) {
-        UUID roleId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                "INSERT INTO sys_role (id, code, name, description, is_builtin) VALUES (?, ?, ?, '', false)",
-                roleId,
-                code,
-                code);
-        createdRoleIds.add(roleId);
-        for (String permCode : permissionCodes) {
-            bindRolePermission(roleId, permIds.get(permCode));
-        }
-    }
-
-    private void insertRole(String code) {
-        insertRole(code, Map.of());
-    }
-
     private static List<String> toTextList(JsonNode array) {
         List<String> values = new ArrayList<>();
         array.forEach(node -> values.add(node.asText()));
         return values;
-    }
-
-    private static String suffix() {
-        return UuidV7Generator.generate().toString().replace("-", "").substring(24);
     }
 }
