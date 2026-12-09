@@ -6,11 +6,12 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
 
 /**
  * 供全组业务模块查询关注关系的公开门面。
  *
- * <p>作品的 {@code FRIENDS}（仅互关好友可见）可见性、详情页作者关注状态、列表批量状态都依赖该门面；
+ * <p>作品的 {@code FRIENDS}（仅互关好友可见）可见性、关注流作者集合、详情页作者关注状态都依赖该门面；
  * 调用方不能跨模块读取 {@code user_follows} 表，统一从本类查询，避免逐行查库。</p>
  *
  * <p>关注与互关都实时读双向记录计算，不依赖 {@code is_mutual} 冗余列。</p>
@@ -19,11 +20,15 @@ public class MutualFollowDirectory {
 
     private final BiFunction<UUID, Collection<UUID>, Set<UUID>> mutualLookup;
     private final BiPredicate<UUID, UUID> followLookup;
+    private final Function<UUID, Set<UUID>> followingLookup;
 
     public MutualFollowDirectory(
-            BiFunction<UUID, Collection<UUID>, Set<UUID>> mutualLookup, BiPredicate<UUID, UUID> followLookup) {
+            BiFunction<UUID, Collection<UUID>, Set<UUID>> mutualLookup,
+            BiPredicate<UUID, UUID> followLookup,
+            Function<UUID, Set<UUID>> followingLookup) {
         this.mutualLookup = Objects.requireNonNull(mutualLookup, "mutualLookup must not be null");
         this.followLookup = Objects.requireNonNull(followLookup, "followLookup must not be null");
+        this.followingLookup = Objects.requireNonNull(followingLookup, "followingLookup must not be null");
     }
 
     /**
@@ -58,5 +63,15 @@ public class MutualFollowDirectory {
             return false;
         }
         return followLookup.test(viewerId, targetUserId);
+    }
+
+    /**
+     * {@code viewerId} 关注的全部用户 id（关注流作者集合）；游客返回空集。
+     */
+    public Set<UUID> findFollowingUserIds(UUID viewerId) {
+        if (viewerId == null) {
+            return Set.of();
+        }
+        return Set.copyOf(followingLookup.apply(viewerId));
     }
 }

@@ -110,7 +110,8 @@ GET /api/v1/public/users/{userId}/following   → ApiResponse<PageResult<UserSum
 - **分页契约**：统一经 `PaginationProperties.resolve` 归一化，`pageSize` 超过 `maxSize`（默认 100）静默钳位并在 `PageResult.pageSize` 回传实际值，`page < 1` 或 `pageSize < 1` 抛 `400` + `10400`。
 - **不存在或已软删用户**：主页与列表均返回 `404` + `50002`，与关注写入口径一致。
 - **互关门面**：`module.social.MutualFollowDirectory` 是跨模块唯一允许的关注关系查询入口（`findMutualFollows(viewerId, candidateIds)` / `isMutualFollow(viewerId, targetUserId)` / `isFollowing(viewerId, targetUserId)`），内部以双向记录实时计算、按批查询，调用方（如包 3 的作品可见性过滤与详情页关注状态）不得直接读 `user_follows` 表。
-- **主页作品区**：复用发现流 `GET /api/v1/public/posts?authorId=`（前端 `useAuthorPostsQuery`），加载中显示瀑布流骨架、失败可重试、空态提示「还没有作品」；自己的主页额外提供「管理我的作品」入口。
+- **关注流**：`GET /api/v1/posts/following`（登录）按「我关注的人」过滤 `posts.author_id`，可见性沿用 `visibilityPredicate`（PUBLIC + 自己 + 互关 FRIENDS）；作者集合来自 `MutualFollowDirectory.findFollowingUserIds`，不跨模块读 `user_follows`。
+- **个人资料编辑**：`PUT /api/v1/auth/profile`（登录）更新昵称/简介，写入前走包 7 `SensitiveWordGuard.assertClean`，命中返回 `30004`；前端在个人主页「编辑资料」弹窗内调用并同步 `me` 缓存。- **主页作品区**：复用发现流 `GET /api/v1/public/posts?authorId=`（前端 `useAuthorPostsQuery`），加载中显示瀑布流骨架、失败可重试、空态提示「还没有作品」；自己的主页额外提供「管理我的作品」入口。
 
 ## 管理后台用户管理链路（auth）
 

@@ -184,6 +184,25 @@ public class PostQueryService {
         return queryPage(viewerId, baseWhere, baseArgs, pageQuery, sort);
     }
 
+    /** 关注流分页：只出已关注作者的作品；FRIENDS 仍按互关可见性放开。 */
+    @Transactional(readOnly = true)
+    public PageResult<PostSummaryResp> listFollowingFeed(UUID viewerId, PageQuery pageQuery, PostSort sort) {
+        java.util.Set<UUID> followed = mutualFollowDirectory.findFollowingUserIds(viewerId);
+        if (followed.isEmpty()) {
+            return PageResult.of(java.util.List.of(), pageQuery, 0);
+        }
+        String where = "p.status = 'PUBLISHED' AND " + visibilityPredicate(viewerId) + " AND p.author_id = ANY("
+                + uuidArray(followed) + ")";
+        java.util.List<Object> args = new java.util.ArrayList<>();
+        args.add(toViewerParam(viewerId));
+        return queryPage(viewerId, where, args, pageQuery, sort);
+    }
+
+    private static String uuidArray(java.util.Collection<UUID> ids) {
+        String joined = ids.stream().map(id -> "'" + id + "'").collect(java.util.stream.Collectors.joining(","));
+        return "ARRAY[" + joined + "]::uuid[]";
+    }
+
     /** 多维检索：关键词 / 多标签 AND / 发布日期区间 / 内容形态。 */
     @Transactional(readOnly = true)
     public PageResult<PostSummaryResp> search(
@@ -245,6 +264,8 @@ public class PostQueryService {
         List<PostTagResp> tags = loadTags(List.of(row.postId())).getOrDefault(row.postId(), List.of());
         List<PostMediaResp> media = jdbcTemplate.query(MEDIA_SQL, (rs, rowNum) -> mapMedia(rs), postId.toString());
 
+        boolean followingAuthor = viewerId != null && mutualFollowDirectory.isFollowing(viewerId, row.authorId());
+
         return new PostDetailResp(
                 row.postId(),
                 row.title(),
@@ -261,8 +282,8 @@ public class PostQueryService {
                 row.stats(),
                 new PostRatingResp(row.ratingAvg(), row.ratingCount()),
                 row.createdAt(),
-                // 本周仅填充互关状态：点赞/收藏依赖包 4，双向关注之外的单向关注暂无门面。
-                viewerId == null ? null : new PostViewerStateResp(null, null, null, mutualFollow, null));
+                // 点赞/收藏/评分依赖包 4；单向关注状态来自包 5 的互关门面。
+                viewerId == null ? null : new PostViewerStateResp(null, null, followingAuthor, mutualFollow, null));
     }
 
     /** 「我的作品」：当前用户自己的全部作品，含私密与已下架，排除逻辑删除。 */

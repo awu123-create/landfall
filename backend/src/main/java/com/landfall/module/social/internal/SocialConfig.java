@@ -23,8 +23,7 @@ class SocialConfig {
                     // 在「viewer 已关注的人」里再取反向关注者：交集即互关，第二次查询的 IN 集合已收窄。
                     return userFollowMapper.selectFollowersAmong(viewerId, followed);
                 },
-                (viewerId, targetUserId) -> !userFollowMapper
-                        .selectFollowedAmong(viewerId, Set.of(targetUserId))
-                        .isEmpty());
+                (viewerId, targetUserId) -> userFollowMapper.existsFollow(viewerId, targetUserId),
+                userFollowMapper::selectAllFollowed);
     }
 }

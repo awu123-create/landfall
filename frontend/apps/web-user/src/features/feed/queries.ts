@@ -1,4 +1,11 @@
-import { getDetail, isApiError, listFeed, listMine, search } from "@landfall/shared";
+import {
+  getDetail,
+  isApiError,
+  listFeed,
+  listFollowingFeed,
+  listMine,
+  search,
+} from "@landfall/shared";
 import { useQuery } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { toCardItems, toDetailItem, toMyPostItems } from "./api-adapters";
@@ -39,6 +46,14 @@ export function useDiscoverQuery() {
   });
 }
 
+/** 关注流：只出已关注作者的作品（互关作者的好友可见作品同样可见）。 */
+export function useFollowingFeedQuery() {
+  return useQuery<PostCardItem[]>({
+    queryKey: feedKeys.list({ scope: "following" }),
+    queryFn: async () =>
+      toCardItems((await listFollowingFeed({ page: 1, pageSize: DEFAULT_PAGE_SIZE })).items),
+  });
+}
 /**
  * 作品详情。
  *

@@ -1858,6 +1858,27 @@
         ],
         "type": "object"
       },
+      "UpdateProfileReq": {
+        "description": "修改个人资料请求",
+        "properties": {
+          "bio": {
+            "description": "个人简介（可空）",
+            "maxLength": 200,
+            "minLength": 0,
+            "type": "string"
+          },
+          "nickname": {
+            "description": "昵称",
+            "maxLength": 20,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "nickname"
+        ],
+        "type": "object"
+      },
       "UpdateRoleReq": {
         "properties": {
           "description": {
@@ -2863,6 +2884,42 @@
         ]
       }
     },
+    "/api/v1/auth/profile": {
+      "put": {
+        "operationId": "updateProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAuthUserResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改个人资料（昵称 / 简介）",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "operationId": "register",
@@ -2925,6 +2982,64 @@
           }
         ],
         "summary": "发布纯文本作品",
+        "tags": [
+          "post"
+        ]
+      }
+    },
+    "/api/v1/posts/following": {
+      "get": {
+        "description": "只返回当前用户已关注作者的作品；互关作者的仅好友可见作品同样可见",
+        "operationId": "listFollowingFeed",
+        "parameters": [
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "关注流分页",
         "tags": [
           "post"
         ]
@@ -3464,7 +3579,7 @@
       "name": "my-post"
     },
     {
-      "description": "作品发布",
+      "description": "作品发布与关注流",
       "name": "post"
     },
     {

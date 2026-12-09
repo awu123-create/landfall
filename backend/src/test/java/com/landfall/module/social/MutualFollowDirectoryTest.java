@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.BiPredicate;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -23,27 +22,30 @@ class MutualFollowDirectoryTest {
 
     @Test
     void findMutualFollows_returnsEmptyWithoutCallingLookupForGuestOrEmptyCandidates() {
-        List<Object> mutualCalls = new ArrayList<>();
-        List<Object> followCalls = new ArrayList<>();
+        List<Object> calls = new ArrayList<>();
         MutualFollowDirectory directory = new MutualFollowDirectory(
                 (viewerId, candidateIds) -> {
-                    mutualCalls.add(viewerId);
+                    calls.add(viewerId);
                     return Set.of(MUTUAL);
                 },
                 (viewerId, targetUserId) -> {
-                    followCalls.add(viewerId);
+                    calls.add(viewerId);
                     return true;
+                },
+                viewerId -> {
+                    calls.add(viewerId);
+                    return Set.of(MUTUAL);
                 });
 
         assertTrue(directory.findMutualFollows(null, Set.of(MUTUAL)).isEmpty());
         assertTrue(directory.findMutualFollows(VIEWER, Set.of()).isEmpty());
-        assertEquals(List.of(), mutualCalls);
-        assertEquals(List.of(), followCalls);
+        assertTrue(directory.findFollowingUserIds(null).isEmpty());
+        assertEquals(List.of(), calls);
     }
 
     @Test
     void findMutualFollows_returnsLookupResultAsImmutableCopy() {
-        MutualFollowDirectory directory = directory(Set.of(MUTUAL), Set.of(MUTUAL));
+        MutualFollowDirectory directory = directory(Set.of(MUTUAL), Set.of(MUTUAL), Set.of(MUTUAL));
 
         Set<UUID> mutual = directory.findMutualFollows(VIEWER, Set.of(MUTUAL, ONE_WAY));
 
@@ -53,7 +55,7 @@ class MutualFollowDirectoryTest {
 
     @Test
     void isMutualFollow_isFalseForGuestSelfOrNonMutualPair() {
-        MutualFollowDirectory directory = directory(Set.of(MUTUAL), Set.of(MUTUAL, ONE_WAY));
+        MutualFollowDirectory directory = directory(Set.of(MUTUAL), Set.of(MUTUAL, ONE_WAY), Set.of(MUTUAL, ONE_WAY));
 
         assertFalse(directory.isMutualFollow(null, MUTUAL));
         assertFalse(directory.isMutualFollow(VIEWER, null));
@@ -64,7 +66,7 @@ class MutualFollowDirectoryTest {
 
     @Test
     void isFollowing_isFalseForGuestSelfOrNotFollowed() {
-        MutualFollowDirectory directory = directory(Set.of(MUTUAL), Set.of(MUTUAL, ONE_WAY));
+        MutualFollowDirectory directory = directory(Set.of(MUTUAL), Set.of(MUTUAL, ONE_WAY), Set.of(MUTUAL, ONE_WAY));
 
         assertFalse(directory.isFollowing(null, MUTUAL));
         assertFalse(directory.isFollowing(VIEWER, null));
@@ -75,22 +77,20 @@ class MutualFollowDirectoryTest {
     }
 
     @Test
-    void lookupsAreNotCalledForGuestOrSelfChecks() {
-        List<Object> followCalls = new ArrayList<>();
-        BiPredicate<UUID, UUID> followLookup = (viewerId, targetUserId) -> {
-            followCalls.add(viewerId);
-            return true;
-        };
-        MutualFollowDirectory directory = new MutualFollowDirectory((viewerId, candidateIds) -> Set.of(), followLookup);
+    void findFollowingUserIds_returnsImmutableCopyAndShortCircuitsGuest() {
+        MutualFollowDirectory directory = directory(Set.of(MUTUAL), Set.of(MUTUAL), Set.of(MUTUAL, ONE_WAY));
 
-        directory.isFollowing(null, MUTUAL);
-        directory.isFollowing(VIEWER, VIEWER);
+        Set<UUID> following = directory.findFollowingUserIds(VIEWER);
 
-        assertEquals(List.of(), followCalls);
+        assertEquals(Set.of(MUTUAL, ONE_WAY), following);
+        assertThrows(UnsupportedOperationException.class, () -> following.add(VIEWER));
+        assertTrue(directory.findFollowingUserIds(null).isEmpty());
     }
 
-    private static MutualFollowDirectory directory(Set<UUID> mutuals, Set<UUID> followed) {
+    private static MutualFollowDirectory directory(Set<UUID> mutuals, Set<UUID> followed, Set<UUID> following) {
         return new MutualFollowDirectory(
-                (viewerId, candidateIds) -> mutuals, (viewerId, targetUserId) -> followed.contains(targetUserId));
+                (viewerId, candidateIds) -> mutuals,
+                (viewerId, targetUserId) -> followed.contains(targetUserId),
+                viewerId -> following);
     }
 }

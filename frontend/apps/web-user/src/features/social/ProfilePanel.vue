@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { isApiError } from "@landfall/shared";
 import { Button, Skeleton } from "@landfall/ui";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { useAuthorPostsQuery, WaterfallGrid } from "@/features/feed";
 import { useProfileQuery } from "./queries";
 import ProfileCard from "./ProfileCard.vue";
+import ProfileEditDialog from "./ProfileEditDialog.vue";
 
 const props = defineProps<{ userId: string }>();
 const emit = defineEmits<{ openFollowers: []; openFollowing: [] }>();
@@ -15,6 +16,7 @@ const profileQuery = useProfileQuery(() => props.userId);
 const worksQuery = useAuthorPostsQuery(() => props.userId);
 
 const profile = computed(() => profileQuery.data.value ?? null);
+const isEditOpen = ref(false);
 const works = computed(() => worksQuery.data.value ?? []);
 
 const errorMessage = computed(() => {
@@ -60,14 +62,25 @@ function openPost(postId: string): void {
       <section class="space-y-3">
         <div class="flex items-center justify-between gap-3">
           <h2 class="text-base font-semibold text-foreground">作品</h2>
-          <RouterLink
-            v-if="profile.self"
-            to="/my-posts"
-            class="text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            管理我的作品
-          </RouterLink>
+          <div v-if="profile.self" class="flex items-center gap-3">
+            <Button type="button" variant="outline" size="sm" @click="isEditOpen = true">
+              编辑资料
+            </Button>
+            <RouterLink
+              to="/my-posts"
+              class="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              管理我的作品
+            </RouterLink>
+          </div>
         </div>
+
+        <ProfileEditDialog
+          v-if="profile.self"
+          v-model:open="isEditOpen"
+          :nickname="profile.nickname"
+          :bio="profile.bio"
+        />
 
         <WaterfallGrid
           :posts="works"

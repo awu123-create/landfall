@@ -5,6 +5,7 @@ export {
   feedKeys,
   useAuthorPostsQuery,
   useDiscoverQuery,
+  useFollowingFeedQuery,
   useMyPostsQuery,
   usePostDetailQuery,
   useSearchQuery,

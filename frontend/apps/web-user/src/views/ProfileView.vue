@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { RouterLink, useRoute, useRouter } from "vue-router";
-import { AuthAccountMenu } from "@/features/auth";
+import { useRoute, useRouter } from "vue-router";
 import { type FollowListMode, ProfilePanel } from "@/features/social";
+import { AppShell } from "@/layouts";
 
 const route = useRoute();
 const router = useRouter();
@@ -18,17 +18,8 @@ function openFollowList(mode: FollowListMode): void {
 </script>
 
 <template>
-  <div class="min-h-screen bg-muted/30">
-    <header class="border-b border-border bg-background">
-      <div class="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
-        <RouterLink to="/" class="text-sm text-muted-foreground hover:text-foreground">
-          ← 返回首页
-        </RouterLink>
-        <AuthAccountMenu />
-      </div>
-    </header>
-
-    <main class="mx-auto max-w-3xl px-4 py-6">
+  <AppShell>
+    <div class="mx-auto max-w-3xl px-3 py-4 lg:px-6 lg:py-6">
       <ProfilePanel
         v-if="userId"
         :user-id="userId"
@@ -36,6 +27,6 @@ function openFollowList(mode: FollowListMode): void {
         @open-following="openFollowList('following')"
       />
       <p v-else role="alert" class="text-sm text-destructive">缺少用户标识</p>
-    </main>
-  </div>
+    </div>
+  </AppShell>
 </template>
