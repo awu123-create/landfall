@@ -4,9 +4,13 @@ import {
   following,
   profile,
   unfollow as unfollowUser,
+  updateProfile,
   type PageResultUserSummaryResp,
+  type UpdateProfileReq,
 } from "@landfall/shared";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import { authKeys } from "@/features/auth";
+import { feedKeys } from "@/features/feed";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 
 export type FollowListMode = "followers" | "following";
@@ -68,6 +72,22 @@ export function useSetFollowMutation(userId: MaybeRefOrGetter<string>) {
         };
       });
       void queryClient.invalidateQueries({ queryKey: socialKeys.followLists(targetUserId) });
+    },
+  });
+}
+
+/**
+ * 修改个人资料：成功后同步 `me` 缓存并刷新主页 / 信息流里的昵称。
+ */
+export function useUpdateProfileMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (req: UpdateProfileReq) => updateProfile(req),
+    onSuccess: (user) => {
+      queryClient.setQueryData(authKeys.me(), user);
+      void queryClient.invalidateQueries({ queryKey: socialKeys.profile(user.userId) });
+      void queryClient.invalidateQueries({ queryKey: feedKeys.all });
     },
   });
 }

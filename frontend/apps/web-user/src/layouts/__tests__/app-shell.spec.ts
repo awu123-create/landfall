@@ -53,17 +53,15 @@ describe("AppShell", () => {
     expect(current.length).toBeGreaterThan(0);
   });
 
-  it("未落盘的入口渲染为禁用态而不是死链", async () => {
+  it("已落盘的入口渲染为可跳转链接", async () => {
     const { getAllByText } = await renderShell();
 
-    for (const label of ["关注"]) {
-      const nodes = getAllByText(label).map((node) => node.parentElement);
-      const disabled = nodes.filter((node) => node?.getAttribute("aria-disabled") === "true");
-      expect(disabled.length).toBeGreaterThan(0);
-      expect(nodes.some((node) => node?.tagName === "A")).toBe(false);
+    for (const label of ["发现", "关注", "发布", "我的"]) {
+      const links = getAllByText(label).map((node) => node.closest("a"));
+      expect(links.every((link) => link !== null)).toBe(true);
+      expect(links.every((link) => link?.getAttribute("aria-disabled") !== "true")).toBe(true);
     }
   });
-
   it("渲染插槽传入的页面内容", async () => {
     const { getByTestId } = await renderShell();
     expect(getByTestId("slot-content").textContent).toBe("页面内容");

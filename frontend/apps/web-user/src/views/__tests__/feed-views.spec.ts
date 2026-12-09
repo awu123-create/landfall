@@ -11,7 +11,15 @@ import SearchView from "../SearchView.vue";
 
 // 导航壳里的登录菜单会打真实请求，页面测试只关心内容区，这里替换掉。
 vi.mock("@/features/auth", () => ({
+  useCurrentUserQuery: () => ({ data: { value: null } }),
   AuthAccountMenu: defineComponent({ name: "AuthAccountMenu", template: "<div />" }),
+}));
+
+vi.mock("@/features/social", () => ({
+  FollowButton: defineComponent({
+    name: "FollowButton",
+    template: "<button type=button>关注</button>",
+  }),
 }));
 
 // 页面已切到真实接口，测试用桩替换生成的请求函数，避免 happy-dom 发包。

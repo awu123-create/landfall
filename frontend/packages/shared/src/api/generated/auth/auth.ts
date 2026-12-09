@@ -5,7 +5,14 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
-import type { AuthUserResp, ChangePasswordReq, LoginReq, LoginResp, RegisterReq } from "../model";
+import type {
+  AuthUserResp,
+  ChangePasswordReq,
+  LoginReq,
+  LoginResp,
+  RegisterReq,
+  UpdateProfileReq,
+} from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
 
@@ -58,6 +65,23 @@ export const changePassword = (
   );
 };
 /**
+ * @summary 修改个人资料（昵称 / 简介）
+ */
+export const updateProfile = (
+  updateProfileReq: UpdateProfileReq,
+  options?: SecondParameter<typeof customInstance<AuthUserResp>>,
+) => {
+  return customInstance<AuthUserResp>(
+    {
+      url: `/api/v1/auth/profile`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: updateProfileReq,
+    },
+    options,
+  );
+};
+/**
  * @summary 注册新账号
  */
 export const register = (
@@ -83,4 +107,5 @@ export type LoginResult = NonNullable<Awaited<ReturnType<typeof login>>>;
 export type LogoutResult = NonNullable<Awaited<ReturnType<typeof logout>>>;
 export type MeResult = NonNullable<Awaited<ReturnType<typeof me>>>;
 export type ChangePasswordResult = NonNullable<Awaited<ReturnType<typeof changePassword>>>;
+export type UpdateProfileResult = NonNullable<Awaited<ReturnType<typeof updateProfile>>>;
 export type RegisterResult = NonNullable<Awaited<ReturnType<typeof register>>>;

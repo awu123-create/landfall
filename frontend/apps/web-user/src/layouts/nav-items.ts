@@ -12,7 +12,7 @@ export interface AppNavItem {
 
 export const APP_NAV_ITEMS: readonly AppNavItem[] = [
   { key: "discover", label: "发现", icon: Compass, to: "/" },
-  { key: "following", label: "关注", icon: Users },
+  { key: "following", label: "关注", icon: Users, to: "/following" },
   { key: "publish", label: "发布", icon: Plus, to: "/publish" },
   // 「我的」按设计落在个人主页上（主页头 + 作品网格），/me 负责按登录态跳转。
   { key: "my-posts", label: "我的", icon: User, to: "/me" },

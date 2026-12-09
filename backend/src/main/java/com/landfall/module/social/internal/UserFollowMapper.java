@@ -54,6 +54,16 @@ interface UserFollowMapper extends BaseMapper<UserFollowEntity> {
     List<UUID> selectFollowingIds(
             @Param("followerId") UUID followerId, @Param("offset") long offset, @Param("limit") int limit);
 
+    /** All user ids the given follower follows (author set for the following feed); unpaged. */
+    default Set<UUID> selectAllFollowed(UUID followerId) {
+        return selectList(Wrappers.<UserFollowEntity>lambdaQuery()
+                        .select(UserFollowEntity::getFolloweeId)
+                        .eq(UserFollowEntity::getFollowerId, followerId))
+                .stream()
+                .map(UserFollowEntity::getFolloweeId)
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
     /** 访问者已关注的 id 子集：用于列表行内 following 状态，一次批量查询避免逐行查库。 */
     default Set<UUID> selectFollowedAmong(UUID followerId, Collection<UUID> followeeIds) {
         if (followeeIds.isEmpty()) {

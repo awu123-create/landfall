@@ -9,6 +9,11 @@ export const router = createRouter({
       component: () => import("@/views/DiscoverView.vue"),
     },
     {
+      path: "/following",
+      name: "following",
+      component: () => import("@/views/FollowingView.vue"),
+    },
+    {
       path: "/search",
       name: "search",
       component: () => import("@/views/SearchView.vue"),

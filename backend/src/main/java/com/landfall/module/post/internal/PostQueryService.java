@@ -184,6 +184,25 @@ public class PostQueryService {
         return queryPage(viewerId, baseWhere, baseArgs, pageQuery, sort);
     }
 
+    /** 关注流分页：只出已关注作者的作品；FRIENDS 仍按互关可见性放开。 */
+    @Transactional(readOnly = true)
+    public PageResult<PostSummaryResp> listFollowingFeed(UUID viewerId, PageQuery pageQuery, PostSort sort) {
+        java.util.Set<UUID> followed = mutualFollowDirectory.findFollowingUserIds(viewerId);
+        if (followed.isEmpty()) {
+            return PageResult.of(java.util.List.of(), pageQuery, 0);
+        }
+        String where = "p.status = 'PUBLISHED' AND " + visibilityPredicate(viewerId) + " AND p.author_id = ANY("
+                + uuidArray(followed) + ")";
+        java.util.List<Object> args = new java.util.ArrayList<>();
+        args.add(toViewerParam(viewerId));
+        return queryPage(viewerId, where, args, pageQuery, sort);
+    }
+
+    private static String uuidArray(java.util.Collection<UUID> ids) {
+        String joined = ids.stream().map(id -> "'" + id + "'").collect(java.util.stream.Collectors.joining(","));
+        return "ARRAY[" + joined + "]::uuid[]";
+    }
+
     /** 多维检索：关键词 / 多标签 AND / 发布日期区间 / 内容形态。 */
     @Transactional(readOnly = true)
     public PageResult<PostSummaryResp> search(

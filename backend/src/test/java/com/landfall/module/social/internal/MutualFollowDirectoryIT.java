@@ -83,6 +83,11 @@ class MutualFollowDirectoryIT extends AbstractIntegrationTest {
         assertFalse(mutualFollowDirectory.isFollowing(carol, alice));
         assertFalse(mutualFollowDirectory.isFollowing(alice, alice));
         assertFalse(mutualFollowDirectory.isFollowing(null, bob));
+
+        assertEquals(Set.of(bob, carol), mutualFollowDirectory.findFollowingUserIds(alice));
+        assertEquals(Set.of(alice), mutualFollowDirectory.findFollowingUserIds(bob));
+        assertTrue(mutualFollowDirectory.findFollowingUserIds(carol).isEmpty());
+        assertTrue(mutualFollowDirectory.findFollowingUserIds(null).isEmpty());
     }
 
     @Test

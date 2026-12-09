@@ -81,6 +81,10 @@ class SysUserEntity {
         return bio;
     }
 
+    void setBio(String bio) {
+        this.bio = bio;
+    }
+
     UserStatus getStatus() {
         return status;
     }

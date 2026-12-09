@@ -5,7 +5,12 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
-import type { CreatePostReq, PostResp } from "../model";
+import type {
+  CreatePostReq,
+  ListFollowingFeedParams,
+  PageResultPostSummaryResp,
+  PostResp,
+} from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
 
@@ -28,9 +33,23 @@ export const createPost = (
     options,
   );
 };
+/**
+ * 只返回当前用户已关注作者的作品；互关作者的仅好友可见作品同样可见
+ * @summary 关注流分页
+ */
+export const listFollowingFeed = (
+  params?: ListFollowingFeedParams,
+  options?: SecondParameter<typeof customInstance<PageResultPostSummaryResp>>,
+) => {
+  return customInstance<PageResultPostSummaryResp>(
+    { url: `/api/v1/posts/following`, method: "GET", params },
+    options,
+  );
+};
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 export type CreatePostResult = NonNullable<Awaited<ReturnType<typeof createPost>>>;
+export type ListFollowingFeedResult = NonNullable<Awaited<ReturnType<typeof listFollowingFeed>>>;

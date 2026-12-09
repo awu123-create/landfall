@@ -122,6 +122,21 @@ class AuthService {
         authRbacCache.evict(userId);
     }
 
+    AuthUserResp updateProfile(AuthenticatedUser currentUser, UpdateProfileReq req) {
+        String nickname = req.nickname().trim();
+        String bio = req.bio() == null ? "" : req.bio().trim();
+        sensitiveWordGuard.assertClean(nickname, bio);
+
+        SysUserEntity user = sysUserMapper.selectActiveById(currentUser.userId());
+        if (user == null) {
+            throw new BusinessException(ErrorCode.SESSION_EXPIRED);
+        }
+        user.setNickname(nickname);
+        user.setBio(bio);
+        sysUserMapper.updateById(user);
+        return currentUserProfile(currentUser);
+    }
+
     AuthUserResp currentUserProfile(AuthenticatedUser currentUser) {
         SysUserEntity user = sysUserMapper.selectActiveById(currentUser.userId());
         if (user == null) {

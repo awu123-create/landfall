@@ -3,13 +3,17 @@ import { ArrowLeft, Heart, MessageCircle, Star } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
 import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
+import { useCurrentUserQuery } from "@/features/auth";
 import { usePostDetailQuery, useOpenAuthorProfile } from "@/features/feed";
+import { FollowButton } from "@/features/social";
 import { AppShell } from "@/layouts";
 
 const route = useRoute();
 const openAuthorProfile = useOpenAuthorProfile();
 const postId = computed(() => String(route.params.postId ?? ""));
 const detailQuery = usePostDetailQuery(postId);
+const currentUserQuery = useCurrentUserQuery();
+const currentUserId = computed(() => currentUserQuery.data.value?.userId ?? null);
 
 const post = computed(() => detailQuery.data.value ?? null);
 const isLoading = computed(() => detailQuery.isPending.value);
@@ -100,17 +104,13 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
                 <p class="text-xs text-muted-foreground">{{ post.createdAt.slice(0, 10) }}</p>
               </div>
             </button>
-            <!-- 包 5 的关注按钮挂载点：<FollowButton :user-id="post.author.userId" /> -->
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
+            <FollowButton
               class="ml-auto"
-              disabled
-              title="关注功能待接入（包 5）"
-            >
-              关注
-            </Button>
+              :user-id="post.author.userId"
+              :is-following="post.currentUser?.followingAuthor ?? false"
+              :is-mutual-follow="post.currentUser?.mutualFollow ?? false"
+              :is-self="currentUserId === post.author.userId"
+            />
           </div>
 
           <h1 class="text-xl font-semibold leading-relaxed text-foreground">{{ post.title }}</h1>

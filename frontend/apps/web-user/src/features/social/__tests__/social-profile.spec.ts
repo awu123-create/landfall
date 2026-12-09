@@ -17,6 +17,7 @@ const {
   unfollowMock,
   meMock,
   listFeedMock,
+  updateProfileMock,
 } = vi.hoisted(() => ({
   profileMock: vi.fn(),
   followersMock: vi.fn(),
@@ -25,6 +26,7 @@ const {
   unfollowMock: vi.fn(),
   meMock: vi.fn(),
   listFeedMock: vi.fn(),
+  updateProfileMock: vi.fn(),
 }));
 
 vi.mock("@landfall/shared", async (importOriginal) => {
@@ -38,6 +40,7 @@ vi.mock("@landfall/shared", async (importOriginal) => {
     unfollow: unfollowMock,
     me: meMock,
     listFeed: listFeedMock,
+    updateProfile: updateProfileMock,
   };
 });
 
@@ -130,6 +133,7 @@ describe("social profile and follow interactions", () => {
     window.localStorage.clear();
     vi.clearAllMocks();
     listFeedMock.mockResolvedValue(emptyFeedPage());
+    profileMock.mockResolvedValue(createProfile());
   });
 
   afterEach(() => {
@@ -301,5 +305,38 @@ describe("social profile and follow interactions", () => {
 
     expect(await findByText("岛屿旅人")).toBeTruthy();
     expect(profileMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the profile edit dialog and saves nickname and bio", async () => {
+    profileMock.mockResolvedValueOnce(createProfile({ self: true }));
+    updateProfileMock.mockResolvedValueOnce(createAuthUser({ nickname: "新昵称" }));
+
+    const { findByRole, getByLabelText, getByRole } = renderView(ProfilePanel, { userId: "u-1" });
+
+    await fireEvent.click(await findByRole("button", { name: "编辑资料" }));
+    const nicknameInput = await findByRole("textbox", { name: "昵称" });
+    await fireEvent.update(nicknameInput, "新昵称");
+    await fireEvent.click(getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(updateProfileMock).toHaveBeenCalledWith({ nickname: "新昵称", bio: "记录生活" });
+    });
+    expect(getByLabelText("个人简介")).toBeTruthy();
+  });
+
+  it("shows the sensitive word error when saving a rejected nickname", async () => {
+    profileMock.mockResolvedValueOnce(createProfile({ self: true }));
+    updateProfileMock.mockRejectedValueOnce(
+      new ApiError({ code: 30004, message: "内容包含敏感词：测试", httpStatus: 400 }),
+    );
+
+    const { findByRole, findByText } = renderView(ProfilePanel, { userId: "u-1" });
+
+    await fireEvent.click(await findByRole("button", { name: "编辑资料" }));
+    const nicknameInput = await findByRole("textbox", { name: "昵称" });
+    await fireEvent.update(nicknameInput, "含敏感词昵称");
+    await fireEvent.click(await findByRole("button", { name: "保存" }));
+
+    expect(await findByText(/内容包含敏感词/)).toBeTruthy();
   });
 });
