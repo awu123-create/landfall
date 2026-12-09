@@ -1,14 +1,22 @@
 import {
+  changePassword,
   login,
   logout,
   me,
   register,
   type ApiError,
+  type ChangePasswordReq,
   type LoginReq,
   type LoginResp,
   type RegisterReq,
 } from "@landfall/shared";
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import {
+  type QueryClient,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/vue-query";
 import { computed } from "vue";
 import { useAuthSessionStore } from "@/stores/auth-session";
 import { formatAuthError } from "./validation";
@@ -18,13 +26,23 @@ export const authKeys = {
   me: () => [...authKeys.all, "me"] as const,
 };
 
-export function handleUnauthorizedAuthError(
-  error: ApiError,
+const CHANGE_PASSWORD_MUTATION_KEY = ["auth", "change-password"] as const;
+const PASSWORD_CHANGED_NOTICE = "密码已修改，请使用新密码重新登录";
+
+function clearAuthenticatedSession(
   authSession: ReturnType<typeof useAuthSessionStore>,
   queryClient: QueryClient,
 ): void {
   authSession.clearSession();
   queryClient.removeQueries({ queryKey: authKeys.all });
+}
+
+export function handleUnauthorizedAuthError(
+  error: ApiError,
+  authSession: ReturnType<typeof useAuthSessionStore>,
+  queryClient: QueryClient,
+): void {
+  clearAuthenticatedSession(authSession, queryClient);
   authSession.openAuthDialog("login", formatAuthError(error));
 }
 
@@ -81,6 +99,30 @@ export function useRegisterMutation() {
   });
 }
 
+export function useIsChangingPassword() {
+  const pendingCount = useIsMutating({ mutationKey: CHANGE_PASSWORD_MUTATION_KEY });
+  return computed(() => pendingCount.value > 0);
+}
+
+export function useChangePasswordMutation() {
+  const authSession = useAuthSessionStore();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: CHANGE_PASSWORD_MUTATION_KEY,
+    mutationFn: (req: ChangePasswordReq) => changePassword(req),
+    onMutate: () => ({ submittedToken: authSession.token }),
+    onSuccess: (_data, _req, context) => {
+      // 若改密在途期间已切到另一有效令牌，忽略过期响应，避免误清当前新会话。
+      if (authSession.token !== null && authSession.token !== context?.submittedToken) {
+        return;
+      }
+      clearAuthenticatedSession(authSession, queryClient);
+      authSession.openAuthDialog("login", PASSWORD_CHANGED_NOTICE);
+    },
+  });
+}
+
 export function useLogoutMutation() {
   const authSession = useAuthSessionStore();
   const queryClient = useQueryClient();
@@ -88,8 +130,7 @@ export function useLogoutMutation() {
   return useMutation({
     mutationFn: () => logout(),
     onSuccess: () => {
-      authSession.clearSession();
-      queryClient.removeQueries({ queryKey: authKeys.all });
+      clearAuthenticatedSession(authSession, queryClient);
     },
   });
 }
