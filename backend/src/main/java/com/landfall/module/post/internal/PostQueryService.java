@@ -264,6 +264,8 @@ public class PostQueryService {
         List<PostTagResp> tags = loadTags(List.of(row.postId())).getOrDefault(row.postId(), List.of());
         List<PostMediaResp> media = jdbcTemplate.query(MEDIA_SQL, (rs, rowNum) -> mapMedia(rs), postId.toString());
 
+        boolean followingAuthor = viewerId != null && mutualFollowDirectory.isFollowing(viewerId, row.authorId());
+
         return new PostDetailResp(
                 row.postId(),
                 row.title(),
@@ -280,8 +282,8 @@ public class PostQueryService {
                 row.stats(),
                 new PostRatingResp(row.ratingAvg(), row.ratingCount()),
                 row.createdAt(),
-                // 本周仅填充互关状态：点赞/收藏依赖包 4，双向关注之外的单向关注暂无门面。
-                viewerId == null ? null : new PostViewerStateResp(null, null, null, mutualFollow, null));
+                // 点赞/收藏/评分依赖包 4；单向关注状态来自包 5 的互关门面。
+                viewerId == null ? null : new PostViewerStateResp(null, null, followingAuthor, mutualFollow, null));
     }
 
     /** 「我的作品」：当前用户自己的全部作品，含私密与已下架，排除逻辑删除。 */

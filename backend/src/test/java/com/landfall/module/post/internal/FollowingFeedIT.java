@@ -85,6 +85,11 @@ class FollowingFeedIT extends AbstractIntegrationTest {
         assertEquals(1, nonMutualTitles.size());
         assertTrue(nonMutualTitles.contains("Bob 公开作品"));
 
+        mockMvc.perform(get("/api/v1/public/posts/{postId}", bobPublic)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currentUser.followingAuthor").value(true));
+
         assertTrue(bobPublic != null && bobFriends != null);
     }
 

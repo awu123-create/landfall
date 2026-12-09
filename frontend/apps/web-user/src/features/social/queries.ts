@@ -72,6 +72,8 @@ export function useSetFollowMutation(userId: MaybeRefOrGetter<string>) {
         };
       });
       void queryClient.invalidateQueries({ queryKey: socialKeys.followLists(targetUserId) });
+      // 详情页/关注流的关注按钮同样依赖服务端 viewerState，一次失效即可同步。
+      void queryClient.invalidateQueries({ queryKey: feedKeys.details() });
     },
   });
 }
