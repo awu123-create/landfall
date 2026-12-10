@@ -6,10 +6,14 @@
  * OpenAPI spec version: v1
  */
 import type {
+  BatchInteractionStateResp,
+  BatchStatesParams,
   CommentItemResp,
   CreateCommentReq,
   ListCommentsParams,
+  MyCollectionsParams,
   PageResultCommentItemResp,
+  PageResultMyCollectedPostRow,
   PostInteractionStateResp,
   PostRatingStateResp,
   RatePostReq,
@@ -27,6 +31,18 @@ export const deleteComment = (
   options?: SecondParameter<typeof customInstance<void>>,
 ) => {
   return customInstance<void>({ url: `/api/v1/comments/${commentId}`, method: "DELETE" }, options);
+};
+/**
+ * @summary 我的收藏作品分页（仅本人，按收藏时间倒序）
+ */
+export const myCollections = (
+  params?: MyCollectionsParams,
+  options?: SecondParameter<typeof customInstance<PageResultMyCollectedPostRow>>,
+) => {
+  return customInstance<PageResultMyCollectedPostRow>(
+    { url: `/api/v1/me/collections`, method: "GET", params },
+    options,
+  );
 };
 /**
  * @summary 取消收藏（幂等，未收藏时同样返回成功）
@@ -113,6 +129,18 @@ export const rate = (
   );
 };
 /**
+ * @summary 批量查询作品点赞/收藏状态与计数（逗号分隔的 postIds，最多 50 个）
+ */
+export const batchStates = (
+  params: BatchStatesParams,
+  options?: SecondParameter<typeof customInstance<BatchInteractionStateResp[]>>,
+) => {
+  return customInstance<BatchInteractionStateResp[]>(
+    { url: `/api/v1/public/posts/interaction-states`, method: "GET", params },
+    options,
+  );
+};
+/**
  * @summary 评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复
  */
 export const listComments = (
@@ -155,12 +183,14 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 export type DeleteCommentResult = NonNullable<Awaited<ReturnType<typeof deleteComment>>>;
+export type MyCollectionsResult = NonNullable<Awaited<ReturnType<typeof myCollections>>>;
 export type UncollectResult = NonNullable<Awaited<ReturnType<typeof uncollect>>>;
 export type CollectResult = NonNullable<Awaited<ReturnType<typeof collect>>>;
 export type CreateCommentResult = NonNullable<Awaited<ReturnType<typeof createComment>>>;
 export type UnlikeResult = NonNullable<Awaited<ReturnType<typeof unlike>>>;
 export type LikeResult = NonNullable<Awaited<ReturnType<typeof like>>>;
 export type RateResult = NonNullable<Awaited<ReturnType<typeof rate>>>;
+export type BatchStatesResult = NonNullable<Awaited<ReturnType<typeof batchStates>>>;
 export type ListCommentsResult = NonNullable<Awaited<ReturnType<typeof listComments>>>;
 export type InteractionStateResult = NonNullable<Awaited<ReturnType<typeof interactionState>>>;
 export type RatingStateResult = NonNullable<Awaited<ReturnType<typeof ratingState>>>;

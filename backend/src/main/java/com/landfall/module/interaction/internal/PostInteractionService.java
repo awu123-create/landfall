@@ -5,6 +5,7 @@ import com.landfall.common.activity.ActivityAction;
 import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -23,6 +24,7 @@ class PostInteractionService {
     private final PostLikeMapper postLikeMapper;
     private final PostCollectMapper postCollectMapper;
     private final PostCounterMapper postCounterMapper;
+    private final PostInteractionCountMapper postInteractionCountMapper;
     private final ActivityLogRecorder activityLogRecorder;
     private final TransactionTemplate transactionTemplate;
 
@@ -30,11 +32,13 @@ class PostInteractionService {
             PostLikeMapper postLikeMapper,
             PostCollectMapper postCollectMapper,
             PostCounterMapper postCounterMapper,
+            PostInteractionCountMapper postInteractionCountMapper,
             ActivityLogRecorder activityLogRecorder,
             TransactionTemplate transactionTemplate) {
         this.postLikeMapper = postLikeMapper;
         this.postCollectMapper = postCollectMapper;
         this.postCounterMapper = postCounterMapper;
+        this.postInteractionCountMapper = postInteractionCountMapper;
         this.activityLogRecorder = activityLogRecorder;
         this.transactionTemplate = transactionTemplate;
     }
@@ -79,6 +83,29 @@ class PostInteractionService {
         boolean collected = viewerId != null && postCollectMapper.existsCollect(postId, viewerId);
         return new PostInteractionStateResp(
                 liked, postLikeMapper.countByPost(postId), collected, postCollectMapper.countByPost(postId));
+    }
+
+    /**
+     * 批量互动状态：列表页/卡片页一次拿多作品赞藏状态。
+     *
+     * <p>三条 IN 查询（点赞子集、收藏子集、计数快照）拼装，互动记录缺失的作品按 0/false 返回。
+     */
+    List<BatchInteractionStateResp> batchStates(UUID viewerId, List<UUID> postIds) {
+        if (postIds.isEmpty()) {
+            return List.of();
+        }
+        java.util.Set<UUID> liked =
+                viewerId == null ? java.util.Set.of() : postLikeMapper.likedAmong(viewerId, postIds);
+        java.util.Set<UUID> collected =
+                viewerId == null ? java.util.Set.of() : postCollectMapper.collectedAmong(viewerId, postIds);
+        return postInteractionCountMapper.selectCounts(postIds).stream()
+                .map(row -> new BatchInteractionStateResp(
+                        row.postId(),
+                        liked.contains(row.postId()),
+                        row.likeCount(),
+                        collected.contains(row.postId()),
+                        row.collectCount()))
+                .toList();
     }
 
     private void insertIgnoringDuplicate(UUID userId, UUID postId, ActivityAction action, boolean like) {

@@ -43,6 +43,14 @@ class CommentEntity {
         this.status = "DELETED";
     }
 
+    void markRestored() {
+        this.status = "NORMAL";
+    }
+
+    boolean isDeleted() {
+        return "DELETED".equals(status);
+    }
+
     UUID getId() {
         return id;
     }

@@ -93,4 +93,24 @@ interface CommentMapper extends BaseMapper<CommentEntity> {
                 .map(CommentEntity::getId)
                 .collect(Collectors.toUnmodifiableSet());
     }
+
+    /** 后台治理分页：包含已软删记录便于复审放行，可按作品过滤。 */
+    default List<CommentEntity> selectAdminPage(UUID postId, long offset, int limit) {
+        var wrapper = Wrappers.<CommentEntity>lambdaQuery()
+                .orderByDesc(CommentEntity::getCreatedAt)
+                .orderByDesc(CommentEntity::getId)
+                .last("LIMIT " + limit + " OFFSET " + offset);
+        if (postId != null) {
+            wrapper.eq(CommentEntity::getPostId, postId);
+        }
+        return selectList(wrapper);
+    }
+
+    default long countAdmin(UUID postId) {
+        var wrapper = Wrappers.<CommentEntity>lambdaQuery();
+        if (postId != null) {
+            wrapper.eq(CommentEntity::getPostId, postId);
+        }
+        return selectCount(wrapper);
+    }
 }

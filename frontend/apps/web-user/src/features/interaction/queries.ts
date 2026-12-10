@@ -1,17 +1,21 @@
 import {
+  batchStates,
   collect as collectPost,
   createComment,
   deleteComment,
   interactionState,
   like as likePost,
   listComments,
+  myCollections,
   rate,
   ratingState,
   uncollect as uncollectPost,
   unlike as unlikePost,
+  type BatchInteractionStateResp,
   type CommentItemResp,
   type CreateCommentReq,
   type PageResultCommentItemResp,
+  type PageResultMyCollectedPostRow,
   type PostInteractionStateResp,
   type PostRatingStateResp,
 } from "@landfall/shared";
@@ -39,6 +43,8 @@ export const interactionKeys = {
   rootComments: (postId: string) => [...interactionKeys.comments(postId), "roots"] as const,
   replies: (postId: string, rootId: string) =>
     [...interactionKeys.comments(postId), "replies", rootId] as const,
+  batch: (postIds: string) => [...interactionKeys.all, "batch", postIds] as const,
+  collections: (page: number) => [...interactionKeys.all, "collections", page] as const,
 };
 
 /** 作品互动状态：公开读接口，游客同样可读（liked / collected 恒为 false）。 */
@@ -195,6 +201,41 @@ export function useDeleteCommentMutation(postId: MaybeRefOrGetter<string>) {
       if (!isMockFeedEnabled()) {
         void queryClient.invalidateQueries({ queryKey: feedKeys.detail(id) });
       }
+    },
+  });
+}
+
+/** 批量互动状态：列表页/卡片页一次拿多作品赞藏状态（最多 50 个）。 */
+export function useInteractionStatesQuery(postIds: MaybeRefOrGetter<string[]>) {
+  return useQuery({
+    queryKey: computed(() => interactionKeys.batch(toValue(postIds).join(","))),
+    enabled: computed(() => toValue(postIds).length > 0),
+    queryFn: (): Promise<BatchInteractionStateResp[]> => {
+      const ids = toValue(postIds);
+      if (isMockFeedEnabled()) {
+        return Promise.resolve(ids.map((postId) => ({ postId, ...mockInteractionState(postId) })));
+      }
+      return batchStates({ postIds: ids.join(",") });
+    },
+  });
+}
+
+/** 「我的收藏」作品分页（仅本人）。 */
+export function useMyCollectionsQuery(page: MaybeRefOrGetter<number>) {
+  return useQuery({
+    queryKey: computed(() => interactionKeys.collections(toValue(page))),
+    queryFn: (): Promise<PageResultMyCollectedPostRow> => {
+      const current = toValue(page);
+      if (isMockFeedEnabled()) {
+        return Promise.resolve({
+          items: [],
+          page: current,
+          pageSize: 20,
+          total: 0,
+          hasMore: false,
+        });
+      }
+      return myCollections({ page: current });
     },
   });
 }

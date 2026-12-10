@@ -146,6 +146,45 @@ class PostRatingCommentIT extends AbstractIntegrationTest {
         assertEquals(1, count("SELECT comment_count FROM posts WHERE id = ?", postId));
     }
 
+    @Test
+    void batchInteractionStatesAndMyCollectionsReflectRealWrites() throws Exception {
+        UUID authorId = registerUser("batch_author_");
+        UUID viewerId = registerUser("batch_viewer_");
+        UUID postId = createTextPost(authorId);
+        String token = login(accountOf(viewerId));
+
+        mockMvc.perform(post("/api/v1/posts/{postId}/likes", postId).header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/posts/{postId}/collects", postId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk());
+
+        // 批量互动状态：一次查询拿到 liked / collected 与计数
+        mockMvc.perform(get("/api/v1/public/posts/interaction-states")
+                        .param("postIds", postId.toString())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].postId").value(postId.toString()))
+                .andExpect(jsonPath("$.data[0].liked").value(true))
+                .andExpect(jsonPath("$.data[0].collected").value(true))
+                .andExpect(jsonPath("$.data[0].likeCount").value(1))
+                .andExpect(jsonPath("$.data[0].collectCount").value(1));
+
+        // 我的收藏：只返回本人收藏的作品
+        mockMvc.perform(get("/api/v1/me/collections").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].postId").value(postId.toString()));
+
+        // 取消收藏后从「我的收藏」消失
+        mockMvc.perform(delete("/api/v1/posts/{postId}/collects", postId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/me/collections").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+    }
+
     private ResultActions rate(String token, UUID postId, int score) throws Exception {
         return mockMvc.perform(put("/api/v1/posts/{postId}/rating", postId)
                 .header(HttpHeaders.AUTHORIZATION, bearer(token))

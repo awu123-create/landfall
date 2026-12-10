@@ -312,6 +312,36 @@
         ],
         "type": "object"
       },
+      "ApiResponseListBatchInteractionStateResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "description": "业务数据载荷",
+            "items": {
+              "$ref": "#/components/schemas/BatchInteractionStateResp"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseListPermissionTreeNodeResp": {
         "properties": {
           "code": {
@@ -459,6 +489,33 @@
           },
           "data": {
             "$ref": "#/components/schemas/PageResultCommentItemResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePageResultMyCollectedPostRow": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultMyCollectedPostRow",
             "description": "业务数据载荷"
           },
           "message": {
@@ -944,6 +1001,36 @@
         ],
         "type": "object"
       },
+      "BatchInteractionStateResp": {
+        "properties": {
+          "collectCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "collected": {
+            "type": "boolean"
+          },
+          "likeCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "liked": {
+            "type": "boolean"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collectCount",
+          "collected",
+          "likeCount",
+          "liked",
+          "postId"
+        ],
+        "type": "object"
+      },
       "ChangePasswordReq": {
         "properties": {
           "newPassword": {
@@ -1367,6 +1454,44 @@
         ],
         "type": "object"
       },
+      "MyCollectedPostRow": {
+        "properties": {
+          "collectCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "collectedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "commentCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "likeCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "postType": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "MyPostSummaryResp": {
         "description": "我的作品条目",
         "properties": {
@@ -1467,6 +1592,42 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/CommentItemResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PageResultMyCollectedPostRow": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyCollectedPostRow"
             },
             "type": "array"
           },
@@ -3569,6 +3730,52 @@
         ]
       }
     },
+    "/api/v1/me/collections": {
+      "get": {
+        "operationId": "myCollections",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultMyCollectedPostRow"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "我的收藏作品分页（仅本人，按收藏时间倒序）",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
     "/api/v1/media/upload": {
       "post": {
         "operationId": "upload",
@@ -4329,6 +4536,37 @@
         ]
       }
     },
+    "/api/v1/public/posts/interaction-states": {
+      "get": {
+        "operationId": "batchStates",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "postIds",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseListBatchInteractionStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "批量查询作品点赞/收藏状态与计数（逗号分隔的 postIds，最多 50 个）",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
     "/api/v1/public/posts/search": {
       "get": {
         "description": "关键词 / 多标签 AND / 发布日期区间 / 内容形态；至少一个筛选条件",
@@ -4808,11 +5046,19 @@
       "name": "auth"
     },
     {
+      "description": "我的收藏",
+      "name": "interaction"
+    },
+    {
       "description": "作品评分",
       "name": "interaction"
     },
     {
       "description": "作品评论",
+      "name": "interaction"
+    },
+    {
+      "description": "批量互动状态",
       "name": "interaction"
     },
     {
