@@ -15,6 +15,7 @@ import type {
   PostContentType,
   PostDetailItem,
   PostMediaItem,
+  PostSortKey,
 } from "./models";
 import type { PostSearchCriteria } from "./search-criteria";
 
@@ -101,8 +102,19 @@ function buildCard(index: number): PostCardItem {
 }
 
 /** 首页发现流的临时数据。 */
-export async function fetchDiscoverFeed(): Promise<PostCardItem[]> {
-  return Array.from({ length: 10 }, (_, index) => buildCard(index));
+export async function fetchDiscoverFeed(sort: PostSortKey = "LATEST"): Promise<PostCardItem[]> {
+  const all = Array.from({ length: 10 }, (_, index) => buildCard(index));
+  // 演示数据同样按档位排序，方便验证 UI 切换是否生效。
+  switch (sort) {
+    case "HOT":
+      return [...all].sort((a, b) => b.stats.likeCount - a.stats.likeCount);
+    case "TOP_RATED":
+      return [...all].sort((a, b) => b.stats.ratingAvg - a.stats.ratingAvg);
+    case "RECOMMEND":
+    case "LATEST":
+    default:
+      return [...all].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  }
 }
 
 function buildDetail(postId: string): PostDetailItem | null {
