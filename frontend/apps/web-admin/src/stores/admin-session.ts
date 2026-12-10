@@ -1,9 +1,9 @@
 import { createTokenStorage, me, type AuthUserResp } from "@landfall/shared";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { ADMIN_ACCESS_PERMISSION } from "@/auth/permissions";
 
-/** 管理后台准入权限点，与后端 `AuthConfig.ADMIN_ACCESS_PERMISSION` 保持一致。 */
-export const ADMIN_ACCESS_PERMISSION = "admin:access";
+export { ADMIN_ACCESS_PERMISSION };
 
 const TOKEN_STORAGE_KEY = "landfall:admin:token";
 
@@ -17,6 +17,10 @@ export const useAdminSessionStore = defineStore("admin-session", () => {
   let pendingUserLoad: Promise<AuthUserResp> | null = null;
 
   const hasAdminAccess = computed(() => permissions.value.includes(ADMIN_ACCESS_PERMISSION));
+
+  function has(permission: string): boolean {
+    return permissions.value.includes(permission);
+  }
 
   function applySession(nextToken: string, user: AuthUserResp): void {
     tokenStorage.set(nextToken);
@@ -60,6 +64,7 @@ export const useAdminSessionStore = defineStore("admin-session", () => {
     currentUser,
     permissions,
     hasAdminAccess,
+    has,
     applySession,
     clearSession,
     ensureCurrentUser,

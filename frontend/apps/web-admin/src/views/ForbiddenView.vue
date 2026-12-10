@@ -10,9 +10,10 @@ import {
   CardTitle,
 } from "@landfall/ui";
 import { computed } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useAdminSessionStore } from "@/stores/admin-session";
 
+const route = useRoute();
 const router = useRouter();
 const session = useAdminSessionStore();
 const logoutMutation = useAdminLogoutMutation();
@@ -24,6 +25,12 @@ const accountLabel = computed(() =>
 );
 
 const roleLabel = computed(() => session.currentUser?.roles.join("、") || "无角色");
+
+const missingPermission = computed(() =>
+  typeof route.query.perm === "string" && route.query.perm.length > 0
+    ? route.query.perm
+    : "admin:access",
+);
 
 function handleRelogin(): void {
   logoutMutation.mutate(undefined, {
@@ -39,14 +46,14 @@ function handleRelogin(): void {
     <Card class="w-full max-w-lg">
       <CardHeader>
         <div class="flex items-center justify-between gap-2">
-          <CardTitle>没有进入管理后台的权限</CardTitle>
+          <CardTitle>没有访问该页面的权限</CardTitle>
           <Badge variant="destructive">403</Badge>
         </div>
         <CardDescription>
           当前登录账号 {{ accountLabel }} 的角色为
           <span class="font-medium text-foreground">{{ roleLabel }}</span>
-          ，不具备 <code class="font-mono">admin:access</code>
-          权限点。管理后台只对管理员开放，用户端账号请直接使用社区前台。
+          ，不具备 <code class="font-mono">{{ missingPermission }}</code>
+          权限点。如需访问，请联系超级管理员在「角色权限」页为该角色勾选对应权限。
         </CardDescription>
       </CardHeader>
 

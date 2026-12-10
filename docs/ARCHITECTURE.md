@@ -181,7 +181,7 @@ DELETE /api/v1/admin/tags/{tagId}              → ApiResponse<Void>
 ```
 
 - **只做聚合与鉴权**：`module.admin` 的 Controller 只负责 HTTP 参数、OpenAPI 声明与 `@SaCheckPermission` 校验，列表与治理动作全部委托 `com.landfall.module.post.PostModerationService` / `TagModerationService` 公开门面，不直连其它模块 `.internal` 或表（ArchUnit 门禁约束）。
-- **细粒度权限点**：作品治理 `admin:post:manage`、标签治理 `admin:tag:manage` 由迁移 [V006__admin_post_tag_permissions.sql](../backend/src/main/resources/db/migration/V006__admin_post_tag_permissions.sql) 写入 `sys_permission` 并授予内置角色，权限树接口自动带出，可在角色权限树页面动态授予自定义角色。
+- **细粒度权限点**：作品治理 `admin:post:manage`、标签治理 `admin:tag:manage` 已随 RBAC 基线迁移 [V001__auth_init_rbac.sql](../backend/src/main/resources/db/migration/V001__auth_init_rbac.sql) 写入 `sys_permission` 并授予内置角色，本次无需新增迁移；权限树接口自动带出，可在角色权限树页面动态授予自定义角色。
 - **下架不覆盖可见性**：下架 / 恢复只改 `posts.status`（`TAKEDOWN` ↔ `PUBLISHED`），作品原可见性（`PUBLIC` / `FRIENDS` / `PRIVATE`）保持原样；删除为逻辑删除 `DELETED`。
 
 ## 敏感词同步检测与热更新链路（moderation）

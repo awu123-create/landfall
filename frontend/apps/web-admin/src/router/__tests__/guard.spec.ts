@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ADMIN_LANDING, decideAdminRouteGate, resolveSafeAdminRedirect } from "../guard";
 
+const ADMIN = ["admin:access", "admin:stat:view", "admin:user:manage"];
+
 describe("decideAdminRouteGate", () => {
   it("未登录访问受保护页面时跳转登录页", () => {
     expect(
       decideAdminRouteGate({
-        routeName: "admin-dashboard",
+        routeName: "admin-users",
         requiresAdminAccess: true,
+        requiredPermission: "admin:user:manage",
         isAuthenticated: false,
-        hasAdminAccess: false,
+        permissions: [],
       }),
     ).toEqual({ type: "redirect", name: "admin-login" });
   });
@@ -18,8 +21,9 @@ describe("decideAdminRouteGate", () => {
       decideAdminRouteGate({
         routeName: "admin-login",
         requiresAdminAccess: false,
+        requiredPermission: null,
         isAuthenticated: false,
-        hasAdminAccess: false,
+        permissions: [],
       }),
     ).toEqual({ type: "allow" });
   });
@@ -29,19 +33,33 @@ describe("decideAdminRouteGate", () => {
       decideAdminRouteGate({
         routeName: "admin-dashboard",
         requiresAdminAccess: true,
+        requiredPermission: "admin:stat:view",
         isAuthenticated: true,
-        hasAdminAccess: false,
+        permissions: ["admin:stat:view"],
       }),
     ).toEqual({ type: "redirect", name: "admin-forbidden" });
   });
 
-  it("持有 admin:access 的账号可以进入数据概览", () => {
+  it("有后台准入但缺少页面权限点时跳转 403 页", () => {
     expect(
       decideAdminRouteGate({
-        routeName: "admin-dashboard",
+        routeName: "admin-roles",
         requiresAdminAccess: true,
+        requiredPermission: "admin:role:manage",
         isAuthenticated: true,
-        hasAdminAccess: true,
+        permissions: ADMIN,
+      }),
+    ).toEqual({ type: "redirect", name: "admin-forbidden" });
+  });
+
+  it("权限点满足时可以进入管理页", () => {
+    expect(
+      decideAdminRouteGate({
+        routeName: "admin-users",
+        requiresAdminAccess: true,
+        requiredPermission: "admin:user:manage",
+        isAuthenticated: true,
+        permissions: ADMIN,
       }),
     ).toEqual({ type: "allow" });
   });
@@ -51,49 +69,41 @@ describe("decideAdminRouteGate", () => {
       decideAdminRouteGate({
         routeName: "admin-login",
         requiresAdminAccess: false,
+        requiredPermission: null,
         isAuthenticated: true,
-        hasAdminAccess: true,
+        permissions: ADMIN,
       }),
     ).toEqual({ type: "redirect", name: "admin-dashboard" });
   });
 
-  it("无后台权限的账号访问登录页会停在 403 页", () => {
+  it("无后台准入的账号访问登录页会停在 403 页", () => {
     expect(
       decideAdminRouteGate({
         routeName: "admin-login",
         requiresAdminAccess: false,
+        requiredPermission: null,
         isAuthenticated: true,
-        hasAdminAccess: false,
+        permissions: ["admin:stat:view"],
       }),
     ).toEqual({ type: "redirect", name: "admin-forbidden" });
   });
 
-  it("无后台权限的账号可以停留在 403 页", () => {
+  it("403 页允许停留，避免与无权限页面互相跳转", () => {
     expect(
       decideAdminRouteGate({
         routeName: "admin-forbidden",
         requiresAdminAccess: false,
+        requiredPermission: null,
         isAuthenticated: true,
-        hasAdminAccess: false,
+        permissions: ADMIN,
       }),
     ).toEqual({ type: "allow" });
-  });
-
-  it("有权限时访问 403 页会被送回数据概览", () => {
-    expect(
-      decideAdminRouteGate({
-        routeName: "admin-forbidden",
-        requiresAdminAccess: false,
-        isAuthenticated: true,
-        hasAdminAccess: true,
-      }),
-    ).toEqual({ type: "redirect", name: "admin-dashboard" });
   });
 });
 
 describe("resolveSafeAdminRedirect", () => {
   it("保留站内相对路径与查询参数", () => {
-    expect(resolveSafeAdminRedirect("/dashboard?tab=trend")).toBe("/dashboard?tab=trend");
+    expect(resolveSafeAdminRedirect("/users?page=2")).toBe("/users?page=2");
   });
 
   it.each([

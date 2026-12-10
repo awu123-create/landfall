@@ -1,12 +1,24 @@
 <script setup lang="ts">
+import { ADMIN_PERMISSIONS } from "@/auth/permissions";
 import { AdminAccountCard } from "@/features/admin-auth";
 import { Button } from "@landfall/ui";
-import { LayoutDashboard, Menu, ShieldCheck, X } from "@lucide/vue";
+import {
+  FileText,
+  LayoutDashboard,
+  Menu,
+  ShieldAlert,
+  ShieldCheck,
+  Tags,
+  Users,
+  X,
+} from "@lucide/vue";
 import { computed, ref } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
+import { useAdminSessionStore } from "@/stores/admin-session";
 
 const route = useRoute();
 const router = useRouter();
+const session = useAdminSessionStore();
 
 const isMobileNavOpen = ref(false);
 
@@ -14,9 +26,52 @@ const pageTitle = computed(() =>
   typeof route.meta.title === "string" ? route.meta.title : "管理后台",
 );
 
-const navItems = [
-  { name: "admin-dashboard", label: "数据概览", to: "/dashboard", icon: LayoutDashboard },
+const ALL_NAV_ITEMS = [
+  {
+    name: "admin-dashboard",
+    label: "数据概览",
+    to: "/dashboard",
+    icon: LayoutDashboard,
+    permission: ADMIN_PERMISSIONS.stat,
+  },
+  {
+    name: "admin-users",
+    label: "用户管理",
+    to: "/users",
+    icon: Users,
+    permission: ADMIN_PERMISSIONS.user,
+  },
+  {
+    name: "admin-roles",
+    label: "角色权限",
+    to: "/roles",
+    icon: ShieldCheck,
+    permission: ADMIN_PERMISSIONS.role,
+  },
+  {
+    name: "admin-posts",
+    label: "作品管理",
+    to: "/posts",
+    icon: FileText,
+    permission: ADMIN_PERMISSIONS.post,
+  },
+  {
+    name: "admin-tags",
+    label: "标签管理",
+    to: "/tags",
+    icon: Tags,
+    permission: ADMIN_PERMISSIONS.tag,
+  },
+  {
+    name: "admin-words",
+    label: "敏感词库",
+    to: "/words",
+    icon: ShieldAlert,
+    permission: ADMIN_PERMISSIONS.word,
+  },
 ];
+
+const navItems = computed(() => ALL_NAV_ITEMS.filter((item) => session.has(item.permission)));
 
 function isActiveNav(name: string): boolean {
   return route.name === name;

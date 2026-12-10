@@ -1,4 +1,6 @@
+export * from "./admin-posts/admin-posts.ts";
 export * from "./admin-rbac/admin-rbac.ts";
+export * from "./admin-tags/admin-tags.ts";
 export * from "./admin-users/admin-users.ts";
 export * from "./auth/auth.ts";
 export * from "./media/media.ts";
