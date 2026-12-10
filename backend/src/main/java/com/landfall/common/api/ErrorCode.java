@@ -40,6 +40,8 @@ public enum ErrorCode {
     // 包 2 标签写入限制 (302xx)
     TAG_COUNT_EXCEEDED(30201, HttpStatus.BAD_REQUEST, "标签数量超过上限"),
     TAG_TOO_LONG(30202, HttpStatus.BAD_REQUEST, "单个标签长度超过上限"),
+    TAG_NOT_FOUND(30203, HttpStatus.NOT_FOUND, "标签不存在"),
+    TAG_NAME_DUPLICATED(30204, HttpStatus.BAD_REQUEST, "标签名已存在"),
 
     // 包 3 作品读取与包 7 同步敏感词拦截 (300xx)
     POST_NOT_FOUND(30001, HttpStatus.NOT_FOUND, "作品不存在或无权查看"),
