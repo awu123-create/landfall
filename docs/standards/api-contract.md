@@ -129,6 +129,9 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 | `PUT /api/v1/posts/{postId}` | 作者本人 | 编辑正文、可见性、标签与素材集合 | `ApiResponse<Void>` |
 | `DELETE /api/v1/posts/{postId}` | 作者本人 | 逻辑删除（`status=DELETED`） | `ApiResponse<Void>` |
 | `GET /api/v1/posts/{postId}/edit` | 作者本人 | 编辑草稿回显（含有序 `assetIds`） | `ApiResponse<PostEditResp>` |
+| `GET /api/v1/public/media/{assetId}/raw` | 游客放行 | 图片/视频原始字节流，支持 HTTP `Range` | `200` 全量 / `206` 分段（裸二进制） |
+| `GET /api/v1/public/media/{assetId}/thumb` | 游客放行 | 图片缩略图 | `200` JPEG（裸二进制） |
+| `GET /api/v1/public/media/{assetId}/cover` | 游客放行 | 视频封面（未抽帧时 `404` / `30111`） | `200` JPEG（裸二进制） |
 
 ### 请求与响应字段
 
@@ -146,6 +149,16 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 - **上传限制来源**：业务上限（50MB、9 图、60s）经 `GET /api/v1/public/config/media` 下发前端预检，服务端以同一份 `landfall.storage.*` / `landfall.media.*` 配置复核；multipart 传输层另有 200MB 硬上限，仅作防护。
 - **失败降级**：缩略图生成失败不阻断上传（`thumb_url` 为空，读方回退 `raw_url`）；无 FFmpeg 环境时视频以 `play_mode=RANGE`、`transcode_status=FALLBACK_READY` 落库，播放走 HTTP `206`。
 
+### 字节流读取与 Range（公开）
+
+- **三条流路由挂在 `/api/v1/public/media/**`**，跟随 `/public/**` 的 GET 白名单放行，不校验登录态：浏览器原生 `<video>` 与 HLS 分片无法附加 `Authorization` 头。可见性由作品详情接口下发 URL 时经 `PostAccessPolicy` 把关，素材 ID 为 UUIDv7，不可枚举。
+- **`200` 全量**：返回完整文件，响应头带 `Accept-Ranges: bytes` 与准确的 `Content-Length`。
+- **`206` 分段**：请求头 `Range: bytes=<start>-<end>`，支持 `start-end`、`start-`、`-suffix` 三种形式；`end` 超出文件大小时按文件末尾截断（RFC 9110），不是拒绝。响应头必带 `Content-Range: bytes <start>-<end>/<total>`、`Content-Length` 与 `Accept-Ranges: bytes`。
+- **只支持单区间**：多区间（`bytes=0-1,5-6`）需要 `multipart/byteranges` 响应，本接口不支持，按不可满足返回 `416` / `30110`，而不是返回一个前端无法消费的混合体。
+- **不可满足**：格式非法、`start` 越界、`end < start`、`-0` 后缀、空文件上的任意区间，统一 `416` / `30110`。
+- **派生文件缺失**：`thumb` 无缩略图、`cover` 未抽帧时返回 `404` / `30111`；前端 `<img>` 以 `onerror` 回退 `rawUrl`，不做 302 重定向——重定向会把"回退策略"固化进媒体契约。
+- **素材不存在**：`404` / `30105`，与上传、绑定链路的同码口径一致。
+
 ### 错误码
 
 | 码 | HTTP | 语义 |
@@ -155,6 +168,8 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 | `30107` | 400 | 素材已绑定其他作品 |
 | `30108` | 400 | 图片数量必须 1~9 / 视频必须恰好 1 |
 | `30109` | 400 | 媒体类型与作品形态不符（图文混排等） |
+| `30110` | 416 | HTTP Range 区间不可满足 |
+| `30111` | 404 | 媒体派生文件（缩略图 / 封面）不存在 |
 | `30201` | 400 | 标签超过 10 个 |
 | `30202` | 400 | 单个标签超过 50 字 |
 | `30203` | 404 | 标签不存在 |

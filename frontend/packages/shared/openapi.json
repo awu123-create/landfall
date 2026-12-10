@@ -3590,9 +3590,9 @@
         ]
       }
     },
-    "/api/v1/public/media/{assetId}/raw": {
+    "/api/v1/public/media/{assetId}/cover": {
       "get": {
-        "operationId": "serveImage",
+        "operationId": "cover",
         "parameters": [
           {
             "in": "path",
@@ -3617,7 +3617,81 @@
             "description": "OK"
           }
         },
-        "summary": "读取图片原始字节流",
+        "summary": "读取视频封面（未抽帧时 404）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/raw": {
+      "get": {
+        "operationId": "raw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取原始字节流（图片/视频，支持 HTTP Range 206）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/thumb": {
+      "get": {
+        "operationId": "thumb",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取图片缩略图",
         "tags": [
           "media"
         ]
@@ -4046,7 +4120,7 @@
       "name": "media"
     },
     {
-      "description": "媒体文件读取",
+      "description": "媒体上传、读取与播放",
       "name": "media"
     },
     {
