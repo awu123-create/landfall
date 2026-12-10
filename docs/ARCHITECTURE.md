@@ -187,6 +187,8 @@ GET    /api/v1/public/media/{assetId}/cover → 200 视频封面（未抽帧 404
 - **图片处理**：`MediaThumbnailer` 用 JDK `ImageIO` 生成长边 640 的 JPEG 缩略图（白底、0.82 质量、8000 万像素上限），解码或编码失败返回空并回退原图，不让缩略图故障阻断发布。
 - **视频降级**：无 FFmpeg 时视频以 `play_mode=RANGE`、`transcode_status=FALLBACK_READY` 落库，播放依赖 HTTP `206`；HLS 转码成功后才会改写 `play_mode` 与 `hls_url`。
 - **字节流与 Range**：`MediaStreamService` 按 `media_assets` 的 `raw_url` / `thumb_url` / `cover_url` 解析文件并做根目录前缀校验；`MediaRange` 是纯函数解析器，只接受单区间 `bytes=`（`start-end`、`start-`、`-suffix` 三种形式），`end` 越界按文件尾截断，非法格式、越界起点与多区间统一 `416` / `30110`。`206` 响应体是 `FileSlice`（`FileChannel` 定位 + `BoundedInputStream`），只读命中区间，不把整个视频读入内存；`200` 与 `206` 均回传 `Accept-Ranges: bytes`。流层**不校验登录态**（浏览器原生 `<video>` 无法附加 Authorization 头），可见性在详情接口下发 URL 时经 `PostAccessPolicy` 把关，素材 ID 为 UUIDv7 不可枚举。
+- **媒体读取顺序唯一来源**：`PostMediaQuery` 同时服务详情聚合与编辑草稿，统一 `ORDER BY sort_order, created_at, id`；列表页取封面、详情媒体条与编辑回显因此顺序一致，`sort_order` 不再是"只写不读"的冗余列。
+- **前端媒体链路**：`features/media/urls.ts` 用 `assetId` 拼 `/api/v1/public/media/{id}/{raw|thumb|cover}`（`media_assets.raw_url` 是磁盘相对路径，不能直接当 `src`）；`MediaUploader` 并发上传、逐张推进度、失败可重试、顺序用前移/后移按钮调整；`VideoPlayer` 在 `playMode=HLS` 且浏览器不支持原生 HLS 时动态 `import("hls.js")`（独立 chunk，hls.js 也不可用则降级为提示文案），`RANGE` 直接指向流端点由浏览器自行发 `206` 分片；`MediaGallery` 承担详情多图轮播与单视频播放，`PostDetailView` 不再持有播放逻辑。
 - **后台治理门面**：`PostModerationService`（筛选 / 下架 / 恢复 / 软删）与 `TagModerationService`（筛选 / 改名 / 删除）是 `module.admin` 唯一允许调用的入口；`takedown` / `restore` 的 SQL 不含 `visibility`，下架不得覆盖可见性；状态机非法流转与目标不存在统一 `30001` / `30203`。
 
 ## 前端四包工作区与契约同步链路
@@ -199,7 +201,7 @@ frontend/
 │   ├── shared/   # openapi.json、Orval 生成客户端（src/api/generated/）、纯 TS Axios mutator 与 ApiError
 │   └── ui/       # Tailwind CSS v4 语义令牌（theme.css，纯本地系统字体）、cn() 与 9 个 shadcn-vue/reka-ui 基础原语
 └── apps/
-    ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token，含 features/auth/ 登录/注册/修改密码弹窗、会话联动与改密后强制重登）
+    ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token；含 features/auth/ 登录/注册/改密弹窗、features/media/ 九宫格上传与播放器、features/post-editor/ 创建与编辑共用表单，路由 /publish 与 /posts/:postId/edit）
     └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token，含 /dashboard 活跃统计看板与 /words 敏感词库管理）
 ```
 
