@@ -1,6 +1,7 @@
 export * from "./admin-rbac/admin-rbac.ts";
 export * from "./admin-users/admin-users.ts";
 export * from "./auth/auth.ts";
+export * from "./interaction/interaction.ts";
 export * from "./media/media.ts";
 export * from "./moderation/moderation.ts";
 export * from "./my-post/my-post.ts";

@@ -5,6 +5,7 @@ import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useCurrentUserQuery } from "@/features/auth";
 import { useOpenAuthorProfile, usePostDetailQuery } from "@/features/feed";
+import { ActionBar } from "@/features/interaction";
 import { MediaGallery } from "@/features/media";
 import { FollowButton } from "@/features/social";
 import { AppShell } from "@/layouts";
@@ -139,15 +140,20 @@ const isMutualFollow = computed(() => post.value?.currentUser?.mutualFollow === 
             </span>
           </div>
 
-          <!-- 包 4 的互动操作栏挂载点；点赞/收藏/评分合入后替换 -->
-          <div class="flex flex-wrap gap-2" data-testid="interaction-mount">
-            <Button type="button" variant="outline" size="sm" disabled title="点赞待接入（包 4）">
-              <Heart class="size-4" aria-hidden="true" />点赞
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled title="收藏待接入（包 4）">
-              <Star class="size-4" aria-hidden="true" />收藏
-            </Button>
-            <Button type="button" variant="outline" size="sm" disabled title="评论待接入（包 4）">
+          <!-- 包 4 的互动操作栏：点赞/收藏（评分与评论见 #20 / #19） -->
+          <div class="flex flex-wrap items-center gap-2" data-testid="interaction-mount">
+            <ActionBar
+              :post-id="postId"
+              :post-like-count="post.stats.likeCount"
+              :post-collect-count="post.stats.collectCount"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled
+              title="评论待接入（包 4 #19）"
+            >
               <MessageCircle class="size-4" aria-hidden="true" />评论
             </Button>
           </div>
