@@ -77,7 +77,7 @@ public class PostQueryService {
                    SELECT m.cover_url, m.thumb_url, m.raw_url
                      FROM media_assets m
                     WHERE m.post_id = p.id
-                    ORDER BY m.created_at, m.id
+                    ORDER BY m.sort_order, m.created_at, m.id
                     LIMIT 1
               ) media ON TRUE
              WHERE %s
@@ -103,7 +103,7 @@ public class PostQueryService {
                    SELECT m.cover_url, m.thumb_url, m.raw_url
                      FROM media_assets m
                     WHERE m.post_id = p.id
-                    ORDER BY m.created_at, m.id
+                    ORDER BY m.sort_order, m.created_at, m.id
                     LIMIT 1
               ) media ON TRUE
              WHERE %s
