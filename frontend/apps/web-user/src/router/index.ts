@@ -59,6 +59,11 @@ export const router = createRouter({
       name: "profile-following",
       component: () => import("@/views/FollowListView.vue"),
     },
+    {
+      path: "/collections",
+      name: "collections",
+      component: () => import("@/views/CollectionView.vue"),
+    },
   ],
   // 从详情返回列表时恢复原滚动位置，否则瀑布流会跳回顶部丢失浏览进度
   scrollBehavior(_to, _from, savedPosition) {

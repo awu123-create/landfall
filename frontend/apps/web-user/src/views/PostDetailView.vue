@@ -5,7 +5,7 @@ import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useCurrentUserQuery } from "@/features/auth";
 import { useOpenAuthorProfile, usePostDetailQuery } from "@/features/feed";
-import { ActionBar } from "@/features/interaction";
+import { ActionBar, CommentPanel, RatingBox } from "@/features/interaction";
 import { MediaGallery } from "@/features/media";
 import { FollowButton } from "@/features/social";
 import { AppShell } from "@/layouts";
@@ -140,22 +140,21 @@ const isMutualFollow = computed(() => post.value?.currentUser?.mutualFollow === 
             </span>
           </div>
 
-          <!-- 包 4 的互动操作栏：点赞/收藏（评分与评论见 #20 / #19） -->
-          <div class="flex flex-wrap items-center gap-2" data-testid="interaction-mount">
-            <ActionBar
-              :post-id="postId"
-              :post-like-count="post.stats.likeCount"
-              :post-collect-count="post.stats.collectCount"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled
-              title="评论待接入（包 4 #19）"
-            >
-              <MessageCircle class="size-4" aria-hidden="true" />评论
-            </Button>
+          <!-- 包 4 的互动区：点赞/收藏（#18）、五星评分（#20）、两级评论（#19） -->
+          <div class="flex flex-col gap-4" data-testid="interaction-mount">
+            <div class="flex flex-wrap items-center gap-2">
+              <ActionBar
+                :post-id="postId"
+                :post-like-count="post.stats.likeCount"
+                :post-collect-count="post.stats.collectCount"
+              />
+              <RatingBox
+                :post-id="postId"
+                :post-rating-avg="post.rating.avg"
+                :post-rating-count="post.rating.count"
+              />
+            </div>
+            <CommentPanel :post-id="postId" />
           </div>
         </div>
       </article>

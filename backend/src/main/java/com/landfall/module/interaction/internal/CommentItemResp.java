@@ -1,0 +1,20 @@
+package com.landfall.module.interaction.internal;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/** 单条评论视图：一级评论带回复数与回复预览，回复带被回复人昵称。 */
+record CommentItemResp(
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID commentId,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID postId,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID userId,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String nickname,
+        String avatarUrl,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String content,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Instant createdAt,
+        UUID rootId,
+        String replyToNickname,
+        Long replyCount,
+        List<CommentItemResp> replies) {}
