@@ -5,10 +5,51 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
+import type { MediaUploadConfigResp, MediaUploadResp, UploadBody } from "../model";
+
 import { customInstance } from "../../../http/mutator.ts";
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
+/**
+ * @summary 上传图片或视频素材（先传后绑，返回 UNBOUND 素材 ID）
+ */
+export const upload = (
+  uploadBody?: UploadBody,
+  options?: SecondParameter<typeof customInstance<MediaUploadResp>>,
+) => {
+  const formData =
+    uploadBody === undefined
+      ? undefined
+      : (() => {
+          const formData = new FormData();
+          if (uploadBody?.file !== undefined) {
+            formData.append(`file`, uploadBody.file);
+          }
+          return formData;
+        })();
+
+  return customInstance<MediaUploadResp>(
+    {
+      url: `/api/v1/media/upload`,
+      method: "POST",
+      headers: { "Content-Type": "multipart/form-data" },
+      data: formData,
+    },
+    options,
+  );
+};
+/**
+ * @summary 读取媒体上传限制（游客可读，供前端选文件前预检）
+ */
+export const uploadConfig = (
+  options?: SecondParameter<typeof customInstance<MediaUploadConfigResp>>,
+) => {
+  return customInstance<MediaUploadConfigResp>(
+    { url: `/api/v1/public/config/media`, method: "GET" },
+    options,
+  );
+};
 /**
  * @summary 读取图片原始字节流
  */
@@ -26,4 +67,6 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
+export type UploadResult = NonNullable<Awaited<ReturnType<typeof upload>>>;
+export type UploadConfigResult = NonNullable<Awaited<ReturnType<typeof uploadConfig>>>;
 export type ServeImageResult = NonNullable<Awaited<ReturnType<typeof serveImage>>>;

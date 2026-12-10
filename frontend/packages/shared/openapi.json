@@ -342,6 +342,60 @@
         ],
         "type": "object"
       },
+      "ApiResponseMediaUploadConfigResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaUploadConfigResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseMediaUploadResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaUploadResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePageResultAdminUserResp": {
         "properties": {
           "code": {
@@ -989,6 +1043,110 @@
         "required": [
           "token",
           "user"
+        ],
+        "type": "object"
+      },
+      "MediaUploadConfigResp": {
+        "properties": {
+          "allowedImageTypes": {
+            "description": "允许的图片 MIME 类型",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowedVideoTypes": {
+            "description": "允许的视频 MIME 类型",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maxImageBytes": {
+            "description": "单张图片字节上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxImagesPerPost": {
+            "description": "单篇作品图片数量上限",
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxVideoBytes": {
+            "description": "单个视频字节上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxVideoDurationSeconds": {
+            "description": "视频时长上限（秒）",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "allowedImageTypes",
+          "allowedVideoTypes",
+          "maxImageBytes",
+          "maxImagesPerPost",
+          "maxVideoBytes",
+          "maxVideoDurationSeconds"
+        ],
+        "type": "object"
+      },
+      "MediaUploadResp": {
+        "properties": {
+          "assetId": {
+            "description": "媒体素材 ID，发布作品时通过 assetIds 绑定",
+            "format": "uuid",
+            "type": "string"
+          },
+          "coverUrl": {
+            "description": "视频封面相对路径；未抽帧时为 null",
+            "type": "string"
+          },
+          "durationSeconds": {
+            "description": "视频时长（秒）；未探测时为 null",
+            "format": "double",
+            "type": "number"
+          },
+          "height": {
+            "description": "原图高度；视频或解码失败时为 null",
+            "format": "int32",
+            "type": "integer"
+          },
+          "mediaType": {
+            "description": "媒体类型：IMAGE / VIDEO",
+            "type": "string"
+          },
+          "playMode": {
+            "description": "播放模式：IMAGE / RANGE / HLS",
+            "type": "string"
+          },
+          "rawUrl": {
+            "description": "原始文件相对路径",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "文件字节数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "thumbUrl": {
+            "description": "缩略图相对路径；未生成时为 null",
+            "type": "string"
+          },
+          "width": {
+            "description": "原图宽度；视频或解码失败时为 null",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assetId",
+          "mediaType",
+          "playMode",
+          "rawUrl",
+          "sizeBytes"
         ],
         "type": "object"
       },
@@ -2951,6 +3109,50 @@
         ]
       }
     },
+    "/api/v1/media/upload": {
+      "post": {
+        "operationId": "upload",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseMediaUploadResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传图片或视频素材（先传后绑，返回 UNBOUND 素材 ID）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
     "/api/v1/posts": {
       "post": {
         "operationId": "createPost",
@@ -3091,6 +3293,27 @@
         "summary": "我的作品分页",
         "tags": [
           "my-post"
+        ]
+      }
+    },
+    "/api/v1/public/config/media": {
+      "get": {
+        "operationId": "uploadConfig",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseMediaUploadConfigResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取媒体上传限制（游客可读，供前端选文件前预检）",
+        "tags": [
+          "media"
         ]
       }
     },
@@ -3565,6 +3788,10 @@
     {
       "description": "前台认证与会话管理",
       "name": "auth"
+    },
+    {
+      "description": "媒体上传与读取",
+      "name": "media"
     },
     {
       "description": "媒体文件读取",

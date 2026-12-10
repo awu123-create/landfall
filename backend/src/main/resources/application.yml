@@ -10,8 +10,8 @@ spring:
     password: ${POSTGRES_PASSWORD:landfall123} # pragma: allowlist secret
   servlet:
     multipart:
-      # 解除 Spring 默认 1MB 上传上限；与 landfall.storage.max-file-size 保持同一来源
-      max-file-size: ${MEDIA_MAX_FILE_SIZE:50MB}
+      # 传输层硬上限（仅防护），业务上限 50MB 由 landfall.storage.max-file-size 判定并返回 30102
+      max-file-size: ${MEDIA_MAX_REQUEST_SIZE:200MB}
       max-request-size: ${MEDIA_MAX_REQUEST_SIZE:200MB}
   flyway:
     enabled: true
@@ -55,6 +55,11 @@ landfall:
     local-path: ${MEDIA_STORAGE_PATH:./uploads}
     max-file-size: ${MEDIA_MAX_FILE_SIZE:50MB}
     allowed-extensions: jpg,jpeg,png,mp4
+  media:
+    # 瀑布流缩略图长边、单篇作品图片上限、视频时长上限（秒），经公开配置接口下发前端预检
+    thumbnail-max-edge: 640
+    max-images-per-post: 9
+    max-video-duration-seconds: 60
   pagination:
     default-size: 20
     max-size: 100

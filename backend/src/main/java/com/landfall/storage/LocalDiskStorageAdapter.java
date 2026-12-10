@@ -54,27 +54,68 @@ public class LocalDiskStorageAdapter implements StorageAdapter {
         }
 
         // 5. 生成 UUIDv7 并落盘
-        String assetId = UuidV7Generator.generate().toString();
-        String finalFileName = assetId + "." + extension;
-        Path targetDir = this.rootLocation.resolve(folder).normalize();
-
-        // 安全检查：防止路径穿越攻击
-        if (!targetDir.startsWith(this.rootLocation)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "非法路径");
-        }
-
-        Path targetFile = targetDir.resolve(finalFileName);
+        StorageResponse stored = allocate(folder, extension, file.getSize());
+        Path targetFile = resolveFileWithinRoot(stored.url());
 
         try {
-            Files.createDirectories(targetDir);
+            Files.createDirectories(targetFile.getParent());
             file.transferTo(targetFile);
         } catch (IOException e) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "文件落盘失败: " + e.getMessage());
         }
 
-        // 6. 返回结果
-        String url = "/" + folder + "/" + finalFileName;
-        return new StorageResponse(assetId, url, file.getContentType(), file.getSize());
+        return new StorageResponse(stored.assetId(), stored.url(), file.getContentType(), file.getSize());
+    }
+
+    @Override
+    public StorageResponse store(byte[] content, String extension, String folder) {
+        if (content == null || content.length == 0) {
+            throw new BusinessException(ErrorCode.FILE_EMPTY);
+        }
+        String normalizedExtension = extension.toLowerCase(Locale.ROOT);
+        if (!allowedExtensions.contains(normalizedExtension)) {
+            throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION);
+        }
+
+        StorageResponse stored = allocate(folder, normalizedExtension, content.length);
+        Path targetFile = resolveFileWithinRoot(stored.url());
+
+        try {
+            Files.createDirectories(targetFile.getParent());
+            Files.write(targetFile, content);
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "文件落盘失败: " + e.getMessage());
+        }
+
+        return stored;
+    }
+
+    @Override
+    public void delete(String url) {
+        if (url == null || url.isBlank()) {
+            return;
+        }
+        Path targetFile = resolveFileWithinRoot(url);
+        try {
+            Files.deleteIfExists(targetFile);
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "文件清理失败: " + e.getMessage());
+        }
+    }
+
+    private StorageResponse allocate(String folder, String extension, long size) {
+        String assetId = UuidV7Generator.generate().toString();
+        String fileName = assetId + "." + extension;
+        return new StorageResponse(assetId, "/" + folder + "/" + fileName, null, size);
+    }
+
+    // 所有相对路径统一经此解析并做前缀校验，防止目录穿越
+    private Path resolveFileWithinRoot(String url) {
+        Path file = this.rootLocation.resolve(url.replaceFirst("^/", "")).normalize();
+        if (!file.startsWith(this.rootLocation)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "非法路径");
+        }
+        return file;
     }
 
     private String getExtension(String filename) {
