@@ -17,7 +17,7 @@
 | `00_reset.sql` | 按固定 UUID 前缀清理旧种子；缺表只 NOTICE，不阻断 |
 | `01_accounts.sql` | 5 个演示账号、角色绑定、互关关系、活跃流水 |
 | `02_posts.sql` | 10 个标签、20 条作品（含多图/短视频）、28 条作品-标签关联 |
-| `03_media.sql` | 18 条 `media_assets`（14 张原图 + 3 张多图 + 1 个视频） |
+| `03_media.sql` | 18 条 `media_assets`（14 张原图 + 3 张多图 + 1 个视频），多图写入 V005 `sort_order` |
 | `05_moderation.sql` | 3 条敏感词样本（1 条 HIGH + 2 条 NORMAL） |
 
 一键入口：[`scripts/seed.sh`](../scripts/seed.sh)（Git Bash / WSL / Linux / macOS）与
@@ -65,14 +65,14 @@
 
 | 新增 | 说明 |
 | :--- | :--- |
-| `...0719` 多图作品 | 3 张图（`...060f`–`...0611`），详情 `media` 数组按 `created_at` 排序 |
-| `...071a` 短视频 | `...0612`，`play_mode=RANGE`、`cover_url=/images/post-18.jpg`、`raw_url=/videos/demo-01.mp4` |
+| `...0719` 多图作品 | 3 张图（`...060f`–`...0611`），V005 `sort_order=0/1/2`，详情与封面同序 |
+| `...071a` 短视频 | `...0612`，`play_mode=RANGE`、`cover_url=/images/post-18.jpg`、`raw_url=/videos/demo-01.mp4`；包 2 Range 已合入 |
 
 ## 依赖与 deferred
 
 | 样本 | 依赖 | 当前处理 |
 | :--- | :--- | :--- |
-| 短视频播放 | 包 2 的 Range 端点 | 视频文件与媒体行已落库；播放冒烟暂不执行 |
+| 短视频播放 | 包 2 的 Range 端点（已合入） | 文件与媒体行已落库，冒烟已启用并断言 206 |
 | 评分 / 评论 / 赞藏 | 包 4 的迁移与 PR #40 | 表合入后再补种子，当前不写入 |
 | 敏感词 | `V004`（已合入） | 正常写入 |
 
@@ -82,7 +82,7 @@
 # 1) 起数据库
 docker compose up -d --wait
 
-# 2) 让后端至少启动一次执行 V001–V004（或 make backend-run）
+# 2) 让后端至少启动一次执行 V001–V005（或 make backend-run）
 make backend-run
 
 # 3) 一键重置并灌入

@@ -1067,8 +1067,8 @@ class Smoke:
             self.case_admin_rbac()
             self.case_sensitive()
             self.case_stats_v2()
-            # 依赖未合入的扩展用例（视频 Range、点赞收藏）暂不执行；
-            # 依赖合入后在这里启用 case_video_range / case_interactions。
+            # 包 2 已合入 V005 / Range，视频秒播可以执行；互动接口仍等包 4
+            self.case_video_range()
             # 改密和登出会改变会话，放在最后
             self.case_change_password()
             self.case_logout()
