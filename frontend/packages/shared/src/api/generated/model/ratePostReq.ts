@@ -8,7 +8,7 @@
 
 export interface RatePostReq {
   /**
-   * 1~5 星
+   * 1~5 星；越界由业务层返回 40002
    * @minimum 1
    * @maximum 5
    */

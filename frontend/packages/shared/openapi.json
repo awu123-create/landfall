@@ -2216,7 +2216,7 @@
       "RatePostReq": {
         "properties": {
           "score": {
-            "description": "1~5 星",
+            "description": "1~5 星；越界由业务层返回 40002",
             "format": "int32",
             "maximum": 5,
             "minimum": 1,
