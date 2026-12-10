@@ -6,7 +6,7 @@ import {
   listMine,
   search,
 } from "@landfall/shared";
-import { useQuery } from "@tanstack/vue-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { toCardItems, toDetailItem, toMyPostItems } from "./api-adapters";
 import { fetchDiscoverFeed, fetchMyPosts, fetchPostDetail, fetchSearch } from "./mock-posts";
@@ -35,17 +35,19 @@ export const feedKeys = {
 
 /** 发现流。演示开关开启时用本地演示数据，否则走真实接口。 */
 export function useDiscoverQuery(sort: MaybeRefOrGetter<PostSortKey> = "LATEST") {
-  return useQuery<PostCardItem[]>({
-    queryKey: computed(() => feedKeys.list({ sort: toValue(sort) })),
-    queryFn: async () => {
+  return useInfiniteQuery({
+    queryKey: computed(() => [...feedKeys.lists(), "infinite", { sort: toValue(sort) }] as const),
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) => {
       const current = toValue(sort);
       if (isMockFeedEnabled()) {
-        return fetchDiscoverFeed(current);
+        // 演示数据一次给全，不再翻页。
+        return { items: await fetchDiscoverFeed(current), hasMore: false };
       }
-      return toCardItems(
-        (await listFeed({ page: 1, pageSize: DEFAULT_PAGE_SIZE, sort: current })).items,
-      );
+      const page = await listFeed({ page: pageParam, pageSize: DEFAULT_PAGE_SIZE, sort: current });
+      return { items: toCardItems(page.items), hasMore: page.hasMore };
     },
+    getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length + 1 : undefined),
   });
 }
 
