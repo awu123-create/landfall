@@ -114,3 +114,65 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 - **排序稳定性**：每个档位都必须带 tie-breaker（`created_at DESC, post_id DESC`），否则同秒创建的作品在翻页边界会重复或漏条。
 - **`TOP_RATED` 门槛与降级**：默认要求 `rating_count >= 3`；全站无满足者时降级为「有评分即可」，降级在一次查询内完成，不返回空列表。
 - **错误码**：复用 `30001`（作品不存在或无权查看）与 `10400`（参数校验失败）；标签数量或长度限制如需新增错误码，登记在 `302xx` 子域，且同一 PR 必须有真实抛出方。
+
+## 媒体上传与作品写接口（Media upload & post write · 包 2）
+
+> **状态**：`Accepted`（PR #97 落盘）。媒体顺序见迁移 [V005__media_asset_sort_order.sql](../../backend/src/main/resources/db/migration/V005__media_asset_sort_order.sql)。
+
+### 端点
+
+| 端点 | 鉴权 | 用途 | 成功响应 |
+| :--- | :--- | :--- | :--- |
+| `POST /api/v1/media/upload` | 需登录 | 先传后绑的图片 / 视频上传，落库为 `UNBOUND` | `ApiResponse<MediaUploadResp>` |
+| `GET /api/v1/public/config/media` | 游客放行 | 上传限制（大小 / 数量 / 时长 / MIME） | `ApiResponse<MediaUploadConfigResp>` |
+| `POST /api/v1/posts` | 需登录 | 发帖（纯文本 / 1~9 图 / 单视频），事务内绑定素材 | `ApiResponse<PostResp>` |
+| `PUT /api/v1/posts/{postId}` | 作者本人 | 编辑正文、可见性、标签与素材集合 | `ApiResponse<Void>` |
+| `DELETE /api/v1/posts/{postId}` | 作者本人 | 逻辑删除（`status=DELETED`） | `ApiResponse<Void>` |
+| `GET /api/v1/posts/{postId}/edit` | 作者本人 | 编辑草稿回显（含有序 `assetIds`） | `ApiResponse<PostEditResp>` |
+| `GET /api/v1/public/media/{assetId}/raw` | 游客放行 | 图片/视频原始字节流，支持 HTTP `Range` | `200` 全量 / `206` 分段（裸二进制） |
+| `GET /api/v1/public/media/{assetId}/thumb` | 游客放行 | 图片缩略图 | `200` JPEG（裸二进制） |
+| `GET /api/v1/public/media/{assetId}/cover` | 游客放行 | 视频封面（未抽帧时 `404` / `30111`） | `200` JPEG（裸二进制） |
+
+### 请求与响应字段
+
+- `POST /media/upload`：`multipart/form-data`，唯一必填部分 `file`（`jpg` / `jpeg` / `png` / `mp4`，≤50MB）。响应 `MediaUploadResp`：`assetId`、`mediaType`、`rawUrl`、`thumbUrl`、`coverUrl`、`playMode`、`width`、`height`、`durationSeconds`、`sizeBytes`。
+- `CreatePostReq` / `UpdatePostReq`：`title`、`content`（均必填）、`visibility`（缺省 `PUBLIC`）、`tagNames`、`assetIds`。**`assetIds` 的顺序即展示顺序**，落库写入 `media_assets.sort_order`。
+- `PostEditResp`：`postId`、`title`、`content`、`visibility`、`tagNames`、`assetIds`（按 `sort_order` 升序）、`media`（与 `assetIds` 同序的素材明细，供编辑页回显缩略图与播放模式；只有该接口下发明细，公开详情走 `PostDetailResp.media`）。
+
+### 语义约定
+
+- **先传后绑**：上传只写 `media_assets`（`post_id IS NULL`），发布/编辑时在同一事务内 `UPDATE ... SET post_id, sort_order WHERE uploader_id = ? AND post_id IS NULL`，影响行数不为 1 即整体回滚。
+- **形态由素材推导**：`assetIds` 为空 → `TEXT`；全图片且 1~9 张 → `IMAGE`；恰好 1 个视频 → `VIDEO`；图文混排或数量越界直接拒绝，不存在"由客户端声明类型"的分支。
+- **编辑整体替换**：先解绑旧素材（退回 `UNBOUND`）再绑定新集合，因此换图、换序、图↔视频互转走同一条路径；任一步失败由事务回滚，不会留下半绑定状态。编辑不改 `audit_status`。
+- **删除是逻辑删除**：只置 `status='DELETED'`，`visibility` 与媒体绑定原样保留；重复删除幂等返回成功，作者在「我的作品」仍可见，公开读接口统一按 `30001` 隐藏。
+- **不存在与无权同响应**：非作者、作品不存在、已删除作品一律 `404` / `30001`，不借响应差异探测作品存在性。
+- **上传限制来源**：业务上限（50MB、9 图、60s）经 `GET /api/v1/public/config/media` 下发前端预检，服务端以同一份 `landfall.storage.*` / `landfall.media.*` 配置复核；multipart 传输层另有 200MB 硬上限，仅作防护。
+- **失败降级**：缩略图生成失败不阻断上传（`thumb_url` 为空，读方回退 `raw_url`）；无 FFmpeg 环境时视频以 `play_mode=RANGE`、`transcode_status=FALLBACK_READY` 落库，播放走 HTTP `206`。
+
+### 字节流读取与 Range（公开）
+
+- **三条流路由挂在 `/api/v1/public/media/**`**，跟随 `/public/**` 的 GET 白名单放行，不校验登录态：浏览器原生 `<video>` 与 HLS 分片无法附加 `Authorization` 头。可见性由作品详情接口下发 URL 时经 `PostAccessPolicy` 把关，素材 ID 为 UUIDv7，不可枚举。
+- **`200` 全量**：返回完整文件，响应头带 `Accept-Ranges: bytes` 与准确的 `Content-Length`。
+- **`206` 分段**：请求头 `Range: bytes=<start>-<end>`，支持 `start-end`、`start-`、`-suffix` 三种形式；`end` 超出文件大小时按文件末尾截断（RFC 9110），不是拒绝。响应头必带 `Content-Range: bytes <start>-<end>/<total>`、`Content-Length` 与 `Accept-Ranges: bytes`。
+- **只支持单区间**：多区间（`bytes=0-1,5-6`）需要 `multipart/byteranges` 响应，本接口不支持，按不可满足返回 `416` / `30110`，而不是返回一个前端无法消费的混合体。
+- **不可满足**：格式非法、`start` 越界、`end < start`、`-0` 后缀、空文件上的任意区间，统一 `416` / `30110`。
+- **派生文件缺失**：`thumb` 无缩略图、`cover` 未抽帧时返回 `404` / `30111`；前端 `<img>` 以 `onerror` 回退 `rawUrl`，不做 302 重定向——重定向会把"回退策略"固化进媒体契约。
+- **素材不存在**：`404` / `30105`，与上传、绑定链路的同码口径一致。
+
+### 错误码
+
+| 码 | HTTP | 语义 |
+| :--- | :--- | :--- |
+| `30105` | 404 | 媒体素材不存在 |
+| `30106` | 403 | 素材不属于当前用户 |
+| `30107` | 400 | 素材已绑定其他作品 |
+| `30108` | 400 | 图片数量必须 1~9 / 视频必须恰好 1 |
+| `30109` | 400 | 媒体类型与作品形态不符（图文混排等） |
+| `30110` | 416 | HTTP Range 区间不可满足 |
+| `30111` | 404 | 媒体派生文件（缩略图 / 封面）不存在 |
+| `30201` | 400 | 标签超过 10 个 |
+| `30202` | 400 | 单个标签超过 50 字 |
+| `30203` | 404 | 标签不存在 |
+| `30204` | 400 | 标签名已存在 |
+
+> 管理后台的作品下架/恢复/删除与标签改名/删除由 `PostModerationService` / `TagModerationService` 公开门面提供，HTTP 路由归 `module.admin`（包 6）；门面内 `takedown` / `restore` 的 SQL 不含 `visibility` 字段，下架不得覆盖可见性。

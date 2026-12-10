@@ -4,7 +4,8 @@ import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall
 import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useCurrentUserQuery } from "@/features/auth";
-import { usePostDetailQuery, useOpenAuthorProfile } from "@/features/feed";
+import { useOpenAuthorProfile, usePostDetailQuery } from "@/features/feed";
+import { MediaGallery } from "@/features/media";
 import { FollowButton } from "@/features/social";
 import { AppShell } from "@/layouts";
 
@@ -13,12 +14,19 @@ const openAuthorProfile = useOpenAuthorProfile();
 const postId = computed(() => String(route.params.postId ?? ""));
 const detailQuery = usePostDetailQuery(postId);
 const currentUserQuery = useCurrentUserQuery();
-const currentUserId = computed(() => currentUserQuery.data.value?.userId ?? null);
 
 const post = computed(() => detailQuery.data.value ?? null);
 const isLoading = computed(() => detailQuery.isPending.value);
 const isNotFound = computed(() => detailQuery.isSuccess.value && post.value === null);
 const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCase() ?? "");
+
+/** 媒体展示交给 features/media 的 MediaGallery：多图切换与视频播放都在那里实现。 */
+const media = computed(() => post.value?.media ?? []);
+
+const viewerId = computed(() => currentUserQuery.data.value?.userId ?? null);
+const isSelf = computed(() => Boolean(post.value && viewerId.value === post.value.author.userId));
+const isFollowing = computed(() => post.value?.currentUser?.followingAuthor === true);
+const isMutualFollow = computed(() => post.value?.currentUser?.mutualFollow === true);
 </script>
 
 <template>
@@ -61,25 +69,7 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
       </div>
 
       <article v-else-if="post" class="overflow-hidden rounded-card bg-card shadow-card">
-        <!-- 媒体区：图片直接展示；视频在 HLS/Range 播放器接入前先用封面 + 播放标记占位 -->
-        <div v-if="post.media.length > 0" class="relative bg-muted" data-testid="post-media">
-          <img
-            :src="post.media[0]?.coverUrl ?? post.media[0]?.rawUrl ?? ''"
-            :alt="`${post.title} 的封面`"
-            class="max-h-[640px] w-full object-cover"
-          />
-          <span
-            v-if="post.media[0]?.mediaType === 'VIDEO'"
-            class="absolute inset-0 grid place-items-center bg-foreground/20"
-            aria-hidden="true"
-          >
-            <span
-              class="grid size-14 place-items-center rounded-full bg-foreground/70 text-background"
-            >
-              ▶
-            </span>
-          </span>
-        </div>
+        <MediaGallery v-if="media.length > 0" :media="media" :title="post.title" />
 
         <div class="flex flex-col gap-4 p-5 lg:p-6">
           <div class="flex items-center gap-3">
@@ -104,13 +94,16 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
                 <p class="text-xs text-muted-foreground">{{ post.createdAt.slice(0, 10) }}</p>
               </div>
             </button>
-            <FollowButton
-              class="ml-auto"
-              :user-id="post.author.userId"
-              :is-following="post.currentUser?.followingAuthor ?? false"
-              :is-mutual-follow="post.currentUser?.mutualFollow ?? false"
-              :is-self="currentUserId === post.author.userId"
-            />
+
+            <!-- 未登录时仍显示按钮：点击会由包 5 的组件拉起登录流程 -->
+            <div class="ml-auto">
+              <FollowButton
+                :user-id="post.author.userId"
+                :is-following="isFollowing"
+                :is-mutual-follow="isMutualFollow"
+                :is-self="isSelf"
+              />
+            </div>
           </div>
 
           <h1 class="text-xl font-semibold leading-relaxed text-foreground">{{ post.title }}</h1>
@@ -146,7 +139,7 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
             </span>
           </div>
 
-          <!-- 包 4 的互动操作栏挂载点；#21 批量互动状态与点赞收藏合入后替换为 <ActionBar /> -->
+          <!-- 包 4 的互动操作栏挂载点；点赞/收藏/评分合入后替换 -->
           <div class="flex flex-wrap gap-2" data-testid="interaction-mount">
             <Button type="button" variant="outline" size="sm" disabled title="点赞待接入（包 4）">
               <Heart class="size-4" aria-hidden="true" />点赞

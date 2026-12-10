@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@landfall/ui";
 import { computed } from "vue";
-import { CreatePostForm } from "@/features/post-editor";
+import { PostEditorForm } from "@/features/post-editor";
 import { AppShell } from "@/layouts";
 import { useAuthSessionStore } from "@/stores/auth-session";
 
@@ -21,7 +21,7 @@ const isLoggedIn = computed(() => Boolean(authSession.token));
         </Button>
       </section>
 
-      <CreatePostForm v-else />
+      <PostEditorForm v-else mode="create" />
     </div>
   </AppShell>
 </template>

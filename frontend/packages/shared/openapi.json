@@ -342,6 +342,60 @@
         ],
         "type": "object"
       },
+      "ApiResponseMediaUploadConfigResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaUploadConfigResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseMediaUploadResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaUploadResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePageResultAdminUserResp": {
         "properties": {
           "code": {
@@ -486,6 +540,33 @@
           },
           "data": {
             "$ref": "#/components/schemas/PostDetailResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePostEditResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostEditResp",
             "description": "业务数据载荷"
           },
           "message": {
@@ -796,8 +877,16 @@
       },
       "CreatePostReq": {
         "properties": {
+          "assetIds": {
+            "description": "已上传素材 ID 列表，顺序即展示顺序；为空表示纯文本作品",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "content": {
-            "description": "纯文本正文",
+            "description": "作品正文",
             "minLength": 1,
             "type": "string"
           },
@@ -989,6 +1078,110 @@
         "required": [
           "token",
           "user"
+        ],
+        "type": "object"
+      },
+      "MediaUploadConfigResp": {
+        "properties": {
+          "allowedImageTypes": {
+            "description": "允许的图片 MIME 类型",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowedVideoTypes": {
+            "description": "允许的视频 MIME 类型",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maxImageBytes": {
+            "description": "单张图片字节上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxImagesPerPost": {
+            "description": "单篇作品图片数量上限",
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxVideoBytes": {
+            "description": "单个视频字节上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxVideoDurationSeconds": {
+            "description": "视频时长上限（秒）",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "allowedImageTypes",
+          "allowedVideoTypes",
+          "maxImageBytes",
+          "maxImagesPerPost",
+          "maxVideoBytes",
+          "maxVideoDurationSeconds"
+        ],
+        "type": "object"
+      },
+      "MediaUploadResp": {
+        "properties": {
+          "assetId": {
+            "description": "媒体素材 ID，发布作品时通过 assetIds 绑定",
+            "format": "uuid",
+            "type": "string"
+          },
+          "coverUrl": {
+            "description": "视频封面相对路径；未抽帧时为 null",
+            "type": "string"
+          },
+          "durationSeconds": {
+            "description": "视频时长（秒）；未探测时为 null",
+            "format": "double",
+            "type": "number"
+          },
+          "height": {
+            "description": "原图高度；视频或解码失败时为 null",
+            "format": "int32",
+            "type": "integer"
+          },
+          "mediaType": {
+            "description": "媒体类型：IMAGE / VIDEO",
+            "type": "string"
+          },
+          "playMode": {
+            "description": "播放模式：IMAGE / RANGE / HLS",
+            "type": "string"
+          },
+          "rawUrl": {
+            "description": "原始文件相对路径",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "文件字节数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "thumbUrl": {
+            "description": "缩略图相对路径；未生成时为 null",
+            "type": "string"
+          },
+          "width": {
+            "description": "原图宽度；视频或解码失败时为 null",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assetId",
+          "mediaType",
+          "playMode",
+          "rawUrl",
+          "sizeBytes"
         ],
         "type": "object"
       },
@@ -1340,6 +1533,64 @@
           "stats",
           "tags",
           "title"
+        ],
+        "type": "object"
+      },
+      "PostEditResp": {
+        "properties": {
+          "assetIds": {
+            "description": "已绑定素材 ID 列表（按展示顺序）",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "description": "作品正文",
+            "type": "string"
+          },
+          "media": {
+            "description": "已绑定素材明细（与 assetIds 同序，供编辑页回显缩略图）",
+            "items": {
+              "$ref": "#/components/schemas/PostMediaResp"
+            },
+            "type": "array"
+          },
+          "postId": {
+            "description": "作品 ID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "tagNames": {
+            "description": "标签名列表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "作品标题",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "可见性",
+            "enum": [
+              "PUBLIC",
+              "FRIENDS",
+              "PRIVATE"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "assetIds",
+          "content",
+          "media",
+          "postId",
+          "tagNames",
+          "title",
+          "visibility"
         ],
         "type": "object"
       },
@@ -1854,6 +2105,50 @@
           "postId",
           "ratingAvg",
           "ratingCount",
+          "title"
+        ],
+        "type": "object"
+      },
+      "UpdatePostReq": {
+        "properties": {
+          "assetIds": {
+            "description": "已上传素材 ID 列表，顺序即展示顺序；为空表示改为纯文本作品",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "description": "作品正文",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tagNames": {
+            "description": "标签列表，整体替换原标签",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "作品标题",
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          },
+          "visibility": {
+            "description": "可见性，缺省 PUBLIC",
+            "enum": [
+              "PUBLIC",
+              "FRIENDS",
+              "PRIVATE"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "content",
           "title"
         ],
         "type": "object"
@@ -2951,8 +3246,53 @@
         ]
       }
     },
+    "/api/v1/media/upload": {
+      "post": {
+        "operationId": "upload",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseMediaUploadResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传图片或视频素材（先传后绑，返回 UNBOUND 素材 ID）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
     "/api/v1/posts": {
       "post": {
+        "description": "作品形态由 assetIds 推导：为空为纯文本，全为图片为图文，单个视频为视频作品",
         "operationId": "createPost",
         "requestBody": {
           "content": {
@@ -2981,7 +3321,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "发布纯文本作品",
+        "summary": "发布作品（纯文本 / 1~9 图 / 单视频）",
         "tags": [
           "post"
         ]
@@ -3094,6 +3434,149 @@
         ]
       }
     },
+    "/api/v1/posts/{postId}": {
+      "delete": {
+        "description": "仅作者可删除；只置 status=DELETED，保留可见性与媒体绑定，重复删除幂等",
+        "operationId": "deletePost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "逻辑删除作品",
+        "tags": [
+          "post"
+        ]
+      },
+      "put": {
+        "description": "仅作者可编辑；标签与素材集合整体替换，已删除作品按不存在返回 30001",
+        "operationId": "updatePost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePostReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "编辑作品",
+        "tags": [
+          "post"
+        ]
+      }
+    },
+    "/api/v1/posts/{postId}/edit": {
+      "get": {
+        "description": "仅作者可读，回显标题、正文、可见性、标签与按展示顺序排列的素材 ID",
+        "operationId": "getEditDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostEditResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取编辑草稿",
+        "tags": [
+          "post"
+        ]
+      }
+    },
+    "/api/v1/public/config/media": {
+      "get": {
+        "operationId": "uploadConfig",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseMediaUploadConfigResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取媒体上传限制（游客可读，供前端选文件前预检）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
     "/api/v1/public/health": {
       "get": {
         "operationId": "health",
@@ -3115,9 +3598,9 @@
         ]
       }
     },
-    "/api/v1/public/media/{assetId}/raw": {
+    "/api/v1/public/media/{assetId}/cover": {
       "get": {
-        "operationId": "serveImage",
+        "operationId": "cover",
         "parameters": [
           {
             "in": "path",
@@ -3142,7 +3625,81 @@
             "description": "OK"
           }
         },
-        "summary": "读取图片原始字节流",
+        "summary": "读取视频封面（未抽帧时 404）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/raw": {
+      "get": {
+        "operationId": "raw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取原始字节流（图片/视频，支持 HTTP Range 206）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/thumb": {
+      "get": {
+        "operationId": "thumb",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取图片缩略图",
         "tags": [
           "media"
         ]
@@ -3567,7 +4124,11 @@
       "name": "auth"
     },
     {
-      "description": "媒体文件读取",
+      "description": "媒体上传与读取",
+      "name": "media"
+    },
+    {
+      "description": "媒体上传、读取与播放",
       "name": "media"
     },
     {
@@ -3579,7 +4140,7 @@
       "name": "my-post"
     },
     {
-      "description": "作品发布与关注流",
+      "description": "作品发布、编辑与关注流",
       "name": "post"
     },
     {

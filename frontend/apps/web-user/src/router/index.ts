@@ -24,6 +24,11 @@ export const router = createRouter({
       component: () => import("@/views/PostDetailView.vue"),
     },
     {
+      path: "/posts/:postId/edit",
+      name: "post-edit",
+      component: () => import("@/views/PostEditorView.vue"),
+    },
+    {
       path: "/my-posts",
       name: "my-posts",
       component: () => import("@/views/MyPostsView.vue"),

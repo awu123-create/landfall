@@ -23,16 +23,16 @@ com.landfall
 │   │   └── internal             # 注册/登录/OpaqueToken 会话、后台用户与 RBAC 角色权限树管理及 sys_* 持久化映射
 │   ├── moderation               # 敏感词同步检测门面：SensitiveWordGuard、SensitiveCheckResult、SensitiveWordLevel、SensitiveWordMatch
 │   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
-│   ├── post                     # 作品读写：公开读取入口、可见性策略 PostAccessPolicy 与统计门面 PostStatMetrics（TagPostCount/TopRatedPostMetric）
-│   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖）、PostQueryService、PostCommandService、PostStatConfig、读 DTO
+│   ├── post                     # 作品读写与治理：PostAccessPolicy、PostStatMetrics、给后台的 PostModerationService / TagModerationService
+│   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖/编辑/删除/编辑草稿）、PostQueryService、PostCommandService、PostStatConfig、读写 DTO
 │   ├── recommendation           # 推荐排序服务：PostRecommendationRanker、RecommendationCandidate（互动热度 × 时间衰减 × 用户标签偏好）
-│   ├── media                    # 媒体上传与字节流读取
-│   │   └── internal             # MediaFileController、MediaFileService
+│   ├── media                    # 媒体先传后绑：上传、缩略图、公开上传配置与字节流读取
+│   │   └── internal             # MediaUploadController/MediaUploadService/MediaThumbnailer、MediaStreamController/MediaStreamService
 │   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
 │   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
 │   └── stat                     # 管理后台统计看板概览（活跃指标、近 7 日趋势、热门标签、内容形态占比与高分作品榜）
 │       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp/TagStatResp/ContentTypeStatResp/TopRatedPostStatResp
-└── storage                      # StorageAdapter 抽象与 LocalDiskStorageAdapter 实现
+└── storage                      # StorageAdapter 抽象（upload/store/delete）、LocalDiskStorageAdapter 实现与 StorageProperties
 ```
 
 ## 作品读取链路（包 3）
@@ -166,6 +166,33 @@ POST   /api/v1/admin/sensitive-words/check   → ApiResponse<SensitiveWordCheckR
 - **DFA + Redis 版本号热更新**：`DfaMatcher` 构建不可变内存前缀树（支持大小写不敏感与重叠长词捕获）；`SensitiveWordEngine` 热路径比对 Redis 键 `landfall:moderation:words:version`（一致时零 DB 读），词库增删改/启停后立即自增版本号并重建本地前缀树。
 - **跨模块接入与后台页面**：`com.landfall.module.moderation.SensitiveWordGuard` 向全组暴露 `check` / `assertClean`（命中返 `400` + `30004`），已接入作品发布（标题/正文/标签）与注册昵称校验；`web-admin` 挂载 `/words`（`views/SensitiveWordsView.vue` → `features/words/`），受 `admin:access` 与 `@SaCheckPermission("admin:word:manage")` 保护。
 
+## 媒体先传后绑与作品写链路（media / post · 包 2）
+
+```text
+POST   /api/v1/media/upload        → ApiResponse<MediaUploadResp>       （登录，multipart）
+GET    /api/v1/public/config/media → ApiResponse<MediaUploadConfigResp> （游客）
+POST   /api/v1/posts               → ApiResponse<PostResp>              （登录，含 assetIds）
+PUT    /api/v1/posts/{postId}      → ApiResponse<Void>                  （作者）
+DELETE /api/v1/posts/{postId}      → ApiResponse<Void>                  （作者，逻辑删除）
+GET    /api/v1/posts/{postId}/edit → ApiResponse<PostEditResp>          （作者）
+GET    /api/v1/public/media/{assetId}/raw   → 200 全量 / 206 分段（Accept-Ranges: bytes）
+GET    /api/v1/public/media/{assetId}/thumb → 200 JPEG 缩略图
+GET    /api/v1/public/media/{assetId}/cover → 200 视频封面（未抽帧 404 / 30111）
+```
+
+- **先传后绑两段式**：`MediaUploadService` 校验后先落盘再插 `media_assets`（`post_id IS NULL`），落库失败补偿删除已落盘文件；发布/编辑时 `MediaAssetBinder` 在作品事务内按 `assetIds` 顺序绑定，影响行数不为 1 即整体回滚，杜绝「作品存在但媒体缺失」。
+- **形态由素材推导**：`assetIds` 为空 → `TEXT`、全图片 1~9 张 → `IMAGE`、恰 1 视频 → `VIDEO`；混排与数量越界分别返回 `30109` / `30108`，`post_type` 不接受客户端声明。
+- **编辑即整体替换**：`MediaAssetBinder.replaceBinding` 先把旧素材退回 `UNBOUND` 再绑新集合，换图、换序与图文→视频互转共用一条路径；失败由事务回滚恢复旧绑定（`PostEditDeleteIT` 有专项断言）。
+- **逻辑删除**：`DELETE` 只置 `status='DELETED'`，`visibility` 与媒体绑定保留；重复删除幂等，作者在「我的作品」仍可见，公开读接口与 `PostAccessPolicy` 统一按 `30001` 隐藏。
+- **图片处理**：`MediaThumbnailer` 用 JDK `ImageIO` 生成长边 640 的 JPEG 缩略图（白底、0.82 质量、8000 万像素上限），解码或编码失败返回空并回退原图，不让缩略图故障阻断发布。
+- **视频降级**：无 FFmpeg 时视频以 `play_mode=RANGE`、`transcode_status=FALLBACK_READY` 落库，播放依赖 HTTP `206`；HLS 转码成功后才会改写 `play_mode` 与 `hls_url`。
+- **字节流与 Range**：`MediaStreamService` 按 `media_assets` 的 `raw_url` / `thumb_url` / `cover_url` 解析文件并做根目录前缀校验；`MediaRange` 是纯函数解析器，只接受单区间 `bytes=`（`start-end`、`start-`、`-suffix` 三种形式），`end` 越界按文件尾截断，非法格式、越界起点与多区间统一 `416` / `30110`。`206` 响应体是 `FileSlice`（`FileChannel` 定位 + `BoundedInputStream`），只读命中区间，不把整个视频读入内存；`200` 与 `206` 均回传 `Accept-Ranges: bytes`。流层**不校验登录态**（浏览器原生 `<video>` 无法附加 Authorization 头），可见性在详情接口下发 URL 时经 `PostAccessPolicy` 把关，素材 ID 为 UUIDv7 不可枚举。
+- **媒体读取顺序唯一来源**：`PostMediaQuery` 同时服务详情聚合与编辑草稿，统一 `ORDER BY sort_order, created_at, id`；列表页取封面、详情媒体条与编辑回显因此顺序一致，`sort_order` 不再是"只写不读"的冗余列。
+- **前端媒体链路**：`features/media/urls.ts` 用 `assetId` 拼 `/api/v1/public/media/{id}/{raw|thumb|cover}`（`media_assets.raw_url` 是磁盘相对路径，不能直接当 `src`）；`MediaUploader` 并发上传、逐张推进度、失败可重试、顺序用前移/后移按钮调整；`VideoPlayer` 在 `playMode=HLS` 且浏览器不支持原生 HLS 时动态 `import("hls.js")`（独立 chunk，hls.js 也不可用则降级为提示文案），`RANGE` 直接指向流端点由浏览器自行发 `206` 分片；`MediaGallery` 承担详情多图轮播与单视频播放，`PostDetailView` 不再持有播放逻辑。
+- **孤儿素材清理**：`MediaOrphanCleanupJob` 按 `landfall.media.cleanup-cron`（默认每小时第 17 分）触发 `MediaOrphanCleanupService`，分期删除 `post_id IS NULL AND created_at < now() - 保留期` 的素材：先 `DELETE ... RETURNING` 原子删行（语句自带 `post_id IS NULL` 谓词，与并发绑定互斥，不会误删刚绑定的素材），再删原始/缩略图/封面文件；文件删除失败只记日志、不回滚数据库行。保留期、批大小与开关分别为 `orphan-retention-hours`、`cleanup-batch-size`、`cleanup-enabled`（集成测试置 `false` 关掉调度，直接调服务方法保证断言确定性）。
+- **前端时长预检**：`probeVideoDuration` 读本地视频元数据（5 秒超时、失败返回空），`exceedsDurationLimit` 给 1 秒容器误差容差；读不到时长时放行、由服务端兜底，不因探测器失灵阻断发布。
+- **后台治理门面**：`PostModerationService`（筛选 / 下架 / 恢复 / 软删）与 `TagModerationService`（筛选 / 改名 / 删除）是 `module.admin` 唯一允许调用的入口；`takedown` / `restore` 的 SQL 不含 `visibility`，下架不得覆盖可见性；状态机非法流转与目标不存在统一 `30001` / `30203`。
+
 ## 前端四包工作区与契约同步链路
 
 前端源码位于 `frontend/`（`pnpm workspace`，要求 `Node >= 22`、`pnpm 12.23.0`），当前已落盘四包工程底座与契约生成流水线：
@@ -176,7 +203,7 @@ frontend/
 │   ├── shared/   # openapi.json、Orval 生成客户端（src/api/generated/）、纯 TS Axios mutator 与 ApiError
 │   └── ui/       # Tailwind CSS v4 语义令牌（theme.css，纯本地系统字体）、cn() 与 9 个 shadcn-vue/reka-ui 基础原语
 └── apps/
-    ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token，含 features/auth/ 登录/注册/修改密码弹窗、会话联动与改密后强制重登）
+    ├── web-user/ # 用户端 Vue 3 应用壳（端口 5173，/api 代理 localhost:8080，Token 键 landfall:user:token；含 features/auth/ 登录/注册/改密弹窗、features/media/ 九宫格上传与播放器、features/post-editor/ 创建与编辑共用表单，路由 /publish 与 /posts/:postId/edit）
     └── web-admin/# 管理后台 Vue 3 应用壳（端口 5174，/api 代理 localhost:8080，Token 键 landfall:admin:token，含 /dashboard 活跃统计看板与 /words 敏感词库管理）
 ```
 

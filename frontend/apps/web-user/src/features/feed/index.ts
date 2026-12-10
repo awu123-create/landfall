@@ -24,6 +24,7 @@ export type {
   PostDetailItem,
   PostMediaItem,
   PostRatingSummary,
+  PostSortKey,
   PostStatus,
   PostViewerState,
   PostVisibility,
