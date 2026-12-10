@@ -28,7 +28,17 @@ const sort = computed<PostSortKey>(() => {
 });
 
 const feedQuery = useDiscoverQuery(sort);
-const posts = computed<PostCardItem[]>(() => feedQuery.data.value ?? []);
+/** 多页结果摊平成一张列表，交给瀑布流做触底加载。 */
+const posts = computed<PostCardItem[]>(
+  () => feedQuery.data.value?.pages.flatMap((page) => page.items) ?? [],
+);
+const hasMore = computed(() => Boolean(feedQuery.hasNextPage.value));
+
+function loadMore(): void {
+  if (feedQuery.hasNextPage.value && !feedQuery.isFetchingNextPage.value) {
+    void feedQuery.fetchNextPage();
+  }
+}
 
 function changeSort(key: PostSortKey): void {
   if (key === sort.value) return;
@@ -69,9 +79,12 @@ function openPost(postId: string): void {
         :posts="posts"
         :is-loading="feedQuery.isPending.value"
         :is-error="feedQuery.isError.value"
+        :has-more="hasMore"
+        :is-fetching-more="feedQuery.isFetchingNextPage.value"
         empty-title="还没有作品"
         @select="openPost"
         @author="openAuthorProfile"
+        @load-more="loadMore"
         @retry="feedQuery.refetch()"
       />
     </div>
