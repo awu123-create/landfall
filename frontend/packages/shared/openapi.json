@@ -850,8 +850,16 @@
       },
       "CreatePostReq": {
         "properties": {
+          "assetIds": {
+            "description": "已上传素材 ID 列表，顺序即展示顺序；为空表示纯文本作品",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "content": {
-            "description": "纯文本正文",
+            "description": "作品正文",
             "minLength": 1,
             "type": "string"
           },
@@ -3155,6 +3163,7 @@
     },
     "/api/v1/posts": {
       "post": {
+        "description": "作品形态由 assetIds 推导：为空为纯文本，全为图片为图文，单个视频为视频作品",
         "operationId": "createPost",
         "requestBody": {
           "content": {
@@ -3183,7 +3192,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "发布纯文本作品",
+        "summary": "发布作品（纯文本 / 1~9 图 / 单视频）",
         "tags": [
           "post"
         ]

@@ -39,11 +39,11 @@ class PostController {
         this.paginationProperties = paginationProperties;
     }
 
-    @Operation(summary = "发布纯文本作品")
+    @Operation(summary = "发布作品（纯文本 / 1~9 图 / 单视频）", description = "作品形态由 assetIds 推导：为空为纯文本，全为图片为图文，单个视频为视频作品")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
     @PostMapping
     ApiResponse<PostResp> createPost(@Valid @RequestBody CreatePostReq req) {
-        return ApiResponse.ok(new PostResp(postCommandService.createTextPost(authContext.requireUserId(), req)));
+        return ApiResponse.ok(new PostResp(postCommandService.createPost(authContext.requireUserId(), req)));
     }
 
     @Operation(summary = "关注流分页", description = "只返回当前用户已关注作者的作品；互关作者的仅好友可见作品同样可见")

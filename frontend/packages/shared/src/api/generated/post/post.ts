@@ -17,7 +17,8 @@ import { customInstance } from "../../../http/mutator.ts";
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 /**
- * @summary 发布纯文本作品
+ * 作品形态由 assetIds 推导：为空为纯文本，全为图片为图文，单个视频为视频作品
+ * @summary 发布作品（纯文本 / 1~9 图 / 单视频）
  */
 export const createPost = (
   createPostReq: CreatePostReq,

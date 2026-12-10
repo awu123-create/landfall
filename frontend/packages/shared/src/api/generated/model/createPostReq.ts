@@ -8,8 +8,10 @@
 import type { CreatePostReqVisibility } from "./createPostReqVisibility.ts";
 
 export interface CreatePostReq {
+  /** 已上传素材 ID 列表，顺序即展示顺序；为空表示纯文本作品 */
+  assetIds?: string[];
   /**
-   * 纯文本正文
+   * 作品正文
    * @minLength 1
    */
   content: string;

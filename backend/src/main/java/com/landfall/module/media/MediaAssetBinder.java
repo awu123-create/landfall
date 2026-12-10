@@ -1,0 +1,132 @@
+package com.landfall.module.media;
+
+import com.landfall.common.api.BusinessException;
+import com.landfall.common.api.ErrorCode;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+/**
+ * 媒体先传后绑的跨模块公开门面：作品模块在发帖/编辑事务内调用。
+ *
+ * <p>职责边界：归属、数量与形态组合校验在 {@link #inspect} 完成；真正写 {@code post_id} 与 {@code sort_order}
+ * 在 {@link #bind}，两步共用调用方的事务，任一步失败都由外层事务整体回滚。
+ */
+@Service
+public class MediaAssetBinder {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final MediaProperties mediaProperties;
+
+    public MediaAssetBinder(JdbcTemplate jdbcTemplate, MediaProperties mediaProperties) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.mediaProperties = mediaProperties;
+    }
+
+    /**
+     * 校验素材可被当前用户绑定到新作品，并推导作品的素材形态。
+     *
+     * <p>失败语义：素材不存在 {@code 30105}、不属于当前用户 {@code 30106}、已绑定其他作品 {@code 30107}、
+     * 数量非法 {@code 30108}、图文混排等形态冲突 {@code 30109}。
+     */
+    public MediaSelection inspect(UUID uploaderId, List<UUID> assetIds) {
+        List<UUID> ordered = distinct(assetIds);
+        if (ordered.isEmpty()) {
+            return MediaSelection.none();
+        }
+
+        Map<UUID, AssetRow> rows = loadRows(ordered);
+        int imageCount = 0;
+        int videoCount = 0;
+        for (UUID assetId : ordered) {
+            AssetRow row = rows.get(assetId);
+            if (row == null) {
+                throw new BusinessException(ErrorCode.MEDIA_ASSET_NOT_FOUND);
+            }
+            if (!row.uploaderId().equals(uploaderId)) {
+                throw new BusinessException(ErrorCode.MEDIA_ASSET_NOT_OWNED);
+            }
+            if (row.postId() != null) {
+                throw new BusinessException(ErrorCode.MEDIA_ASSET_ALREADY_BOUND);
+            }
+            if ("VIDEO".equals(row.mediaType())) {
+                videoCount++;
+            } else {
+                imageCount++;
+            }
+        }
+
+        if (imageCount > 0 && videoCount > 0) {
+            throw new BusinessException(ErrorCode.MEDIA_TYPE_MISMATCH, "图文与视频不能混排在同一作品");
+        }
+        if (videoCount > 1) {
+            throw new BusinessException(ErrorCode.MEDIA_COUNT_INVALID, "单个作品只能包含 1 个视频");
+        }
+        if (imageCount > mediaProperties.maxImagesPerPost()) {
+            throw new BusinessException(
+                    ErrorCode.MEDIA_COUNT_INVALID, "单个作品最多 " + mediaProperties.maxImagesPerPost() + " 张图片");
+        }
+        return new MediaSelection(videoCount == 1 ? MediaKind.VIDEO : MediaKind.IMAGE, ordered);
+    }
+
+    /** 按传入顺序绑定素材；调用前必须已通过 {@link #inspect}。 */
+    public void bind(UUID uploaderId, UUID postId, List<UUID> orderedAssetIds) {
+        for (int index = 0; index < orderedAssetIds.size(); index++) {
+            int updated = jdbcTemplate.update(
+                    """
+                    UPDATE media_assets
+                    SET post_id = ?::uuid, sort_order = ?, updated_at = now()
+                    WHERE id = ?::uuid AND uploader_id = ?::uuid AND post_id IS NULL
+                    """,
+                    postId.toString(),
+                    (short) index,
+                    orderedAssetIds.get(index).toString(),
+                    uploaderId.toString());
+            // inspect 与 bind 之间被并发抢占时，影响行数会不足 1
+            if (updated != 1) {
+                throw new BusinessException(ErrorCode.MEDIA_ASSET_ALREADY_BOUND);
+            }
+        }
+    }
+
+    private Map<UUID, AssetRow> loadRows(List<UUID> ordered) {
+        String placeholders = String.join(", ", java.util.Collections.nCopies(ordered.size(), "?::uuid"));
+        Object[] arguments = ordered.stream().map(UUID::toString).toArray();
+        Map<UUID, AssetRow> rows = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT id, uploader_id, media_type, post_id FROM media_assets WHERE id IN (" + placeholders + ")",
+                resultSet -> {
+                    UUID id = UUID.fromString(resultSet.getString("id"));
+                    String postId = resultSet.getString("post_id");
+                    rows.put(
+                            id,
+                            new AssetRow(
+                                    id,
+                                    UUID.fromString(resultSet.getString("uploader_id")),
+                                    resultSet.getString("media_type"),
+                                    postId == null ? null : UUID.fromString(postId)));
+                },
+                arguments);
+        return rows;
+    }
+
+    private static List<UUID> distinct(List<UUID> assetIds) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<UUID> ordered = new LinkedHashSet<>(assetIds.size());
+        for (UUID assetId : assetIds) {
+            if (assetId != null) {
+                ordered.add(assetId);
+            }
+        }
+        return new ArrayList<>(ordered);
+    }
+
+    private record AssetRow(UUID id, UUID uploaderId, String mediaType, UUID postId) {}
+}
