@@ -60,6 +60,11 @@ landfall:
     thumbnail-max-edge: 640
     max-images-per-post: 9
     max-video-duration-seconds: 60
+    # 孤儿素材清理：上传超过保留期仍未绑定任何作品时删除记录与文件
+    orphan-retention-hours: ${MEDIA_ORPHAN_RETENTION_HOURS:24}
+    cleanup-batch-size: 200
+    cleanup-enabled: ${MEDIA_CLEANUP_ENABLED:true}
+    cleanup-cron: "0 17 * * * *"
   pagination:
     default-size: 20
     max-size: 100

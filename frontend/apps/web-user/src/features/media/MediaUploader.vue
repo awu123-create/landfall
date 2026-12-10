@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight, Play, Plus, Trash2, X } from "@lucide/vue";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { MediaUploadTask, UploadedMedia, UploadLimits } from "./models";
 import { toUploadedMedia, useUploadMediaMutation } from "./queries";
 import { mediaStreamUrl } from "./urls";
 import { formatBytes, validateFiles } from "./validation";
+import { exceedsDurationLimit, formatDuration, probeVideoDuration } from "./video-duration";
 
 const props = defineProps<{
   modelValue: UploadedMedia[];
@@ -69,6 +70,15 @@ async function onFilesPicked(event: Event): Promise<void> {
   );
   if (errorMessage.value) return;
 
+  const videoFile = picked.find((file) => file.type.startsWith("video/"));
+  if (videoFile) {
+    const duration = await probeVideoDuration(videoFile);
+    if (duration !== null && exceedsDurationLimit(duration, props.limits.maxVideoDurationSeconds)) {
+      errorMessage.value = `视频时长 ${formatDuration(duration)}，超过 ${props.limits.maxVideoDurationSeconds} 秒上限`;
+      return;
+    }
+  }
+
   for (const file of picked) {
     const task: MediaUploadTask = {
       localId: `${Date.now()}-${file.name}-${Math.random().toString(36).slice(2, 8)}`,
@@ -130,6 +140,11 @@ function retryTask(task: MediaUploadTask): void {
 function removeAsset(index: number): void {
   commit(assets.value.filter((_, current) => current !== index));
 }
+
+// 页面直接关闭时回收未完成任务的本地预览地址，避免 objectURL 泄漏
+onBeforeUnmount(() => {
+  tasks.value.forEach((task) => URL.revokeObjectURL(task.previewUrl));
+});
 
 function moveAsset(index: number, delta: number): void {
   const target = index + delta;
