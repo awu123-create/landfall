@@ -9,6 +9,9 @@ import com.landfall.common.api.PageResult;
 import com.landfall.common.api.PaginationProperties;
 import com.landfall.module.auth.UserDirectory;
 import com.landfall.module.auth.UserSummary;
+import com.landfall.module.moderation.SensitiveCheckResult;
+import com.landfall.module.moderation.SensitiveWordGuard;
+import com.landfall.module.moderation.SensitiveWordLevel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +34,7 @@ class PostCommentService {
     private final UserDirectory userDirectory;
     private final PaginationProperties paginationProperties;
     private final TransactionTemplate transactionTemplate;
+    private final SensitiveWordGuard sensitiveWordGuard;
 
     PostCommentService(
             CommentMapper commentMapper,
@@ -38,18 +42,26 @@ class PostCommentService {
             ActivityLogRecorder activityLogRecorder,
             UserDirectory userDirectory,
             PaginationProperties paginationProperties,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            SensitiveWordGuard sensitiveWordGuard) {
         this.commentMapper = commentMapper;
         this.postCounterMapper = postCounterMapper;
         this.activityLogRecorder = activityLogRecorder;
         this.userDirectory = userDirectory;
         this.paginationProperties = paginationProperties;
         this.transactionTemplate = transactionTemplate;
+        this.sensitiveWordGuard = sensitiveWordGuard;
     }
 
     CommentItemResp create(UUID userId, UUID postId, CreateCommentReq req) {
         if (postCounterMapper.selectInteractableAuthorId(postId) == null) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        // 高危敏感词直接拦截；一般级敏感词按第四周「阿瓦隆」软隐藏流程处理，本切片先放行。
+        SensitiveCheckResult sensitive = sensitiveWordGuard.check(req.content().trim());
+        if (sensitive.hit() && sensitive.highestLevel() == SensitiveWordLevel.HIGH) {
+            throw new BusinessException(
+                    ErrorCode.SENSITIVE_WORD_DETECTED, "评论包含敏感词：" + String.join("、", sensitive.matchedWords()));
         }
         CommentEntity parent = null;
         if (req.parentId() != null) {
