@@ -11,7 +11,7 @@
 | 文件 | 作用 |
 | :--- | :--- |
 | `generate-images.py` | 离线生成 18 张固定尺寸/配色的演示图（含 3 张多图素材与 1 张视频封面），可重复执行 |
-| `generate-video.py` | 用 Pillow 绘制动态日落/海浪/飞鸟/标题，再由 ffmpeg 编码成 4 秒 1280×720 的 `demo-01.mp4`（已提交，演示机无需 ffmpeg） |
+| `generate-video.py` | 用 Pillow 绘制动态日落/海浪/飞鸟，再由 ffmpeg 编码成 4 秒 1280×720 的 `demo-01.mp4`（已提交，演示机无需 ffmpeg） |
 | `images/post-01.jpg` ~ `post-18.jpg` | 已提交入库的演示图，演示机无需安装 Pillow |
 | `videos/demo-01.mp4` | 已提交入库的 4 秒动态样片（日落、海浪、飞鸟，无文字水印，封面 `post-18.jpg`） |
 | `00_reset.sql` | 按固定 UUID 前缀清理旧种子；缺表只 NOTICE，不阻断 |
