@@ -42,6 +42,7 @@ SKIP = "SKIP"
 
 # 供演示与 CI 使用的固定种子账号（见 seed/README.md）。
 DEFAULT_USERNAME = "seed_yufeng"
+DEFAULT_EMAIL = "yufeng@landfall.local"
 DEFAULT_PASSWORD = "Seed@12345"  # pragma: allowlist secret
 DEFAULT_ADMIN_USERNAME = "admin"
 DEFAULT_ADMIN_PASSWORD = "Admin123456"  # pragma: allowlist secret
@@ -285,7 +286,7 @@ class Smoke:
             "/api/v1/auth/register",
             body={
                 "username": f"smoke_{int(time.time())}",
-                "email": f"{self.username}@landfall.local",
+                "email": DEFAULT_EMAIL,
                 "password": "SmokeTest123",
                 "nickname": "冒烟测试",
             },
