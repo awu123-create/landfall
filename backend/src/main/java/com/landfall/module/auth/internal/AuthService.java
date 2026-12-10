@@ -7,6 +7,7 @@ import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.module.auth.AuthenticatedUser;
+import com.landfall.module.moderation.SensitiveWordGuard;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +28,7 @@ class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AuthRbacCache authRbacCache;
     private final ActivityLogRecorder activityLogRecorder;
+    private final SensitiveWordGuard sensitiveWordGuard;
     private final TransactionTemplate transactionTemplate;
 
     AuthService(
@@ -36,6 +38,7 @@ class AuthService {
             PasswordEncoder passwordEncoder,
             AuthRbacCache authRbacCache,
             ActivityLogRecorder activityLogRecorder,
+            SensitiveWordGuard sensitiveWordGuard,
             TransactionTemplate transactionTemplate) {
         this.sysUserMapper = sysUserMapper;
         this.sysRoleMapper = sysRoleMapper;
@@ -43,6 +46,7 @@ class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.authRbacCache = authRbacCache;
         this.activityLogRecorder = activityLogRecorder;
+        this.sensitiveWordGuard = sensitiveWordGuard;
         this.transactionTemplate = transactionTemplate;
     }
 
@@ -53,6 +57,7 @@ class AuthService {
                 ? username
                 : req.nickname().trim();
 
+        sensitiveWordGuard.assertClean(nickname);
         checkActiveConflicts(username, email);
 
         String passwordHash = passwordEncoder.encode(req.password());
@@ -115,6 +120,21 @@ class AuthService {
         }
         StpUtil.logout(userId.toString());
         authRbacCache.evict(userId);
+    }
+
+    AuthUserResp updateProfile(AuthenticatedUser currentUser, UpdateProfileReq req) {
+        String nickname = req.nickname().trim();
+        String bio = req.bio() == null ? "" : req.bio().trim();
+        sensitiveWordGuard.assertClean(nickname, bio);
+
+        SysUserEntity user = sysUserMapper.selectActiveById(currentUser.userId());
+        if (user == null) {
+            throw new BusinessException(ErrorCode.SESSION_EXPIRED);
+        }
+        user.setNickname(nickname);
+        user.setBio(bio);
+        sysUserMapper.updateById(user);
+        return currentUserProfile(currentUser);
     }
 
     AuthUserResp currentUserProfile(AuthenticatedUser currentUser) {

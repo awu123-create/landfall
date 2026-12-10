@@ -38,6 +38,11 @@ export const router = createRouter({
       path: "/:pathMatch(.*)*",
       redirect: { name: "admin-dashboard" },
     },
+    {
+      path: "/words",
+      name: "admin-words",
+      component: () => import("@/views/SensitiveWordsView.vue"),
+    },
   ],
 });
 

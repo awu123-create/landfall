@@ -58,6 +58,15 @@ class AuthController {
         return ApiResponse.ok();
     }
 
+    @Operation(summary = "修改个人资料（昵称 / 简介）")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
+    @PutMapping("/profile")
+    ApiResponse<AuthUserResp> updateProfile(@Valid @RequestBody UpdateProfileReq req) {
+        AuthenticatedUser currentUser =
+                authContext.currentUser().orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+        return ApiResponse.ok(authService.updateProfile(currentUser, req));
+    }
+
     @Operation(summary = "查询当前登录用户信息与权限集合")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
     @GetMapping("/me")

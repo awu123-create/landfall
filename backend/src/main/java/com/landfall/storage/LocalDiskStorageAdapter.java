@@ -7,24 +7,23 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Locale;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 @Component
 public class LocalDiskStorageAdapter implements StorageAdapter {
 
-    private static final long MAX_FILE_SIZE = 50 * 1024 * 1024L; // 50MB 大小限制
-    private static final List<String> ALLOWED_EXTENSIONS = List.of("jpg", "jpeg", "png", "mp4");
-
     private final Path rootLocation;
+    private final long maxFileSizeBytes;
+    private final List<String> allowedExtensions;
 
-    // 使用构造器注入，从配置文件读取上传路径，默认是 ./uploads
-    public LocalDiskStorageAdapter(@Value("${landfall.storage.local-path:./uploads}") String uploadPath) {
-        this.rootLocation = Paths.get(uploadPath).toAbsolutePath().normalize();
+    // 使用构造器注入，落盘目录与准入约束统一来自 landfall.storage.*
+    public LocalDiskStorageAdapter(StorageProperties properties) {
+        this.rootLocation = properties.localPath().toAbsolutePath().normalize();
+        this.maxFileSizeBytes = properties.maxFileSize().toBytes();
+        this.allowedExtensions = properties.allowedExtensions();
     }
 
     @Override
@@ -35,7 +34,7 @@ public class LocalDiskStorageAdapter implements StorageAdapter {
         }
 
         // 2. 大小校验
-        if (file.getSize() > MAX_FILE_SIZE) {
+        if (file.getSize() > maxFileSizeBytes) {
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }
 
@@ -45,7 +44,7 @@ public class LocalDiskStorageAdapter implements StorageAdapter {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION);
         }
         String extension = getExtension(originalFilename);
-        if (!ALLOWED_EXTENSIONS.contains(extension)) {
+        if (!allowedExtensions.contains(extension)) {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION);
         }
 
@@ -55,27 +54,68 @@ public class LocalDiskStorageAdapter implements StorageAdapter {
         }
 
         // 5. 生成 UUIDv7 并落盘
-        String assetId = UuidV7Generator.generate().toString();
-        String finalFileName = assetId + "." + extension;
-        Path targetDir = this.rootLocation.resolve(folder).normalize();
-
-        // 安全检查：防止路径穿越攻击
-        if (!targetDir.startsWith(this.rootLocation)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "非法路径");
-        }
-
-        Path targetFile = targetDir.resolve(finalFileName);
+        StorageResponse stored = allocate(folder, extension, file.getSize());
+        Path targetFile = resolveFileWithinRoot(stored.url());
 
         try {
-            Files.createDirectories(targetDir);
+            Files.createDirectories(targetFile.getParent());
             file.transferTo(targetFile);
         } catch (IOException e) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "文件落盘失败: " + e.getMessage());
         }
 
-        // 6. 返回结果
-        String url = "/" + folder + "/" + finalFileName;
-        return new StorageResponse(assetId, url, file.getContentType(), file.getSize());
+        return new StorageResponse(stored.assetId(), stored.url(), file.getContentType(), file.getSize());
+    }
+
+    @Override
+    public StorageResponse store(byte[] content, String extension, String folder) {
+        if (content == null || content.length == 0) {
+            throw new BusinessException(ErrorCode.FILE_EMPTY);
+        }
+        String normalizedExtension = extension.toLowerCase(Locale.ROOT);
+        if (!allowedExtensions.contains(normalizedExtension)) {
+            throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION);
+        }
+
+        StorageResponse stored = allocate(folder, normalizedExtension, content.length);
+        Path targetFile = resolveFileWithinRoot(stored.url());
+
+        try {
+            Files.createDirectories(targetFile.getParent());
+            Files.write(targetFile, content);
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "文件落盘失败: " + e.getMessage());
+        }
+
+        return stored;
+    }
+
+    @Override
+    public void delete(String url) {
+        if (url == null || url.isBlank()) {
+            return;
+        }
+        Path targetFile = resolveFileWithinRoot(url);
+        try {
+            Files.deleteIfExists(targetFile);
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "文件清理失败: " + e.getMessage());
+        }
+    }
+
+    private StorageResponse allocate(String folder, String extension, long size) {
+        String assetId = UuidV7Generator.generate().toString();
+        String fileName = assetId + "." + extension;
+        return new StorageResponse(assetId, "/" + folder + "/" + fileName, null, size);
+    }
+
+    // 所有相对路径统一经此解析并做前缀校验，防止目录穿越
+    private Path resolveFileWithinRoot(String url) {
+        Path file = this.rootLocation.resolve(url.replaceFirst("^/", "")).normalize();
+        if (!file.startsWith(this.rootLocation)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "非法路径");
+        }
+        return file;
     }
 
     private String getExtension(String filename) {

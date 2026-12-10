@@ -1,6 +1,6 @@
 # 0001. 作品读接口与多维检索契约
 
-- **状态**：Proposed（提案中）
+- **状态**：Accepted（已采纳，2026-12-03 随 #24 / #25 合入 `dev`）
 - **日期**：2026-11-26
 - **关联**：Issue #23（本 ADR 与读接口契约正文）、#22（父切片）、#24、#25
 - **影响工作包**：包 3（主）、包 2（表结构与写链路）、包 4（互动状态）、包 7（推荐排序）
@@ -29,7 +29,7 @@
 
 ### D3. 首页默认排序档位为 `LATEST`，`RECOMMEND` 未就绪时降级
 
-`RECOMMEND` 依赖包 7 的排序服务。若把它设为默认，包 7 合入前首页将无内容。故默认 `LATEST`（自足、永远可用），`RECOMMEND` 在排序服务缺失时返回与 `LATEST` 等价的结果并在响应中标注降级标记，前端可据此提示。
+`RECOMMEND` 依赖包 7 的排序服务。若把它设为默认，包 7 合入前首页将无内容。故默认 `LATEST`（自足、永远可用），`RECOMMEND` 在当前切片**直接等价于 `LATEST`**；降级标记 `degraded` 留到包 7 排序服务接入时随列表响应一并引入，避免现在造一个恒为 `true` 的字段。
 
 ### D4. 关键词检索使用 `ILIKE`，不引入 `pg_trgm`
 
@@ -53,10 +53,22 @@
 
 包 2 与包 3 都改 `module.post`，因此约定：包 2 独占写链路（创建/编辑/删除、媒体绑定、标签写入）与 `PostAccessPolicy` 实现；包 3 只拥有公开查询入口与只读查询实现，且**只调用** `PostAccessPolicy` 而不修改其判定逻辑。改动落在同一文件时，先在 Issue #22 下留言对齐。
 
+### D8. 详情聚合的 `currentUser` 必须包含 `mutualFollow`（2026-12-03 补充）
+
+详情页的关注按钮需要区分「已关注」与「互相关注」两种展示，因此 `currentUser` 除 `liked` / `collected` / `followingAuthor` / `myRating` 外，必须再下发 `mutualFollow`（作者是否也关注了当前访问者）。
+
+补充此决策的原因是前端接入时发现缺口：只下发 `followingAuthor` 只能判断单向关注，无法渲染「互相关注」态。**该字段由服务端计算下发，不让前端二次请求**——否则详情页要多打一次接口，并在两个响应之间出现状态不一致的窗口。
+
+同一条也确立了两个附带约定：
+
+- `isSelf`（看的是不是自己的作品）**不下发**，由前端比较 `author.userId` 与当前登录用户 ID 得出，避免同一事实在契约里存两份；
+- 互关关系的数据来源属于包 5 的社交域，包 3 不跨模块读 `user_follows` 表；若包 5 尚未提供公开门面，本切片需先等该门面，或临时以 `false` 占位并在响应中标注（与 D8 的字段一并跟进）。
+
 ## 后果
 
 - 包 2 建表时可直接按 [api-contract.md](../standards/api-contract.md) 的字段与 `docs/standards/database.md` 的索引约定设计 `posts` / `post_tags` / `media_assets` 结构，无需等待包 3 的实现代码。
 - 包 4 的批量互动状态查询（#21）合入后，详情聚合的 `currentUser` 字段才能填充真实值；在此之前按契约返回 `null`。
+- 包 5 需要提供查询「两用户是否互关」的公开门面，否则详情聚合无法填充 `mutualFollow`，关注按钮只能停留在单向状态。
 - 检索的排序稳定性需要显式 tie-breaker（`created_at DESC, post_id DESC`），否则同秒创建的作品在翻页时可能重复——这一点在实现切片中必须有测试覆盖。
 
 ## 落地时需同步的权威记录
@@ -67,3 +79,12 @@
 - 核对 [docs/ARCHITECTURE.md](../ARCHITECTURE.md) 中 `module.post` 的模块拓扑；
 - 若 `posts` 表索引与本 ADR 的检索策略不一致，同步 `docs/standards/database.md`；
 - 导出 `frontend/packages/shared/openapi.json` 并重新生成 Orval 客户端。
+
+**落地情况（2026-12-03）**：
+
+- 状态已转 `Accepted`；
+- `ARCHITECTURE.md` 已补 `module.post` / `module.media` 拓扑与「作品读取链路」小节；
+- `V003` 已含 `idx_posts_feed (status, visibility, created_at DESC, id DESC)` 与 6 个计数字段，与本文检索策略一致；
+- `openapi.json` 与 Orval 客户端已随 #63 / #64 重新生成并提交。
+- **D8 的 `mutualFollow` 已接入**：包 5 交付 `MutualFollowDirectory` 后，详情聚合填充该字段，
+  `FRIENDS` 作品对互关好友放开；互关判定统一走该门面，包 3 不跨模块读 `user_follows`。

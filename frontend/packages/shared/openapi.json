@@ -1,6 +1,179 @@
 {
   "components": {
     "schemas": {
+      "AdminRoleResp": {
+        "properties": {
+          "builtin": {
+            "description": "是否系统内置保护角色",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "角色唯一编码",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "角色描述",
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称",
+            "type": "string"
+          },
+          "permissionCodes": {
+            "description": "已绑定权限点编码列表（与 permissionIds 同序）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "permissionIds": {
+            "description": "已绑定权限点 UUID 列表",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roleId": {
+            "description": "角色主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "最后更新时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "builtin",
+          "code",
+          "createdAt",
+          "description",
+          "name",
+          "permissionCodes",
+          "permissionIds",
+          "roleId",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "AdminUserResp": {
+        "properties": {
+          "avatarUrl": {
+            "description": "头像地址",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "description": "邮箱",
+            "type": "string"
+          },
+          "nickname": {
+            "description": "昵称",
+            "type": "string"
+          },
+          "roles": {
+            "description": "已绑定角色列表",
+            "items": {
+              "$ref": "#/components/schemas/AdminUserRoleResp"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "账号状态",
+            "enum": [
+              "NORMAL",
+              "BANNED"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "最后更新时间（ISO-8601）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "description": "用户主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "username": {
+            "description": "用户名",
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "email",
+          "nickname",
+          "roles",
+          "status",
+          "updatedAt",
+          "userId",
+          "username"
+        ],
+        "type": "object"
+      },
+      "AdminUserRoleResp": {
+        "properties": {
+          "code": {
+            "description": "角色唯一编码",
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称",
+            "type": "string"
+          },
+          "roleId": {
+            "description": "角色主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "roleId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseAdminRoleResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AdminRoleResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseAuthUserResp": {
         "properties": {
           "code": {
@@ -82,6 +255,66 @@
         ],
         "type": "object"
       },
+      "ApiResponseListAdminRoleResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "description": "业务数据载荷",
+            "items": {
+              "$ref": "#/components/schemas/AdminRoleResp"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseListPermissionTreeNodeResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "description": "业务数据载荷",
+            "items": {
+              "$ref": "#/components/schemas/PermissionTreeNodeResp"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseLoginResp": {
         "properties": {
           "code": {
@@ -109,6 +342,168 @@
         ],
         "type": "object"
       },
+      "ApiResponseMediaUploadConfigResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaUploadConfigResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseMediaUploadResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MediaUploadResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePageResultAdminUserResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultAdminUserResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePageResultMyPostSummaryResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultMyPostSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePageResultPostSummaryResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultPostSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePageResultSensitiveWordResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultSensitiveWordResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePageResultUserSummaryResp": {
         "properties": {
           "code": {
@@ -118,6 +513,168 @@
           },
           "data": {
             "$ref": "#/components/schemas/PageResultUserSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePostDetailResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostDetailResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePostEditResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostEditResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePostResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseResetPasswordResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ResetPasswordResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseSensitiveWordCheckResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SensitiveWordCheckResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseSensitiveWordResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SensitiveWordResp",
             "description": "业务数据载荷"
           },
           "message": {
@@ -300,6 +857,128 @@
         ],
         "type": "object"
       },
+      "ContentTypeStatResp": {
+        "properties": {
+          "contentType": {
+            "description": "内容形态（TEXT / IMAGE / VIDEO）",
+            "type": "string"
+          },
+          "count": {
+            "description": "该形态已发布作品数量",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contentType",
+          "count"
+        ],
+        "type": "object"
+      },
+      "CreatePostReq": {
+        "properties": {
+          "assetIds": {
+            "description": "已上传素材 ID 列表，顺序即展示顺序；为空表示纯文本作品",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "description": "作品正文",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tagNames": {
+            "description": "标签列表，例如 [\"Java\", \"后端\"]",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "作品标题",
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          },
+          "visibility": {
+            "description": "可见性，缺省 PUBLIC",
+            "enum": [
+              "PUBLIC",
+              "FRIENDS",
+              "PRIVATE"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "content",
+          "title"
+        ],
+        "type": "object"
+      },
+      "CreateRoleReq": {
+        "properties": {
+          "code": {
+            "description": "角色唯一编码（自动去除首尾空白）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          },
+          "description": {
+            "description": "角色描述（可选，缺省或 null 归一化为空字符串）",
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称（自动去除首尾空白）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateSensitiveWordReq": {
+        "properties": {
+          "category": {
+            "description": "词条分类（缺省为 GENERAL）",
+            "maxLength": 32,
+            "minLength": 0,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用（缺省为 true）",
+            "type": "boolean"
+          },
+          "level": {
+            "description": "敏感词级别：HIGH 高危硬拦截 / NORMAL 一般敏感词",
+            "enum": [
+              "HIGH",
+              "NORMAL"
+            ],
+            "type": "string"
+          },
+          "word": {
+            "description": "敏感词文本（服务端自动去首尾空白并转小写归一化）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "word"
+        ],
+        "type": "object"
+      },
       "DailyStatResp": {
         "properties": {
           "date": {
@@ -402,6 +1081,307 @@
         ],
         "type": "object"
       },
+      "MediaUploadConfigResp": {
+        "properties": {
+          "allowedImageTypes": {
+            "description": "允许的图片 MIME 类型",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowedVideoTypes": {
+            "description": "允许的视频 MIME 类型",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maxImageBytes": {
+            "description": "单张图片字节上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxImagesPerPost": {
+            "description": "单篇作品图片数量上限",
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxVideoBytes": {
+            "description": "单个视频字节上限",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maxVideoDurationSeconds": {
+            "description": "视频时长上限（秒）",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "allowedImageTypes",
+          "allowedVideoTypes",
+          "maxImageBytes",
+          "maxImagesPerPost",
+          "maxVideoBytes",
+          "maxVideoDurationSeconds"
+        ],
+        "type": "object"
+      },
+      "MediaUploadResp": {
+        "properties": {
+          "assetId": {
+            "description": "媒体素材 ID，发布作品时通过 assetIds 绑定",
+            "format": "uuid",
+            "type": "string"
+          },
+          "coverUrl": {
+            "description": "视频封面相对路径；未抽帧时为 null",
+            "type": "string"
+          },
+          "durationSeconds": {
+            "description": "视频时长（秒）；未探测时为 null",
+            "format": "double",
+            "type": "number"
+          },
+          "height": {
+            "description": "原图高度；视频或解码失败时为 null",
+            "format": "int32",
+            "type": "integer"
+          },
+          "mediaType": {
+            "description": "媒体类型：IMAGE / VIDEO",
+            "type": "string"
+          },
+          "playMode": {
+            "description": "播放模式：IMAGE / RANGE / HLS",
+            "type": "string"
+          },
+          "rawUrl": {
+            "description": "原始文件相对路径",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "文件字节数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "thumbUrl": {
+            "description": "缩略图相对路径；未生成时为 null",
+            "type": "string"
+          },
+          "width": {
+            "description": "原图宽度；视频或解码失败时为 null",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assetId",
+          "mediaType",
+          "playMode",
+          "rawUrl",
+          "sizeBytes"
+        ],
+        "type": "object"
+      },
+      "MyPostSummaryResp": {
+        "description": "我的作品条目",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/PostAuthorResp"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PostStatsResp"
+          },
+          "status": {
+            "description": "PUBLISHED / TAKEDOWN",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PostTagResp"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visibility": {
+            "description": "PUBLIC / FRIENDS / PRIVATE",
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "contentType",
+          "createdAt",
+          "postId",
+          "stats",
+          "status",
+          "tags",
+          "title",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "PageResultAdminUserResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminUserResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PageResultMyPostSummaryResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyPostSummaryResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PageResultPostSummaryResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PostSummaryResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PageResultSensitiveWordResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SensitiveWordResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
       "PageResultUserSummaryResp": {
         "properties": {
           "cursor": {
@@ -438,6 +1418,369 @@
         ],
         "type": "object"
       },
+      "PermissionTreeNodeResp": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionTreeNodeResp"
+            },
+            "type": "array"
+          },
+          "code": {
+            "description": "PermissionCode 唯一编码",
+            "type": "string"
+          },
+          "name": {
+            "description": "权限点展示名称",
+            "type": "string"
+          },
+          "permissionId": {
+            "description": "权限点主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "同级排序号",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "children",
+          "code",
+          "name",
+          "permissionId",
+          "sortOrder"
+        ],
+        "type": "object"
+      },
+      "PostAuthorResp": {
+        "description": "作品作者摘要",
+        "properties": {
+          "avatarUrl": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nickname",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "PostDetailResp": {
+        "description": "作品详情",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/PostAuthorResp"
+          },
+          "content": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "currentUser": {
+            "$ref": "#/components/schemas/PostViewerStateResp",
+            "description": "当前访问者互动状态；游客或依赖未接入时为 null"
+          },
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/PostMediaResp"
+            },
+            "type": "array"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/PostRatingResp"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PostStatsResp"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PostTagResp"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "content",
+          "contentType",
+          "createdAt",
+          "media",
+          "postId",
+          "rating",
+          "stats",
+          "tags",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PostEditResp": {
+        "properties": {
+          "assetIds": {
+            "description": "已绑定素材 ID 列表（按展示顺序）",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "description": "作品正文",
+            "type": "string"
+          },
+          "media": {
+            "description": "已绑定素材明细（与 assetIds 同序，供编辑页回显缩略图）",
+            "items": {
+              "$ref": "#/components/schemas/PostMediaResp"
+            },
+            "type": "array"
+          },
+          "postId": {
+            "description": "作品 ID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "tagNames": {
+            "description": "标签名列表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "作品标题",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "可见性",
+            "enum": [
+              "PUBLIC",
+              "FRIENDS",
+              "PRIVATE"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "assetIds",
+          "content",
+          "media",
+          "postId",
+          "tagNames",
+          "title",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "PostMediaResp": {
+        "description": "作品媒体项",
+        "properties": {
+          "assetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "durationSeconds": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "height": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "hlsUrl": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "playMode": {
+            "type": "string"
+          },
+          "rawUrl": {
+            "type": "string"
+          },
+          "width": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assetId",
+          "mediaType",
+          "playMode",
+          "rawUrl"
+        ],
+        "type": "object"
+      },
+      "PostRatingResp": {
+        "description": "评分汇总",
+        "properties": {
+          "avg": {
+            "type": "number"
+          },
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "avg",
+          "count"
+        ],
+        "type": "object"
+      },
+      "PostResp": {
+        "properties": {
+          "postId": {
+            "description": "新作品 ID",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId"
+        ],
+        "type": "object"
+      },
+      "PostStatsResp": {
+        "description": "作品互动统计",
+        "properties": {
+          "collectCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "commentCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "likeCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "ratingAvg": {
+            "type": "number"
+          },
+          "ratingCount": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collectCount",
+          "commentCount",
+          "likeCount",
+          "ratingAvg",
+          "ratingCount"
+        ],
+        "type": "object"
+      },
+      "PostSummaryResp": {
+        "description": "作品列表项",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/PostAuthorResp"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "coverUrl": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PostStatsResp"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PostTagResp"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "contentType",
+          "createdAt",
+          "postId",
+          "stats",
+          "tags",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PostTagResp": {
+        "description": "作品标签",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tagId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tagId"
+        ],
+        "type": "object"
+      },
+      "PostViewerStateResp": {
+        "description": "当前访问者的互动状态（本周未接入，登录用户也为 null）",
+        "properties": {
+          "collected": {
+            "type": "boolean"
+          },
+          "followingAuthor": {
+            "type": "boolean"
+          },
+          "liked": {
+            "type": "boolean"
+          },
+          "mutualFollow": {
+            "type": "boolean"
+          },
+          "myRating": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "RegisterReq": {
         "properties": {
           "email": {
@@ -472,12 +1815,175 @@
         ],
         "type": "object"
       },
+      "ReplaceRolePermissionsReq": {
+        "properties": {
+          "permissionIds": {
+            "description": "全量覆盖的权限点 UUID 列表（可为空数组）",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "permissionIds"
+        ],
+        "type": "object"
+      },
+      "ReplaceUserRolesReq": {
+        "properties": {
+          "roleIds": {
+            "description": "全量覆盖的角色 UUID 列表（可为空数组）",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "roleIds"
+        ],
+        "type": "object"
+      },
+      "ResetPasswordResp": {
+        "properties": {
+          "temporaryPassword": {
+            "description": "一次性 12 位随机临时密码（包含大写字母、小写字母与数字，仅本次响应返回）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "temporaryPassword"
+        ],
+        "type": "object"
+      },
+      "SensitiveWordCheckReq": {
+        "properties": {
+          "text": {
+            "description": "待检测文本",
+            "maxLength": 5000,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "SensitiveWordCheckResp": {
+        "properties": {
+          "highestLevel": {
+            "description": "命中的最高处置级别，未命中时为 null",
+            "enum": [
+              "HIGH",
+              "NORMAL"
+            ],
+            "type": "string"
+          },
+          "hit": {
+            "description": "是否命中敏感词",
+            "type": "boolean"
+          },
+          "matches": {
+            "description": "命中的词条明细",
+            "items": {
+              "$ref": "#/components/schemas/SensitiveWordHitResp"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "hit",
+          "matches"
+        ],
+        "type": "object"
+      },
+      "SensitiveWordHitResp": {
+        "properties": {
+          "level": {
+            "description": "词条级别",
+            "enum": [
+              "HIGH",
+              "NORMAL"
+            ],
+            "type": "string"
+          },
+          "word": {
+            "description": "命中的敏感词",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "word"
+        ],
+        "type": "object"
+      },
+      "SensitiveWordResp": {
+        "properties": {
+          "category": {
+            "description": "词条分类",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "type": "boolean"
+          },
+          "level": {
+            "description": "处置级别：HIGH / NORMAL",
+            "enum": [
+              "HIGH",
+              "NORMAL"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "word": {
+            "description": "归一化后的敏感词文本",
+            "type": "string"
+          },
+          "wordId": {
+            "description": "敏感词主键 UUID",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "createdAt",
+          "enabled",
+          "level",
+          "updatedAt",
+          "word",
+          "wordId"
+        ],
+        "type": "object"
+      },
       "StatOverviewResp": {
         "properties": {
           "asOfDate": {
             "description": "统计基准日期（Asia/Shanghai，格式 YYYY-MM-DD）",
             "format": "date",
             "type": "string"
+          },
+          "contentTypeDistribution": {
+            "description": "内容类型占比分布（固定按 TEXT / IMAGE / VIDEO 补 0 返回）",
+            "items": {
+              "$ref": "#/components/schemas/ContentTypeStatResp"
+            },
+            "type": "array"
           },
           "dailyTrends": {
             "description": "近 7 日每日注册与活跃趋势（按日期升序，缺失日补 0）",
@@ -496,6 +2002,25 @@
             "format": "int64",
             "type": "integer"
           },
+          "topRatedPosts": {
+            "description": "高分作品排行（按均分、评分数、点赞数倒序，仅含已发布且有评分的作品）",
+            "items": {
+              "$ref": "#/components/schemas/TopRatedPostStatResp"
+            },
+            "type": "array"
+          },
+          "topTags": {
+            "description": "热门标签 Top 10 分布（按关联已发布作品数倒序）",
+            "items": {
+              "$ref": "#/components/schemas/TagStatResp"
+            },
+            "type": "array"
+          },
+          "totalPosts": {
+            "description": "累计已发布作品总数（不含已下架与已删除作品）",
+            "format": "int64",
+            "type": "integer"
+          },
           "totalUsers": {
             "description": "累计有效用户总数（不含已软删用户）",
             "format": "int64",
@@ -504,10 +2029,218 @@
         },
         "required": [
           "asOfDate",
+          "contentTypeDistribution",
           "dailyTrends",
           "todayDau",
           "todayNewUsers",
+          "topRatedPosts",
+          "topTags",
+          "totalPosts",
           "totalUsers"
+        ],
+        "type": "object"
+      },
+      "TagStatResp": {
+        "properties": {
+          "name": {
+            "description": "归一化标签名称",
+            "type": "string"
+          },
+          "postCount": {
+            "description": "关联的已发布作品数量",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tagId": {
+            "description": "标签 ID",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "postCount",
+          "tagId"
+        ],
+        "type": "object"
+      },
+      "TopRatedPostStatResp": {
+        "properties": {
+          "authorNickname": {
+            "description": "作者昵称",
+            "type": "string"
+          },
+          "contentType": {
+            "description": "内容形态（TEXT / IMAGE / VIDEO）",
+            "type": "string"
+          },
+          "likeCount": {
+            "description": "累计点赞数",
+            "format": "int32",
+            "type": "integer"
+          },
+          "postId": {
+            "description": "作品 ID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "ratingAvg": {
+            "description": "平均评分（0.00 - 5.00）",
+            "type": "number"
+          },
+          "ratingCount": {
+            "description": "参与评分人数",
+            "format": "int32",
+            "type": "integer"
+          },
+          "title": {
+            "description": "作品标题",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorNickname",
+          "contentType",
+          "likeCount",
+          "postId",
+          "ratingAvg",
+          "ratingCount",
+          "title"
+        ],
+        "type": "object"
+      },
+      "UpdatePostReq": {
+        "properties": {
+          "assetIds": {
+            "description": "已上传素材 ID 列表，顺序即展示顺序；为空表示改为纯文本作品",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "description": "作品正文",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tagNames": {
+            "description": "标签列表，整体替换原标签",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "作品标题",
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          },
+          "visibility": {
+            "description": "可见性，缺省 PUBLIC",
+            "enum": [
+              "PUBLIC",
+              "FRIENDS",
+              "PRIVATE"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "content",
+          "title"
+        ],
+        "type": "object"
+      },
+      "UpdateProfileReq": {
+        "description": "修改个人资料请求",
+        "properties": {
+          "bio": {
+            "description": "个人简介（可空）",
+            "maxLength": 200,
+            "minLength": 0,
+            "type": "string"
+          },
+          "nickname": {
+            "description": "昵称",
+            "maxLength": 20,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "nickname"
+        ],
+        "type": "object"
+      },
+      "UpdateRoleReq": {
+        "properties": {
+          "description": {
+            "description": "角色描述（可选，缺省或 null 清空为空字符串）",
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          },
+          "name": {
+            "description": "角色名称（自动去除首尾空白）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "UpdateSensitiveWordReq": {
+        "properties": {
+          "category": {
+            "description": "词条分类（缺省为 GENERAL）",
+            "maxLength": 32,
+            "minLength": 0,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "type": "boolean"
+          },
+          "level": {
+            "description": "敏感词级别：HIGH / NORMAL",
+            "enum": [
+              "HIGH",
+              "NORMAL"
+            ],
+            "type": "string"
+          },
+          "word": {
+            "description": "敏感词文本（服务端自动去首尾空白并转小写归一化）",
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "level",
+          "word"
+        ],
+        "type": "object"
+      },
+      "UpdateUserStatusReq": {
+        "properties": {
+          "status": {
+            "description": "目标账号状态（NORMAL / BANNED）",
+            "enum": [
+              "NORMAL",
+              "BANNED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -617,6 +2350,452 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/permissions/tree": {
+      "get": {
+        "operationId": "permissionTree",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseListPermissionTreeNodeResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询管理后台完整权限树",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
+    "/api/v1/admin/roles": {
+      "get": {
+        "operationId": "listRoles",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseListAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询管理后台角色列表及已绑定权限",
+        "tags": [
+          "admin-rbac"
+        ]
+      },
+      "post": {
+        "operationId": "createRole",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "创建自定义角色",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
+    "/api/v1/admin/roles/{roleId}": {
+      "delete": {
+        "operationId": "deleteRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roleId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除自定义角色",
+        "tags": [
+          "admin-rbac"
+        ]
+      },
+      "put": {
+        "operationId": "updateRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roleId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoleReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "编辑角色名称与描述",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
+    "/api/v1/admin/roles/{roleId}/permissions": {
+      "put": {
+        "operationId": "replaceRolePermissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roleId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceRolePermissionsReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAdminRoleResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "全量覆盖角色绑定的权限集合",
+        "tags": [
+          "admin-rbac"
+        ]
+      }
+    },
+    "/api/v1/admin/sensitive-words": {
+      "get": {
+        "operationId": "listSensitiveWords",
+        "parameters": [
+          {
+            "description": "按词条或分类模糊搜索",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "按敏感级别过滤：HIGH / NORMAL",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "enum": [
+                "HIGH",
+                "NORMAL"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "按启用状态过滤",
+            "in": "query",
+            "name": "enabled",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultSensitiveWordResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "分页查询敏感词库",
+        "tags": [
+          "moderation"
+        ]
+      },
+      "post": {
+        "operationId": "createSensitiveWord",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSensitiveWordReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseSensitiveWordResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "新增敏感词并热更新 DFA 词库",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
+    "/api/v1/admin/sensitive-words/check": {
+      "post": {
+        "operationId": "checkSensitiveText",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SensitiveWordCheckReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseSensitiveWordCheckResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "在线测试文本是否命中当前 DFA 敏感词库",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
+    "/api/v1/admin/sensitive-words/{wordId}": {
+      "delete": {
+        "operationId": "deleteSensitiveWord",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "wordId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "删除敏感词并热更新 DFA 词库",
+        "tags": [
+          "moderation"
+        ]
+      },
+      "put": {
+        "operationId": "updateSensitiveWord",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "wordId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSensitiveWordReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseSensitiveWordResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "更新敏感词并热更新 DFA 词库",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
     "/api/v1/admin/stats/overview": {
       "get": {
         "operationId": "statOverview",
@@ -637,9 +2816,247 @@
             "bearerAuth": []
           }
         ],
-        "summary": "查询管理后台核心统计指标与近 7 日活跃趋势",
+        "summary": "查询管理后台统计看板概览（核心指标、近 7 日趋势、热门标签、内容类型占比与高分作品榜）",
         "tags": [
           "stat"
+        ]
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "operationId": "listUsers",
+        "parameters": [
+          {
+            "description": "按用户名、邮箱或昵称模糊搜索",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "按账号状态过滤：NORMAL / BANNED",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "NORMAL",
+                "BANNED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultAdminUserResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "分页查询管理后台用户列表",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}": {
+      "delete": {
+        "operationId": "deleteUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "软删除用户账号并全端踢下线",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}/reset-password": {
+      "post": {
+        "operationId": "resetUserPassword",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseResetPasswordResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "重置用户密码并全端踢下线",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}/roles": {
+      "put": {
+        "operationId": "replaceUserRoles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceUserRolesReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "全量覆盖用户绑定的角色集合",
+        "tags": [
+          "admin-users"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{userId}/status": {
+      "put": {
+        "operationId": "updateUserStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserStatusReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "封禁或解封用户账号",
+        "tags": [
+          "admin-users"
         ]
       }
     },
@@ -762,6 +3179,42 @@
         ]
       }
     },
+    "/api/v1/auth/profile": {
+      "put": {
+        "operationId": "updateProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAuthUserResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "修改个人资料（昵称 / 简介）",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "operationId": "register",
@@ -793,6 +3246,337 @@
         ]
       }
     },
+    "/api/v1/media/upload": {
+      "post": {
+        "operationId": "upload",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseMediaUploadResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传图片或视频素材（先传后绑，返回 UNBOUND 素材 ID）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/posts": {
+      "post": {
+        "description": "作品形态由 assetIds 推导：为空为纯文本，全为图片为图文，单个视频为视频作品",
+        "operationId": "createPost",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePostReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发布作品（纯文本 / 1~9 图 / 单视频）",
+        "tags": [
+          "post"
+        ]
+      }
+    },
+    "/api/v1/posts/following": {
+      "get": {
+        "description": "只返回当前用户已关注作者的作品；互关作者的仅好友可见作品同样可见",
+        "operationId": "listFollowingFeed",
+        "parameters": [
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "关注流分页",
+        "tags": [
+          "post"
+        ]
+      }
+    },
+    "/api/v1/posts/mine": {
+      "get": {
+        "description": "含私密与已下架，排除已删除；需登录",
+        "operationId": "listMine",
+        "parameters": [
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultMyPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "我的作品分页",
+        "tags": [
+          "my-post"
+        ]
+      }
+    },
+    "/api/v1/posts/{postId}": {
+      "delete": {
+        "description": "仅作者可删除；只置 status=DELETED，保留可见性与媒体绑定，重复删除幂等",
+        "operationId": "deletePost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "逻辑删除作品",
+        "tags": [
+          "post"
+        ]
+      },
+      "put": {
+        "description": "仅作者可编辑；标签与素材集合整体替换，已删除作品按不存在返回 30001",
+        "operationId": "updatePost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePostReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "编辑作品",
+        "tags": [
+          "post"
+        ]
+      }
+    },
+    "/api/v1/posts/{postId}/edit": {
+      "get": {
+        "description": "仅作者可读，回显标题、正文、可见性、标签与按展示顺序排列的素材 ID",
+        "operationId": "getEditDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostEditResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取编辑草稿",
+        "tags": [
+          "post"
+        ]
+      }
+    },
+    "/api/v1/public/config/media": {
+      "get": {
+        "operationId": "uploadConfig",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseMediaUploadConfigResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取媒体上传限制（游客可读，供前端选文件前预检）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
     "/api/v1/public/health": {
       "get": {
         "operationId": "health",
@@ -811,6 +3595,313 @@
         "summary": "健康检查",
         "tags": [
           "public-health"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/cover": {
+      "get": {
+        "operationId": "cover",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取视频封面（未抽帧时 404）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/raw": {
+      "get": {
+        "operationId": "raw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取原始字节流（图片/视频，支持 HTTP Range 206）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/public/media/{assetId}/thumb": {
+      "get": {
+        "operationId": "thumb",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "读取图片缩略图",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/public/posts": {
+      "get": {
+        "description": "公开可见的作品分页；游客也可访问",
+        "operationId": "listFeed",
+        "parameters": [
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "只看该作者的作品（个人主页作品区）",
+            "in": "query",
+            "name": "authorId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "发现流分页",
+        "tags": [
+          "public-post"
+        ]
+      }
+    },
+    "/api/v1/public/posts/search": {
+      "get": {
+        "description": "关键词 / 多标签 AND / 发布日期区间 / 内容形态；至少一个筛选条件",
+        "operationId": "search",
+        "parameters": [
+          {
+            "description": "关键词，匹配标题与正文（ILIKE）",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "标签 ID，可重复传；语义为 AND",
+            "in": "query",
+            "name": "tagIds",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "发布日起点，含当日",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "发布日终点，含当日",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "内容形态：TEXT / IMAGE / VIDEO",
+            "in": "query",
+            "name": "contentType",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，超过上限时静默钳位",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "排序档位：LATEST / HOT / TOP_RATED / RECOMMEND",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "多维检索",
+        "tags": [
+          "public-post"
+        ]
+      }
+    },
+    "/api/v1/public/posts/{postId}": {
+      "get": {
+        "description": "不存在与无权查看统一返回 404 / 30001",
+        "operationId": "getDetail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePostDetailResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "作品详情",
+        "tags": [
+          "public-post"
         ]
       }
     },
@@ -1021,12 +4112,44 @@
   },
   "tags": [
     {
+      "description": "管理后台角色与权限树",
+      "name": "admin-rbac"
+    },
+    {
+      "description": "管理后台用户管理",
+      "name": "admin-users"
+    },
+    {
       "description": "前台认证与会话管理",
       "name": "auth"
     },
     {
+      "description": "媒体上传与读取",
+      "name": "media"
+    },
+    {
+      "description": "媒体上传、读取与播放",
+      "name": "media"
+    },
+    {
+      "description": "敏感词库与内容审核",
+      "name": "moderation"
+    },
+    {
+      "description": "我的作品",
+      "name": "my-post"
+    },
+    {
+      "description": "作品发布、编辑与关注流",
+      "name": "post"
+    },
+    {
       "description": "公开健康检查",
       "name": "public-health"
+    },
+    {
+      "description": "作品公开读取",
+      "name": "public-post"
     },
     {
       "description": "社交关注关系与用户主页",

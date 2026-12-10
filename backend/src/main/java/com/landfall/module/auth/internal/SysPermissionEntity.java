@@ -17,6 +17,16 @@ class SysPermissionEntity {
     private Integer sortOrder;
     private Instant createdAt;
 
+    SysPermissionEntity() {}
+
+    SysPermissionEntity(UUID id, UUID parentId, String code, String name, Integer sortOrder) {
+        this.id = id;
+        this.parentId = parentId;
+        this.code = code;
+        this.name = name;
+        this.sortOrder = sortOrder;
+    }
+
     UUID getId() {
         return id;
     }

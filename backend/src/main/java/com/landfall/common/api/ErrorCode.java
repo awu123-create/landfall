@@ -24,16 +24,45 @@ public enum ErrorCode {
     EMAIL_ALREADY_EXISTS(20102, HttpStatus.BAD_REQUEST, "邮箱已被注册"),
     INVALID_CREDENTIALS(20103, HttpStatus.BAD_REQUEST, "账号或密码错误"),
     INVALID_OLD_PASSWORD(20104, HttpStatus.BAD_REQUEST, "原密码错误"),
+    ADMIN_SELF_OPERATION_FORBIDDEN(20105, HttpStatus.BAD_REQUEST, "不能对当前登录管理员账号自身执行该操作"),
 
     // 包 2 媒体上传专用错误码 (301xx)
     FILE_EMPTY(30101, HttpStatus.BAD_REQUEST, "上传的文件不能为空"),
     FILE_TOO_LARGE(30102, HttpStatus.BAD_REQUEST, "文件大小超出限制"),
     INVALID_FILE_EXTENSION(30103, HttpStatus.BAD_REQUEST, "不支持的文件扩展名"),
     INVALID_FILE_HEADER(30104, HttpStatus.BAD_REQUEST, "文件内容与扩展名不符（魔数校验失败）"),
+    MEDIA_ASSET_NOT_FOUND(30105, HttpStatus.NOT_FOUND, "媒体素材不存在"),
+    MEDIA_ASSET_NOT_OWNED(30106, HttpStatus.FORBIDDEN, "素材不属于当前用户"),
+    MEDIA_ASSET_ALREADY_BOUND(30107, HttpStatus.BAD_REQUEST, "素材已绑定其他作品"),
+    MEDIA_COUNT_INVALID(30108, HttpStatus.BAD_REQUEST, "素材数量不合法"),
+    MEDIA_TYPE_MISMATCH(30109, HttpStatus.BAD_REQUEST, "图文与视频不能混排"),
+    RANGE_NOT_SATISFIABLE(30110, HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "请求的字节区间不可满足"),
+    MEDIA_DERIVED_NOT_FOUND(30111, HttpStatus.NOT_FOUND, "媒体派生文件不存在（缩略图或封面）"),
+
+    // 包 2 标签写入限制 (302xx)
+    TAG_COUNT_EXCEEDED(30201, HttpStatus.BAD_REQUEST, "标签数量超过上限"),
+    TAG_TOO_LONG(30202, HttpStatus.BAD_REQUEST, "单个标签长度超过上限"),
+    TAG_NOT_FOUND(30203, HttpStatus.NOT_FOUND, "标签不存在"),
+    TAG_NAME_DUPLICATED(30204, HttpStatus.BAD_REQUEST, "标签名已存在"),
+
+    // 包 3 作品读取与包 7 同步敏感词拦截 (300xx)
+    POST_NOT_FOUND(30001, HttpStatus.NOT_FOUND, "作品不存在或无权查看"),
+    SENSITIVE_WORD_DETECTED(30004, HttpStatus.BAD_REQUEST, "内容包含敏感词"),
 
     // 包 5 社交与关注 (500xx)
     CANNOT_FOLLOW_SELF(50001, HttpStatus.BAD_REQUEST, "不能关注自己"),
-    USER_NOT_FOUND(50002, HttpStatus.NOT_FOUND, "目标用户不存在");
+    USER_NOT_FOUND(50002, HttpStatus.NOT_FOUND, "目标用户不存在"),
+
+    // 包 1 后台 RBAC 角色与权限树 (700xx)
+    BUILTIN_ROLE_DELETE_FORBIDDEN(70001, HttpStatus.BAD_REQUEST, "内置角色不可删除"),
+    ROLE_NOT_FOUND(70002, HttpStatus.NOT_FOUND, "角色不存在"),
+    ROLE_CODE_ALREADY_EXISTS(70003, HttpStatus.BAD_REQUEST, "角色编码已存在"),
+    INVALID_PERMISSION_IDS(70004, HttpStatus.BAD_REQUEST, "存在无效的权限点"),
+    ADMIN_CORE_PERMISSION_REQUIRED(70005, HttpStatus.BAD_REQUEST, "超级管理员不可移除核心后台权限"),
+
+    // 包 7 敏感词库与内容审核治理 (701xx)
+    SENSITIVE_WORD_ALREADY_EXISTS(70101, HttpStatus.BAD_REQUEST, "敏感词已存在"),
+    SENSITIVE_WORD_NOT_FOUND(70102, HttpStatus.NOT_FOUND, "敏感词不存在");
 
     private final int code;
     private final HttpStatus httpStatus;

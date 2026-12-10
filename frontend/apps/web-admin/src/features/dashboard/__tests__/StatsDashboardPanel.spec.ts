@@ -2,14 +2,14 @@ import { AUTH_ERROR_CODES, ApiError, type StatOverviewResp } from "@landfall/sha
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { fireEvent, render, waitFor } from "@testing-library/vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { TrendChartInstance } from "../echarts-runtime";
+import type { DashboardChartInstance } from "../echarts-runtime";
 import StatsDashboardPanel from "../StatsDashboardPanel.vue";
 
 const statOverviewMock = vi.fn<() => Promise<StatOverviewResp>>();
 const chartSetOptionMock = vi.fn();
 const chartResizeMock = vi.fn();
 const chartDisposeMock = vi.fn();
-const createTrendChartMock = vi.fn<(container: HTMLElement) => TrendChartInstance>(() => ({
+const createDashboardChartMock = vi.fn<(container: HTMLElement) => DashboardChartInstance>(() => ({
   setOption: chartSetOptionMock,
   resize: chartResizeMock,
   dispose: chartDisposeMock,
@@ -24,7 +24,7 @@ vi.mock("@landfall/shared", async (importOriginal) => {
 });
 
 vi.mock("../echarts-runtime", () => ({
-  createTrendChart: (container: HTMLElement) => createTrendChartMock(container),
+  createDashboardChart: (container: HTMLElement) => createDashboardChartMock(container),
 }));
 
 function createOverview(overrides: Partial<StatOverviewResp> = {}): StatOverviewResp {
@@ -41,6 +41,27 @@ function createOverview(overrides: Partial<StatOverviewResp> = {}): StatOverview
       { date: "2026-11-30", newUsers: 0, dau: 7 },
       { date: "2026-12-01", newUsers: 2, dau: 9 },
       { date: "2026-12-02", newUsers: 3, dau: 11 },
+    ],
+    totalPosts: 16,
+    topTags: [
+      { tagId: "01960000-0000-7000-8000-000000000001", name: "摄影", postCount: 9 },
+      { tagId: "01960000-0000-7000-8000-000000000002", name: "海岛", postCount: 5 },
+    ],
+    contentTypeDistribution: [
+      { contentType: "TEXT", count: 5 },
+      { contentType: "IMAGE", count: 8 },
+      { contentType: "VIDEO", count: 3 },
+    ],
+    topRatedPosts: [
+      {
+        postId: "01960000-0000-7000-8000-000000000011",
+        title: "礁石星轨延时",
+        authorNickname: "观星者",
+        contentType: "VIDEO",
+        ratingAvg: 4.92,
+        ratingCount: 12,
+        likeCount: 41,
+      },
     ],
     ...overrides,
   };
@@ -67,33 +88,73 @@ describe("StatsDashboardPanel", () => {
     chartSetOptionMock.mockReset();
     chartResizeMock.mockReset();
     chartDisposeMock.mockReset();
-    createTrendChartMock.mockClear();
+    createDashboardChartMock.mockClear();
   });
 
-  it("renders KPI cards, initializes ECharts trend chart, refreshes live counts, and disposes on unmount", async () => {
+  it("renders four KPI cards, initializes all four ECharts views, refreshes live counts, and disposes on unmount", async () => {
     statOverviewMock
       .mockResolvedValueOnce(createOverview())
-      .mockResolvedValueOnce(createOverview({ totalUsers: 29, todayNewUsers: 4, todayDau: 12 }));
+      .mockResolvedValueOnce(
+        createOverview({ totalUsers: 29, todayNewUsers: 4, todayDau: 12, totalPosts: 19 }),
+      );
 
     const { findByText, getByRole, unmount } = renderPanel();
 
     expect(await findByText("28")).toBeTruthy();
+    expect(await findByText("16")).toBeTruthy();
     expect(await findByText("截至 2026-12-02")).toBeTruthy();
     expect(await findByText("7 日新增 9 人")).toBeTruthy();
     expect(await findByText("峰值 DAU 11 人")).toBeTruthy();
+    expect(await findByText("主力形态：多图图文")).toBeTruthy();
+    expect(await findByText("礁石星轨延时")).toBeTruthy();
+    expect(await findByText("4.92")).toBeTruthy();
+
     expect(getByRole("img", { name: "近 7 日新增注册与日活趋势图" })).toBeTruthy();
+    expect(getByRole("img", { name: "内容类型占比饼图" })).toBeTruthy();
+    expect(getByRole("img", { name: "热门标签分布条形图" })).toBeTruthy();
+    expect(getByRole("img", { name: "高分作品评分排行图" })).toBeTruthy();
     expect(getByRole("table", { name: "近 7 日活跃统计明细" })).toBeTruthy();
+    expect(getByRole("table", { name: "高分作品排行榜" })).toBeTruthy();
 
     await waitFor(() => {
-      expect(createTrendChartMock).toHaveBeenCalledTimes(1);
-      expect(chartSetOptionMock).toHaveBeenCalledTimes(1);
+      expect(createDashboardChartMock).toHaveBeenCalledTimes(4);
+      expect(chartSetOptionMock).toHaveBeenCalledTimes(4);
     });
 
     await fireEvent.click(getByRole("button", { name: "刷新活跃统计数据" }));
 
     expect(await findByText("29")).toBeTruthy();
+    expect(await findByText("19")).toBeTruthy();
     await waitFor(() => {
-      expect(chartSetOptionMock).toHaveBeenCalledTimes(2);
+      expect(chartSetOptionMock).toHaveBeenCalledTimes(8);
+    });
+
+    unmount();
+    expect(chartDisposeMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("renders graceful empty states for content charts when no published posts or ratings exist", async () => {
+    statOverviewMock.mockResolvedValueOnce(
+      createOverview({
+        totalPosts: 0,
+        topTags: [],
+        contentTypeDistribution: [
+          { contentType: "TEXT", count: 0 },
+          { contentType: "IMAGE", count: 0 },
+          { contentType: "VIDEO", count: 0 },
+        ],
+        topRatedPosts: [],
+      }),
+    );
+
+    const { findByText, unmount } = renderPanel();
+
+    expect(await findByText("暂无已发布作品数据")).toBeTruthy();
+    expect(await findByText("暂无关联标签的已发布作品")).toBeTruthy();
+    expect(await findByText("暂无已评分的已发布作品")).toBeTruthy();
+
+    await waitFor(() => {
+      expect(createDashboardChartMock).toHaveBeenCalledTimes(1);
     });
 
     unmount();
@@ -117,7 +178,7 @@ describe("StatsDashboardPanel", () => {
     const alert = await findByRole("alert");
     expect(alert.textContent).toContain("无权查看活跃统计");
     expect(alert.textContent).toContain("trace-admin-403");
-    expect(createTrendChartMock).not.toHaveBeenCalled();
+    expect(createDashboardChartMock).not.toHaveBeenCalled();
 
     await fireEvent.click(getByRole("button", { name: "重新加载" }));
     expect(await findByText("30")).toBeTruthy();

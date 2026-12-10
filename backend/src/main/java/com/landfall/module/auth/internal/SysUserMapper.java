@@ -46,6 +46,44 @@ interface SysUserMapper extends BaseMapper<SysUserEntity> {
 
     @Select(
             """
+            SELECT COUNT(*)
+            FROM sys_user
+            WHERE deleted_at IS NULL
+              AND (#{keywordPattern}::text IS NULL
+                   OR username ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR email ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR nickname ILIKE #{keywordPattern} ESCAPE '\\')
+              AND (#{status}::text IS NULL OR status = #{status})
+            """)
+    long countActiveFiltered(@Param("keywordPattern") String keywordPattern, @Param("status") String status);
+
+    @Select(
+            """
+            SELECT id, username, email, nickname, avatar_url, status, created_at, updated_at
+            FROM sys_user
+            WHERE deleted_at IS NULL
+              AND (#{keywordPattern}::text IS NULL
+                   OR username ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR email ILIKE #{keywordPattern} ESCAPE '\\'
+                   OR nickname ILIKE #{keywordPattern} ESCAPE '\\')
+              AND (#{status}::text IS NULL OR status = #{status})
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<SysUserEntity> selectActiveFilteredPage(
+            @Param("keywordPattern") String keywordPattern,
+            @Param("status") String status,
+            @Param("limit") int limit,
+            @Param("offset") long offset);
+
+    @Select("SELECT id FROM sys_user WHERE id = #{id} AND deleted_at IS NULL FOR UPDATE")
+    UUID selectActiveIdForUpdate(@Param("id") UUID id);
+
+    @Select("SELECT status FROM sys_user WHERE id = #{id} AND deleted_at IS NULL FOR SHARE")
+    UserStatus selectActiveStatusForShare(@Param("id") UUID id);
+
+    @Select(
+            """
             SELECT stat_date, COUNT(*) AS count
             FROM (
                 SELECT (created_at AT TIME ZONE #{zoneId})::date AS stat_date

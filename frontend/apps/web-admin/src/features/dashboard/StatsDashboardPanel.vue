@@ -2,7 +2,11 @@
 import {
   Activity,
   AlertCircle,
+  Award,
   CalendarDays,
+  FileText,
+  Hash,
+  PieChart,
   RefreshCw,
   TrendingUp,
   UserPlus,
@@ -18,13 +22,18 @@ import {
   CardTitle,
   Skeleton,
 } from "@landfall/ui";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed } from "vue";
+import EChartCanvas from "./EChartCanvas.vue";
 import {
   buildActivityTrendChartOption,
+  buildContentTypePieOption,
+  buildTopRatedPostsChartOption,
+  buildTopTagsBarOption,
   describeOverviewError,
+  formatContentTypeLabel,
+  summarizeContentTypeDistribution,
   summarizeSevenDayWindow,
 } from "./chart-options";
-import { createTrendChart, type TrendChartInstance } from "./echarts-runtime";
 import { useStatOverviewQuery } from "./queries";
 
 const overviewQuery = useStatOverviewQuery();
@@ -35,6 +44,21 @@ const errorState = computed(() =>
 );
 const sevenDaySummary = computed(() =>
   overview.value ? summarizeSevenDayWindow(overview.value.dailyTrends) : null,
+);
+const contentTypeSummary = computed(() =>
+  overview.value ? summarizeContentTypeDistribution(overview.value.contentTypeDistribution) : null,
+);
+const activityTrendOption = computed(() =>
+  overview.value ? buildActivityTrendChartOption(overview.value.dailyTrends) : null,
+);
+const contentTypePieOption = computed(() =>
+  overview.value ? buildContentTypePieOption(overview.value.contentTypeDistribution) : null,
+);
+const topTagsBarOption = computed(() =>
+  overview.value ? buildTopTagsBarOption(overview.value.topTags) : null,
+);
+const topRatedPostsOption = computed(() =>
+  overview.value ? buildTopRatedPostsChartOption(overview.value.topRatedPosts) : null,
 );
 const updatedTimeLabel = computed(() => {
   const timestamp = overviewQuery.dataUpdatedAt.value;
@@ -49,44 +73,19 @@ const updatedTimeLabel = computed(() => {
   });
 });
 
-const chartContainer = ref<HTMLDivElement | null>(null);
-let chartInstance: TrendChartInstance | null = null;
-let resizeObserver: ResizeObserver | null = null;
-
-function disposeChart(): void {
-  resizeObserver?.disconnect();
-  resizeObserver = null;
-  chartInstance?.dispose();
-  chartInstance = null;
-}
-
-function syncChart(): void {
-  const el = chartContainer.value;
-  const data = overview.value;
-  if (!el || !data) {
-    disposeChart();
-    return;
-  }
-  if (!chartInstance) {
-    chartInstance = createTrendChart(el);
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => {
-        chartInstance?.resize();
-      });
-      resizeObserver.observe(el);
-    }
-  }
-  chartInstance.setOption(buildActivityTrendChartOption(data.dailyTrends), true);
-}
-
-watch([chartContainer, overview], () => syncChart(), { flush: "post", immediate: true });
-
-onBeforeUnmount(() => {
-  disposeChart();
-});
-
 function formatCount(value: number): string {
   return value.toLocaleString("zh-CN");
+}
+
+function formatShare(count: number, total: number): string {
+  if (total <= 0) {
+    return "0.0%";
+  }
+  return `${((count / total) * 100).toFixed(1)}%`;
+}
+
+function formatRating(value: number): string {
+  return value.toFixed(2);
 }
 
 function handleRefresh(): void {
@@ -131,8 +130,8 @@ function handleRefresh(): void {
     </header>
 
     <template v-if="overviewQuery.isPending.value">
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3" aria-label="指标加载中">
-        <Card v-for="index in 3" :key="index">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="指标加载中">
+        <Card v-for="index in 4" :key="index">
           <CardHeader class="space-y-2 pb-2">
             <Skeleton class="h-4 w-24" />
             <Skeleton class="h-9 w-28" />
@@ -152,6 +151,18 @@ function handleRefresh(): void {
           <Skeleton class="h-80 w-full" />
         </CardContent>
       </Card>
+
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card v-for="index in 2" :key="index">
+          <CardHeader class="space-y-2">
+            <Skeleton class="h-5 w-36" />
+            <Skeleton class="h-4 w-56" />
+          </CardHeader>
+          <CardContent>
+            <Skeleton class="h-72 w-full" />
+          </CardContent>
+        </Card>
+      </div>
     </template>
 
     <Card v-else-if="errorState" role="alert">
@@ -173,8 +184,8 @@ function handleRefresh(): void {
       </CardContent>
     </Card>
 
-    <template v-else-if="overview && sevenDaySummary">
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    <template v-else-if="overview && sevenDaySummary && contentTypeSummary">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle class="text-sm font-medium text-muted-foreground">总用户数</CardTitle>
@@ -217,6 +228,19 @@ function handleRefresh(): void {
             </p>
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle class="text-sm font-medium text-muted-foreground">有效作品总数</CardTitle>
+            <FileText class="size-4 text-muted-foreground" aria-hidden="true" />
+          </CardHeader>
+          <CardContent>
+            <p class="text-3xl font-bold tracking-tight tabular-nums text-foreground">
+              {{ formatCount(overview.totalPosts) }}
+            </p>
+            <p class="mt-1 text-xs text-muted-foreground">累计已发布作品（不含已下架与已删除）</p>
+          </CardContent>
+        </Card>
       </div>
 
       <Card>
@@ -240,11 +264,10 @@ function handleRefresh(): void {
           </div>
         </CardHeader>
         <CardContent class="space-y-5">
-          <div
-            ref="chartContainer"
-            class="h-80 w-full"
-            role="img"
-            aria-label="近 7 日新增注册与日活趋势图"
+          <EChartCanvas
+            v-if="activityTrendOption"
+            :option="activityTrendOption"
+            label="近 7 日新增注册与日活趋势图"
           />
 
           <div class="overflow-x-auto rounded-lg border border-border">
@@ -273,6 +296,155 @@ function handleRefresh(): void {
                 </tr>
               </tbody>
             </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <PieChart class="size-4 text-muted-foreground" aria-hidden="true" />
+                <CardTitle>内容类型占比</CardTitle>
+              </div>
+              <CardDescription>已发布作品按纯文本、多图图文与短视频形态的实时分布</CardDescription>
+            </div>
+            <Badge v-if="contentTypeSummary.dominantLabel" variant="outline">
+              主力形态：{{ contentTypeSummary.dominantLabel }}
+            </Badge>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <template v-if="contentTypeSummary.total > 0 && contentTypePieOption">
+              <EChartCanvas
+                :option="contentTypePieOption"
+                label="内容类型占比饼图"
+                height-class="h-72"
+              />
+              <div class="grid grid-cols-3 gap-2">
+                <div
+                  v-for="item in overview.contentTypeDistribution"
+                  :key="item.contentType"
+                  class="rounded-md border border-border bg-muted/30 px-3 py-2 text-center"
+                >
+                  <p class="text-xs text-muted-foreground">
+                    {{ formatContentTypeLabel(item.contentType) }}
+                  </p>
+                  <p class="mt-0.5 text-base font-semibold tabular-nums text-foreground">
+                    {{ formatCount(item.count) }}
+                  </p>
+                  <p class="text-xs tabular-nums text-muted-foreground">
+                    {{ formatShare(item.count, contentTypeSummary.total) }}
+                  </p>
+                </div>
+              </div>
+            </template>
+            <div
+              v-else
+              class="flex h-72 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
+            >
+              暂无已发布作品数据
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <Hash class="size-4 text-muted-foreground" aria-hidden="true" />
+                <CardTitle>热门标签分布</CardTitle>
+              </div>
+              <CardDescription>关联已发布作品数最多的 Top 10 标签排行</CardDescription>
+            </div>
+            <Badge variant="secondary">共 {{ overview.topTags.length }} 个热门标签</Badge>
+          </CardHeader>
+          <CardContent>
+            <EChartCanvas
+              v-if="overview.topTags.length > 0 && topTagsBarOption"
+              :option="topTagsBarOption"
+              label="热门标签分布条形图"
+              height-class="h-72"
+            />
+            <div
+              v-else
+              class="flex h-72 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
+            >
+              暂无关联标签的已发布作品
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <Award class="size-4 text-muted-foreground" aria-hidden="true" />
+              <CardTitle>高分作品榜</CardTitle>
+            </div>
+            <CardDescription>
+              按平均评分、评分人数与累计点赞数综合排序的已发布高口碑作品（仅含已有评分作品）
+            </CardDescription>
+          </div>
+          <Badge variant="outline">Top {{ overview.topRatedPosts.length }}</Badge>
+        </CardHeader>
+        <CardContent class="space-y-5">
+          <template v-if="overview.topRatedPosts.length > 0 && topRatedPostsOption">
+            <EChartCanvas
+              :option="topRatedPostsOption"
+              label="高分作品评分排行图"
+              height-class="h-72"
+            />
+
+            <div class="overflow-x-auto rounded-lg border border-border">
+              <table class="w-full text-left text-sm" aria-label="高分作品排行榜">
+                <thead class="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" class="px-4 py-2.5 font-medium">排名</th>
+                    <th scope="col" class="px-4 py-2.5 font-medium">作品标题</th>
+                    <th scope="col" class="px-4 py-2.5 font-medium">作者</th>
+                    <th scope="col" class="px-4 py-2.5 font-medium">形态</th>
+                    <th scope="col" class="px-4 py-2.5 text-right font-medium">平均评分</th>
+                    <th scope="col" class="px-4 py-2.5 text-right font-medium">评分数</th>
+                    <th scope="col" class="px-4 py-2.5 text-right font-medium">点赞数</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border">
+                  <tr v-for="(post, index) in overview.topRatedPosts" :key="post.postId">
+                    <td class="px-4 py-2 font-mono text-xs font-semibold text-muted-foreground">
+                      #{{ index + 1 }}
+                    </td>
+                    <td class="max-w-xs truncate px-4 py-2 font-medium text-foreground">
+                      {{ post.title }}
+                    </td>
+                    <td class="px-4 py-2 text-muted-foreground">
+                      {{ post.authorNickname }}
+                    </td>
+                    <td class="px-4 py-2">
+                      <Badge variant="secondary">
+                        {{ formatContentTypeLabel(post.contentType) }}
+                      </Badge>
+                    </td>
+                    <td class="px-4 py-2 text-right font-semibold tabular-nums text-foreground">
+                      {{ formatRating(post.ratingAvg) }}
+                    </td>
+                    <td class="px-4 py-2 text-right tabular-nums text-muted-foreground">
+                      {{ formatCount(post.ratingCount) }}
+                    </td>
+                    <td class="px-4 py-2 text-right tabular-nums text-muted-foreground">
+                      {{ formatCount(post.likeCount) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <div
+            v-else
+            class="flex h-48 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
+          >
+            暂无已评分的已发布作品
           </div>
         </CardContent>
       </Card>

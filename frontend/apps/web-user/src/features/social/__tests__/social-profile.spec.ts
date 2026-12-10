@@ -1,18 +1,32 @@
-import type { PageResultUserSummaryResp, UserProfileResp } from "@landfall/shared";
+import { ApiError } from "@landfall/shared";
+import type { AuthUserResp, PageResultUserSummaryResp, UserProfileResp } from "@landfall/shared";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { createPinia } from "pinia";
+import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
-import { FollowListPanel, ProfilePanel } from "../index";
+import { FollowButton, FollowListPanel, ProfilePanel } from "../index";
 
-const { profileMock, followersMock, followingMock, followMock, unfollowMock } = vi.hoisted(() => ({
+const {
+  profileMock,
+  followersMock,
+  followingMock,
+  followMock,
+  unfollowMock,
+  meMock,
+  listFeedMock,
+  updateProfileMock,
+} = vi.hoisted(() => ({
   profileMock: vi.fn(),
   followersMock: vi.fn(),
   followingMock: vi.fn(),
   followMock: vi.fn(),
   unfollowMock: vi.fn(),
+  meMock: vi.fn(),
+  listFeedMock: vi.fn(),
+  updateProfileMock: vi.fn(),
 }));
 
 vi.mock("@landfall/shared", async (importOriginal) => {
@@ -24,8 +38,29 @@ vi.mock("@landfall/shared", async (importOriginal) => {
     following: followingMock,
     follow: followMock,
     unfollow: unfollowMock,
+    me: meMock,
+    listFeed: listFeedMock,
+    updateProfile: updateProfileMock,
   };
 });
+
+function emptyFeedPage() {
+  return { items: [], page: 1, pageSize: 24, total: 0, hasMore: false };
+}
+
+function createAuthUser(overrides: Partial<AuthUserResp> = {}): AuthUserResp {
+  return {
+    userId: "u-1",
+    username: "viewer_1",
+    email: "viewer@landfall.dev",
+    nickname: "当前用户",
+    bio: "",
+    status: "NORMAL" as AuthUserResp["status"],
+    roles: ["ROLE_USER"],
+    permissions: [],
+    ...overrides,
+  };
+}
 
 function createProfile(overrides: Partial<UserProfileResp> = {}): UserProfileResp {
   return {
@@ -66,22 +101,39 @@ function createFollowList(): PageResultUserSummaryResp {
   };
 }
 
+function createTestRouter() {
+  const Stub = { template: "<div />" };
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/", component: Stub },
+      { path: "/u/:userId", component: Stub },
+      { path: "/u/:userId/followers", component: Stub },
+      { path: "/posts/:postId", component: Stub },
+      { path: "/my-posts", component: Stub },
+    ],
+  });
+}
+
 function renderView(component: Component, props: Record<string, unknown>) {
   const pinia = createPinia();
+  const router = createTestRouter();
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const rendered = render(component, {
     props,
-    global: { plugins: [pinia, [VueQueryPlugin, { queryClient }]] },
+    global: { plugins: [pinia, router, [VueQueryPlugin, { queryClient }]] },
   });
-  return { ...rendered, pinia, queryClient };
+  return { ...rendered, pinia, queryClient, router };
 }
 
 describe("social profile and follow interactions", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
+    listFeedMock.mockResolvedValue(emptyFeedPage());
+    profileMock.mockResolvedValue(createProfile());
   });
 
   afterEach(() => {
@@ -161,5 +213,130 @@ describe("social profile and follow interactions", () => {
     await fireEvent.click(getByRole("button", { name: "查看关注列表" }));
 
     expect(emitted().selectMode?.[0]).toEqual(["following"]);
+  });
+
+  it("renders the viewer's own row as a disabled 本人主页 button in the list", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    meMock.mockResolvedValueOnce(createAuthUser({ userId: "u-1" }));
+    followersMock.mockResolvedValueOnce({
+      items: [
+        { userId: "u-1", nickname: "当前用户", bio: "", following: false, mutualFollow: false },
+        { userId: "u-2", nickname: "阿岚", bio: "", following: true, mutualFollow: true },
+      ],
+      page: 1,
+      pageSize: 2,
+      total: 2,
+      hasMore: false,
+    });
+
+    const { findAllByRole } = renderView(FollowListPanel, {
+      userId: "target-1",
+      mode: "followers",
+      page: 1,
+    });
+
+    const [selfButton] = await findAllByRole("button", { name: "本人主页" });
+    expect(selfButton).toBeTruthy();
+    expect(selfButton?.hasAttribute("disabled")).toBe(true);
+
+    if (selfButton) {
+      await fireEvent.click(selfButton);
+    }
+    expect(followMock).not.toHaveBeenCalled();
+  });
+
+  it("exports FollowButton from the feature index for cross-feature use", async () => {
+    const { getByRole } = renderView(FollowButton, {
+      userId: "u-1",
+      isFollowing: false,
+      isMutualFollow: false,
+      isSelf: true,
+    });
+
+    const selfButton = await waitFor(() => getByRole("button", { name: "本人主页" }));
+    expect(selfButton.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("renders the author's works and the manage link on the viewer's own profile", async () => {
+    profileMock.mockResolvedValueOnce(createProfile({ self: true }));
+    listFeedMock.mockResolvedValueOnce({
+      items: [
+        {
+          postId: "p-1",
+          title: "海边的一天",
+          coverUrl: undefined,
+          contentType: "TEXT",
+          author: { userId: "u-1", nickname: "岛屿旅人", avatarUrl: undefined },
+          tags: [],
+          createdAt: "2026-12-03T00:00:00Z",
+          stats: {
+            likeCount: 0,
+            collectCount: 0,
+            commentCount: 0,
+            ratingCount: 0,
+            ratingAvg: 0,
+          },
+        },
+      ],
+      page: 1,
+      pageSize: 24,
+      total: 1,
+      hasMore: false,
+    });
+
+    const { findByText, getByRole } = renderView(ProfilePanel, { userId: "u-1" });
+
+    expect(await findByText("海边的一天")).toBeTruthy();
+    const manageLink = getByRole("link", { name: "管理我的作品" });
+    expect(manageLink.getAttribute("href")).toBe("/my-posts");
+    expect(listFeedMock).toHaveBeenCalledWith({ authorId: "u-1", page: 1, pageSize: 24 });
+  });
+
+  it("shows a retry button when the profile fails and refetches on click", async () => {
+    profileMock.mockRejectedValueOnce(
+      new ApiError({ code: 50002, message: "该用户不存在或已停用", httpStatus: 404 }),
+    );
+    profileMock.mockResolvedValueOnce(createProfile());
+
+    const { findByText, getByRole } = renderView(ProfilePanel, { userId: "u-1" });
+
+    expect(await findByText("该用户不存在或已停用")).toBeTruthy();
+    await fireEvent.click(getByRole("button", { name: "重新加载" }));
+
+    expect(await findByText("岛屿旅人")).toBeTruthy();
+    expect(profileMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the profile edit dialog and saves nickname and bio", async () => {
+    profileMock.mockResolvedValueOnce(createProfile({ self: true }));
+    updateProfileMock.mockResolvedValueOnce(createAuthUser({ nickname: "新昵称" }));
+
+    const { findByRole, getByLabelText, getByRole } = renderView(ProfilePanel, { userId: "u-1" });
+
+    await fireEvent.click(await findByRole("button", { name: "编辑资料" }));
+    const nicknameInput = await findByRole("textbox", { name: "昵称" });
+    await fireEvent.update(nicknameInput, "新昵称");
+    await fireEvent.click(getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(updateProfileMock).toHaveBeenCalledWith({ nickname: "新昵称", bio: "记录生活" });
+    });
+    expect(getByLabelText("个人简介")).toBeTruthy();
+  });
+
+  it("shows the sensitive word error when saving a rejected nickname", async () => {
+    profileMock.mockResolvedValueOnce(createProfile({ self: true }));
+    updateProfileMock.mockRejectedValueOnce(
+      new ApiError({ code: 30004, message: "内容包含敏感词：测试", httpStatus: 400 }),
+    );
+
+    const { findByRole, findByText } = renderView(ProfilePanel, { userId: "u-1" });
+
+    await fireEvent.click(await findByRole("button", { name: "编辑资料" }));
+    const nicknameInput = await findByRole("textbox", { name: "昵称" });
+    await fireEvent.update(nicknameInput, "含敏感词昵称");
+    await fireEvent.click(await findByRole("button", { name: "保存" }));
+
+    expect(await findByText(/内容包含敏感词/)).toBeTruthy();
   });
 });

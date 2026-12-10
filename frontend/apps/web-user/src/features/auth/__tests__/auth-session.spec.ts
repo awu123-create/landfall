@@ -1,23 +1,10 @@
-import { AUTH_ERROR_CODES, ApiError, type AuthUserResp } from "@landfall/shared";
+import { AUTH_ERROR_CODES, ApiError } from "@landfall/shared";
 import { QueryClient } from "@tanstack/vue-query";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { authKeys, handleUnauthorizedAuthError } from "../queries";
-
-function createUser(overrides: Partial<AuthUserResp> = {}): AuthUserResp {
-  return {
-    userId: "019ac0d6-d400-7000-8000-000000000011",
-    username: "session_user",
-    email: "session@landfall.local",
-    nickname: "见屿用户",
-    bio: "",
-    status: "NORMAL",
-    roles: ["ROLE_USER"],
-    permissions: [],
-    ...overrides,
-  };
-}
+import { createAuthUser } from "./fixtures";
 
 describe("auth session store and unauthorized handling", () => {
   beforeEach(() => {
@@ -62,7 +49,7 @@ describe("auth session store and unauthorized handling", () => {
     store.setToken("stale-token");
 
     const queryClient = new QueryClient();
-    queryClient.setQueryData(authKeys.me(), createUser());
+    queryClient.setQueryData(authKeys.me(), createAuthUser());
 
     handleUnauthorizedAuthError(
       new ApiError({
