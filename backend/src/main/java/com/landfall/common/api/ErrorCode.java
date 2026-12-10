@@ -31,6 +31,17 @@ public enum ErrorCode {
     FILE_TOO_LARGE(30102, HttpStatus.BAD_REQUEST, "文件大小超出限制"),
     INVALID_FILE_EXTENSION(30103, HttpStatus.BAD_REQUEST, "不支持的文件扩展名"),
     INVALID_FILE_HEADER(30104, HttpStatus.BAD_REQUEST, "文件内容与扩展名不符（魔数校验失败）"),
+    MEDIA_ASSET_NOT_FOUND(30105, HttpStatus.NOT_FOUND, "媒体素材不存在"),
+    MEDIA_ASSET_NOT_OWNED(30106, HttpStatus.FORBIDDEN, "素材不属于当前用户"),
+    MEDIA_ASSET_ALREADY_BOUND(30107, HttpStatus.BAD_REQUEST, "素材已绑定其他作品"),
+    MEDIA_COUNT_INVALID(30108, HttpStatus.BAD_REQUEST, "素材数量不合法"),
+    MEDIA_TYPE_MISMATCH(30109, HttpStatus.BAD_REQUEST, "图文与视频不能混排"),
+
+    // 包 2 标签写入限制 (302xx)
+    TAG_COUNT_EXCEEDED(30201, HttpStatus.BAD_REQUEST, "标签数量超过上限"),
+    TAG_TOO_LONG(30202, HttpStatus.BAD_REQUEST, "单个标签长度超过上限"),
+    TAG_NOT_FOUND(30203, HttpStatus.NOT_FOUND, "标签不存在"),
+    TAG_NAME_DUPLICATED(30204, HttpStatus.BAD_REQUEST, "标签名已存在"),
 
     // 包 3 作品读取与包 7 同步敏感词拦截 (300xx)
     POST_NOT_FOUND(30001, HttpStatus.NOT_FOUND, "作品不存在或无权查看"),

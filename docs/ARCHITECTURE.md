@@ -23,16 +23,16 @@ com.landfall
 │   │   └── internal             # 注册/登录/OpaqueToken 会话、后台用户与 RBAC 角色权限树管理及 sys_* 持久化映射
 │   ├── moderation               # 敏感词同步检测门面：SensitiveWordGuard、SensitiveCheckResult、SensitiveWordLevel、SensitiveWordMatch
 │   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
-│   ├── post                     # 作品读写：公开读取入口、可见性策略 PostAccessPolicy 与统计门面 PostStatMetrics（TagPostCount/TopRatedPostMetric）
-│   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖）、PostQueryService、PostCommandService、PostStatConfig、读 DTO
+│   ├── post                     # 作品读写与治理：PostAccessPolicy、PostStatMetrics、给后台的 PostModerationService / TagModerationService
+│   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖/编辑/删除/编辑草稿）、PostQueryService、PostCommandService、PostStatConfig、读写 DTO
 │   ├── recommendation           # 推荐排序服务：PostRecommendationRanker、RecommendationCandidate（互动热度 × 时间衰减 × 用户标签偏好）
-│   ├── media                    # 媒体上传与字节流读取
-│   │   └── internal             # MediaFileController、MediaFileService
+│   ├── media                    # 媒体先传后绑：上传、缩略图、公开上传配置与字节流读取
+│   │   └── internal             # MediaUploadController/MediaUploadService/MediaThumbnailer、MediaFileController/MediaFileService
 │   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
 │   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
 │   └── stat                     # 管理后台统计看板概览（活跃指标、近 7 日趋势、热门标签、内容形态占比与高分作品榜）
 │       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp/TagStatResp/ContentTypeStatResp/TopRatedPostStatResp
-└── storage                      # StorageAdapter 抽象与 LocalDiskStorageAdapter 实现
+└── storage                      # StorageAdapter 抽象（upload/store/delete）、LocalDiskStorageAdapter 实现与 StorageProperties
 ```
 
 ## 作品读取链路（包 3）
@@ -165,6 +165,25 @@ POST   /api/v1/admin/sensitive-words/check   → ApiResponse<SensitiveWordCheckR
 - **表与词条归一化**：表结构见迁移 [V004__moderation_init_sensitive_words.sql](../backend/src/main/resources/db/migration/V004__moderation_init_sensitive_words.sql)；敏感词统一去首尾空白转小写入库并设唯一索引 `uk_sensitive_words_word`，按 `HIGH` / `NORMAL` 分级。
 - **DFA + Redis 版本号热更新**：`DfaMatcher` 构建不可变内存前缀树（支持大小写不敏感与重叠长词捕获）；`SensitiveWordEngine` 热路径比对 Redis 键 `landfall:moderation:words:version`（一致时零 DB 读），词库增删改/启停后立即自增版本号并重建本地前缀树。
 - **跨模块接入与后台页面**：`com.landfall.module.moderation.SensitiveWordGuard` 向全组暴露 `check` / `assertClean`（命中返 `400` + `30004`），已接入作品发布（标题/正文/标签）与注册昵称校验；`web-admin` 挂载 `/words`（`views/SensitiveWordsView.vue` → `features/words/`），受 `admin:access` 与 `@SaCheckPermission("admin:word:manage")` 保护。
+
+## 媒体先传后绑与作品写链路（media / post · 包 2）
+
+```text
+POST   /api/v1/media/upload        → ApiResponse<MediaUploadResp>       （登录，multipart）
+GET    /api/v1/public/config/media → ApiResponse<MediaUploadConfigResp> （游客）
+POST   /api/v1/posts               → ApiResponse<PostResp>              （登录，含 assetIds）
+PUT    /api/v1/posts/{postId}      → ApiResponse<Void>                  （作者）
+DELETE /api/v1/posts/{postId}      → ApiResponse<Void>                  （作者，逻辑删除）
+GET    /api/v1/posts/{postId}/edit → ApiResponse<PostEditResp>          （作者）
+```
+
+- **先传后绑两段式**：`MediaUploadService` 校验后先落盘再插 `media_assets`（`post_id IS NULL`），落库失败补偿删除已落盘文件；发布/编辑时 `MediaAssetBinder` 在作品事务内按 `assetIds` 顺序绑定，影响行数不为 1 即整体回滚，杜绝「作品存在但媒体缺失」。
+- **形态由素材推导**：`assetIds` 为空 → `TEXT`、全图片 1~9 张 → `IMAGE`、恰 1 视频 → `VIDEO`；混排与数量越界分别返回 `30109` / `30108`，`post_type` 不接受客户端声明。
+- **编辑即整体替换**：`MediaAssetBinder.replaceBinding` 先把旧素材退回 `UNBOUND` 再绑新集合，换图、换序与图文→视频互转共用一条路径；失败由事务回滚恢复旧绑定（`PostEditDeleteIT` 有专项断言）。
+- **逻辑删除**：`DELETE` 只置 `status='DELETED'`，`visibility` 与媒体绑定保留；重复删除幂等，作者在「我的作品」仍可见，公开读接口与 `PostAccessPolicy` 统一按 `30001` 隐藏。
+- **图片处理**：`MediaThumbnailer` 用 JDK `ImageIO` 生成长边 640 的 JPEG 缩略图（白底、0.82 质量、8000 万像素上限），解码或编码失败返回空并回退原图，不让缩略图故障阻断发布。
+- **视频降级**：无 FFmpeg 时视频以 `play_mode=RANGE`、`transcode_status=FALLBACK_READY` 落库，播放依赖 HTTP `206`；HLS 转码成功后才会改写 `play_mode` 与 `hls_url`。
+- **后台治理门面**：`PostModerationService`（筛选 / 下架 / 恢复 / 软删）与 `TagModerationService`（筛选 / 改名 / 删除）是 `module.admin` 唯一允许调用的入口；`takedown` / `restore` 的 SQL 不含 `visibility`，下架不得覆盖可见性；状态机非法流转与目标不存在统一 `30001` / `30203`。
 
 ## 前端四包工作区与契约同步链路
 

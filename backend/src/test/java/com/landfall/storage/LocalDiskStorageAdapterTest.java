@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.util.unit.DataSize;
 
 class LocalDiskStorageAdapterTest {
 
@@ -19,14 +22,15 @@ class LocalDiskStorageAdapterTest {
     @BeforeEach
     void setUp() {
         // 测试时把文件存到 target/test-uploads 目录
-        storageAdapter = new LocalDiskStorageAdapter("./target/test-uploads");
+        storageAdapter = new LocalDiskStorageAdapter(new StorageProperties(
+                Path.of("./target/test-uploads"), DataSize.ofMegabytes(50), List.of("jpg", "jpeg", "png", "mp4")));
     }
 
     @Test
     void shouldThrowExceptionWhenFileIsEmpty() {
         MockMultipartFile emptyFile = new MockMultipartFile("file", "test.jpg", "image/jpeg", new byte[0]);
         BusinessException ex = assertThrows(BusinessException.class, () -> storageAdapter.upload(emptyFile, "images"));
-        assertEquals(ErrorCode.FILE_EMPTY, ex.getErrorCode()); // 注意：getErrorCode 视你的异常类写法而定
+        assertEquals(ErrorCode.FILE_EMPTY, ex.getErrorCode());
     }
 
     @Test
@@ -34,6 +38,18 @@ class LocalDiskStorageAdapterTest {
         MockMultipartFile txtFile = new MockMultipartFile("file", "test.txt", "text/plain", "hello".getBytes());
         BusinessException ex = assertThrows(BusinessException.class, () -> storageAdapter.upload(txtFile, "images"));
         assertEquals(ErrorCode.INVALID_FILE_EXTENSION, ex.getErrorCode());
+    }
+
+    @Test
+    void shouldRejectFileLargerThanConfiguredLimit() {
+        LocalDiskStorageAdapter tinyLimitAdapter = new LocalDiskStorageAdapter(
+                new StorageProperties(Path.of("./target/test-uploads"), DataSize.ofBytes(4), List.of("jpg")));
+        byte[] jpgHeader = new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46};
+        MockMultipartFile oversized = new MockMultipartFile("file", "big.jpg", "image/jpeg", jpgHeader);
+
+        BusinessException ex =
+                assertThrows(BusinessException.class, () -> tinyLimitAdapter.upload(oversized, "images"));
+        assertEquals(ErrorCode.FILE_TOO_LARGE, ex.getErrorCode());
     }
 
     @Test
