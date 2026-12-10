@@ -21,7 +21,7 @@ BEGIN
       INTO missing
       FROM unnest(ARRAY[
                'id', 'uploader_id', 'post_id', 'media_type', 'raw_url', 'thumb_url',
-               'cover_url', 'hls_url', 'play_mode', 'transcode_status', 'metadata',
+               'cover_url', 'hls_url', 'play_mode', 'transcode_status', 'sort_order', 'metadata',
                'created_at', 'updated_at'
            ]) AS candidate
      WHERE NOT EXISTS (
@@ -111,5 +111,33 @@ VALUES
      '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000717',
      'IMAGE', '/images/post-14.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
      '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
-     now() - interval '165 hours', now() - interval '165 hours')
+     now() - interval '165 hours', now() - interval '165 hours'),
+    -- Sprint-2：多图作品 719 的 3 张图；V005 后详情按 sort_order、created_at、id 排序。
+    -- 顺序由文末 UPDATE 显式写成 0/1/2，created_at 仅作同序兜底。
+    ('019ac1a0-5e00-7a00-8a00-00000000060f',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000719',
+     'IMAGE', '/images/post-15.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '30 minutes', now() - interval '30 minutes'),
+    ('019ac1a0-5e00-7a00-8a00-000000000610',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000719',
+     'IMAGE', '/images/post-16.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":600}'::jsonb,
+     now() - interval '30 minutes' + interval '1 second', now() - interval '30 minutes' + interval '1 second'),
+    ('019ac1a0-5e00-7a00-8a00-000000000611',
+     '019ac1a0-5e00-7a00-8a00-000000000101', '019ac1a0-5e00-7a00-8a00-000000000719',
+     'IMAGE', '/images/post-17.jpg', NULL, NULL, NULL, 'IMAGE', 'READY',
+     '{"mimeType":"image/jpeg","width":800,"height":1067}'::jsonb,
+     now() - interval '30 minutes' + interval '2 seconds', now() - interval '30 minutes' + interval '2 seconds'),
+    -- Sprint-2：短视频行。播放依赖包 2 的 Range 端点；端点未合入时详情只展示封面。
+    ('019ac1a0-5e00-7a00-8a00-000000000612',
+     '019ac1a0-5e00-7a00-8a00-000000000102', '019ac1a0-5e00-7a00-8a00-00000000071a',
+     'VIDEO', '/videos/demo-01.mp4', NULL, '/images/post-18.jpg', NULL, 'RANGE', 'READY',
+     '{"mimeType":"video/mp4","width":1280,"height":720,"durationSeconds":4}'::jsonb,
+     now() - interval '45 minutes', now() - interval '45 minutes')
 ON CONFLICT DO NOTHING;
+
+-- V005：多图作品显式写展示顺序，避免同序时依赖数据库默认顺序。
+UPDATE media_assets SET sort_order = 0 WHERE id = '019ac1a0-5e00-7a00-8a00-00000000060f';
+UPDATE media_assets SET sort_order = 1 WHERE id = '019ac1a0-5e00-7a00-8a00-000000000610';
+UPDATE media_assets SET sort_order = 2 WHERE id = '019ac1a0-5e00-7a00-8a00-000000000611';

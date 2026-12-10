@@ -1,4 +1,4 @@
--- Landfall（见屿）Sprint-1 确定性演示种子 · 步骤 0：重置
+-- Landfall（见屿）Sprint-2 确定性演示种子 · 步骤 0：重置
 --
 -- 只删除本种子相关的数据，真实用户不受影响，因此可以反复执行。
 -- 除固定 UUID 前缀（019ac1a0-5e00-7a00-8a00-）外，也会清理「由演示账号发布的作品」
@@ -27,9 +27,62 @@ BEGIN
         RAISE NOTICE 'reset post_tags';
     END IF;
 
+    -- 1b) Sprint-2：互动、敏感词样本（表存在才清理；缺失表不会阻塞重置）
+    IF to_regclass('public.post_likes') IS NOT NULL AND to_regclass('public.posts') IS NOT NULL THEN
+        DELETE FROM post_likes
+        WHERE user_id::text LIKE seed_prefix
+           OR post_id IN (
+                  SELECT id FROM posts
+                  WHERE id::text LIKE seed_prefix OR author_id::text LIKE seed_prefix
+              );
+        RAISE NOTICE 'reset post_likes';
+    END IF;
+
+    IF to_regclass('public.post_collects') IS NOT NULL AND to_regclass('public.posts') IS NOT NULL THEN
+        DELETE FROM post_collects
+        WHERE user_id::text LIKE seed_prefix
+           OR post_id IN (
+                  SELECT id FROM posts
+                  WHERE id::text LIKE seed_prefix OR author_id::text LIKE seed_prefix
+              );
+        RAISE NOTICE 'reset post_collects';
+    END IF;
+
+    IF to_regclass('public.post_ratings') IS NOT NULL AND to_regclass('public.posts') IS NOT NULL THEN
+        BEGIN
+            DELETE FROM post_ratings
+            WHERE post_id IN (
+                      SELECT id FROM posts
+                      WHERE id::text LIKE seed_prefix OR author_id::text LIKE seed_prefix
+                  )
+               OR user_id::text LIKE seed_prefix;
+            RAISE NOTICE 'reset post_ratings';
+        EXCEPTION WHEN undefined_column THEN
+            RAISE NOTICE 'skip post_ratings: 列名与预期不一致（等包 4 的评分表定稿后同步）';
+        END;
+    END IF;
+
+    IF to_regclass('public.comments') IS NOT NULL AND to_regclass('public.posts') IS NOT NULL THEN
+        BEGIN
+            DELETE FROM comments
+            WHERE post_id IN (
+                      SELECT id FROM posts
+                      WHERE id::text LIKE seed_prefix OR author_id::text LIKE seed_prefix
+                  )
+               OR user_id::text LIKE seed_prefix;
+            RAISE NOTICE 'reset comments';
+        EXCEPTION WHEN undefined_column THEN
+            RAISE NOTICE 'skip comments: 列名与预期不一致（等包 4 的评论表定稿后同步）';
+        END;
+    END IF;
+
+    IF to_regclass('public.sensitive_words') IS NOT NULL THEN
+        DELETE FROM sensitive_words WHERE id::text LIKE seed_prefix;
+        RAISE NOTICE 'reset sensitive_words';
+    END IF;
+
     -- 2) 媒体：种子上传的 + 演示账号上传的 + 挂在演示作品下的
-    IF to_regclass('public.media_assets') IS NOT NULL THEN
-        IF to_regclass('public.posts') IS NOT NULL THEN
+    IF to_regclass('public.media_assets') IS NOT NULL THEN        IF to_regclass('public.posts') IS NOT NULL THEN
             DELETE FROM media_assets
             WHERE id::text LIKE seed_prefix
                OR uploader_id::text LIKE seed_prefix

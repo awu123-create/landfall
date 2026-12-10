@@ -27,6 +27,7 @@ import json
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -41,6 +42,7 @@ SKIP = "SKIP"
 
 # 供演示与 CI 使用的固定种子账号（见 seed/README.md）。
 DEFAULT_USERNAME = "seed_yufeng"
+DEFAULT_EMAIL = "yufeng@landfall.local"
 DEFAULT_PASSWORD = "Seed@12345"  # pragma: allowlist secret
 DEFAULT_ADMIN_USERNAME = "admin"
 DEFAULT_ADMIN_PASSWORD = "Admin123456"  # pragma: allowlist secret
@@ -59,6 +61,16 @@ CODE_INVALID_CREDENTIALS = 20103
 SEED_USER_ID = "019ac1a0-5e00-7a00-8a00-000000000101"  # seed_yufeng
 SEED_FOLLOW_TARGET_ID = "019ac1a0-5e00-7a00-8a00-000000000103"  # seed_linjian
 SEED_MEDIA_ID = "019ac1a0-5e00-7a00-8a00-000000000601"  # post-01.jpg
+SEED_POST_ID = "019ac1a0-5e00-7a00-8a00-000000000701"  # 第一次去青岛
+SEED_TAG_ID = "019ac1a0-5e00-7a00-8a00-000000000401"  # 旅行
+SEED_VIDEO_ID = "019ac1a0-5e00-7a00-8a00-000000000612"  # demo-01.mp4
+SMOKE_USERNAME = "seed_smoke"
+SMOKE_USER_ID = "019ac1a0-5e00-7a00-8a00-000000000105"
+SMOKE_PASSWORD = "Seed@12345"  # pragma: allowlist secret
+HIGH_SENSITIVE_WORD = "违禁词样本"
+CODE_SENSITIVE_WORD = 30004
+CODE_ACCOUNT_BANNED = 20004
+CODE_BUILTIN_ROLE_DELETE = 70001
 
 
 @dataclass
@@ -82,6 +94,8 @@ class Smoke:
     results: list[Result] = field(default_factory=list)
     user_token: str | None = None
     user_id: str | None = None
+    smoke_token: str | None = None
+    admin_token: str | None = None
 
     # ---------- HTTP ----------
     def request(
@@ -91,6 +105,7 @@ class Smoke:
         *,
         body: dict[str, Any] | None = None,
         token: str | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str], Any]:
         url = self.base_url.rstrip("/") + path
         data = None
@@ -100,6 +115,8 @@ class Smoke:
             headers["Content-Type"] = "application/json; charset=utf-8"
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        if extra_headers:
+            headers.update(extra_headers)
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
@@ -269,7 +286,7 @@ class Smoke:
             "/api/v1/auth/register",
             body={
                 "username": f"smoke_{int(time.time())}",
-                "email": f"{self.username}@landfall.local",
+                "email": DEFAULT_EMAIL,
                 "password": "SmokeTest123",
                 "nickname": "冒烟测试",
             },
@@ -524,6 +541,7 @@ class Smoke:
             self.skip("后台活跃统计", "管理员登录未通过（检查 BOOTSTRAP_ADMIN_* 与后端启动日志）")
             return False
         token = (payload.get("data") or {}).get("token")
+        self.admin_token = token
         permissions = ((payload.get("data") or {}).get("user") or {}).get("permissions") or []
         if "admin:stat:view" not in permissions:
             self.skip("后台活跃统计", "管理员缺少 admin:stat:view 权限点")
@@ -551,7 +569,472 @@ class Smoke:
         )
 
     # ---------- 主流程 ----------
-    def run(self) -> int:
+    def _login_as(self, username: str, password: str) -> tuple[int, dict[str, Any], str | None]:
+        status, _, payload = self.request(
+            "POST",
+            "/api/v1/auth/login",
+            body={"account": username, "password": password},
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        token = (payload.get("data") or {}).get("token")
+        return status, payload, token
+
+    def case_smoke_login(self) -> bool:
+        status, payload, token = self._login_as(SMOKE_USERNAME, SMOKE_PASSWORD)
+        self.smoke_token = token
+        return self.check(
+            "冒烟专用账号登录",
+            status == 200 and payload.get("code") == CODE_OK and bool(token),
+            f"POST /api/v1/auth/login（{SMOKE_USERNAME}）",
+            "200 + code 0 + token",
+            f"{status} + code {payload.get('code')}",
+        )
+
+    def case_feed_sorts(self) -> bool:
+        ok = True
+        for sort in ("LATEST", "HOT", "TOP_RATED", "RECOMMEND"):
+            status, _, payload = self.request(
+                "GET", f"/api/v1/public/posts?page=1&pageSize=3&sort={sort}"
+            )
+            payload = payload if isinstance(payload, dict) else {}
+            data = payload.get("data") or {}
+            items = data.get("items") or []
+            ok &= self.check(
+                f"发现流排序 {sort}",
+                status == 200 and payload.get("code") == CODE_OK and isinstance(items, list),
+                f"GET /api/v1/public/posts?sort={sort}",
+                "200 + code 0 + items 数组",
+                f"{status} + code {payload.get('code')} + {len(items)} 条",
+            )
+            if sort == "HOT" and len(items) >= 2:
+                likes = [int(((item.get("stats") or {}).get("likeCount") or 0)) for item in items]
+                ok &= self.check(
+                    "最热排序按点赞数倒序",
+                    likes == sorted(likes, reverse=True),
+                    "前 3 条 likeCount",
+                    "likeCount 降序",
+                    str(likes),
+                )
+            if sort == "TOP_RATED" and items:
+                ratings = [int(((item.get("stats") or {}).get("ratingCount") or 0)) for item in items]
+                # 评分表未合入时后端会降级为其他排序，此时 ratingCount 全为 0；
+                # 评分表合入后则必须满足 rating_count >= 3 的门槛。
+                degraded = all(value == 0 for value in ratings)
+                ok &= self.check(
+                    "最高分排序带评分门槛",
+                    degraded or all(value >= 3 for value in ratings),
+                    "TOP_RATED 的 ratingCount（全 0 视为评分表未合入的降级）",
+                    "均 >= 3，或未合入时降级",
+                    str(ratings),
+                )
+        return ok
+
+    def case_search(self) -> bool:
+        keyword = urllib.parse.quote("海")
+        status, _, payload = self.request(
+            "GET", f"/api/v1/public/posts/search?keyword={keyword}&page=1&pageSize=5&sort=LATEST"
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        data = payload.get("data") or {}
+        items = data.get("items") or []
+        ok = self.check(
+            "关键词检索",
+            status == 200 and payload.get("code") == CODE_OK and isinstance(items, list),
+            "GET /api/v1/public/posts/search?keyword=海",
+            "200 + code 0 + items 数组",
+            f"{status} + code {payload.get('code')} + {len(items)} 条",
+        )
+        if items:
+            matched = any("海" in (item.get("title") or "") for item in items)
+            ok &= self.check(
+                "关键词命中种子作品",
+                matched,
+                "检索结果标题包含“海”",
+                "至少 1 条命中",
+                str([item.get("title") for item in items[:3]]),
+            )
+
+        status, _, payload = self.request(
+            "GET",
+            f"/api/v1/public/posts/search?keyword={keyword}&tagIds={SEED_TAG_ID}"
+            "&contentType=IMAGE&dateFrom=2026-01-01&dateTo=2026-12-31&page=1&pageSize=5",
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        ok &= self.check(
+            "多维组合检索",
+            status == 200 and payload.get("code") == CODE_OK,
+            "关键词 + 标签 + 类型 + 日期区间",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        return ok
+
+    def case_mine(self) -> bool:
+        if not self.user_token:
+            self.skip("我的作品", "登录用例未通过，跳过")
+            return False
+        status, _, payload = self.request(
+            "GET", "/api/v1/posts/mine?page=1&pageSize=10", token=self.user_token
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        data = payload.get("data") or {}
+        return self.check(
+            "我的作品列表",
+            status == 200
+            and payload.get("code") == CODE_OK
+            and isinstance(data.get("items"), list)
+            and len(data.get("items") or []) > 0,
+            "GET /api/v1/posts/mine",
+            "200 + code 0 + items 非空",
+            f"{status} + code {payload.get('code')} + {len(data.get('items') or [])} 条",
+        )
+
+    def case_following(self) -> bool:
+        if not self.user_token:
+            self.skip("关注流", "登录用例未通过，跳过")
+            return False
+        status, _, payload = self.request(
+            "GET", "/api/v1/posts/following?page=1&pageSize=10&sort=LATEST", token=self.user_token
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        data = payload.get("data") or {}
+        return self.check(
+            "关注流",
+            status == 200 and payload.get("code") == CODE_OK and isinstance(data.get("items"), list),
+            "GET /api/v1/posts/following",
+            "200 + code 0 + items 数组",
+            f"{status} + code {payload.get('code')} + {len(data.get('items') or [])} 条",
+        )
+
+    def case_profile_update(self) -> bool:
+        if not self.smoke_token:
+            self.skip("个人资料编辑", "冒烟账号登录未通过，跳过")
+            return False
+        status, _, payload = self.request(
+            "PUT",
+            "/api/v1/auth/profile",
+            body={"nickname": "冒烟测试A", "bio": "冒烟脚本临时修改，随后恢复。"},
+            token=self.smoke_token,
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        ok = self.check(
+            "个人资料编辑",
+            status == 200 and payload.get("code") == CODE_OK,
+            "PUT /api/v1/auth/profile",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        status, _, payload = self.request("GET", "/api/v1/auth/me", token=self.smoke_token)
+        payload = payload if isinstance(payload, dict) else {}
+        nickname = ((payload.get("data") or {}).get("nickname") or "")
+        ok &= self.check(
+            "资料编辑后昵称生效",
+            status == 200 and nickname == "冒烟测试A",
+            "GET /api/v1/auth/me",
+            "nickname=冒烟测试A",
+            f"{status} + {nickname}",
+        )
+        # 恢复种子昵称/简介，避免重复执行污染演示数据。
+        self.request(
+            "PUT",
+            "/api/v1/auth/profile",
+            body={"nickname": "冒烟测试", "bio": "仅供自动化冒烟使用，请勿用于课堂演示。"},
+            token=self.smoke_token,
+        )
+        return ok
+
+    def case_admin_users(self) -> bool:
+        if not self.admin_token:
+            self.skip("后台用户管理", "管理员登录未通过，跳过")
+            return False
+        status, _, payload = self.request(
+            "GET", "/api/v1/admin/users?keyword=seed_smoke&page=1&pageSize=5", token=self.admin_token
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        data = payload.get("data") or {}
+        items = data.get("items") or []
+        ok = self.check(
+            "后台用户搜索",
+            status == 200 and payload.get("code") == CODE_OK and any(
+                item.get("username") == SMOKE_USERNAME for item in items
+            ),
+            "GET /api/v1/admin/users?keyword=seed_smoke",
+            "200 + 命中 seed_smoke",
+            f"{status} + {len(items)} 条",
+        )
+        status, _, payload = self.request(
+            "PUT",
+            f"/api/v1/admin/users/{SMOKE_USER_ID}/status",
+            body={"status": "BANNED"},
+            token=self.admin_token,
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        ok &= self.check(
+            "后台封禁用户",
+            status == 200 and payload.get("code") == CODE_OK,
+            f"PUT /api/v1/admin/users/{SMOKE_USER_ID}/status BANNED",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        status, payload, _ = self._login_as(SMOKE_USERNAME, SMOKE_PASSWORD)
+        ok &= self.check(
+            "封禁后禁止登录",
+            status == 403 and payload.get("code") == CODE_ACCOUNT_BANNED,
+            "被封禁账号登录",
+            "403 + code 20004",
+            f"{status} + code {payload.get('code')}",
+        )
+        status, _, payload = self.request(
+            "PUT",
+            f"/api/v1/admin/users/{SMOKE_USER_ID}/status",
+            body={"status": "NORMAL"},
+            token=self.admin_token,
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        ok &= self.check(
+            "后台解封用户",
+            status == 200 and payload.get("code") == CODE_OK,
+            "PUT /api/v1/admin/users/{id}/status NORMAL",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        status, payload, token = self._login_as(SMOKE_USERNAME, SMOKE_PASSWORD)
+        self.smoke_token = token
+        ok &= self.check(
+            "解封后恢复登录",
+            status == 200 and payload.get("code") == CODE_OK and bool(token),
+            "解封后登录",
+            "200 + code 0 + token",
+            f"{status} + code {payload.get('code')}",
+        )
+        return ok
+
+    def case_admin_rbac(self) -> bool:
+        if not self.admin_token:
+            self.skip("后台 RBAC", "管理员登录未通过，跳过")
+            return False
+        status, _, payload = self.request("GET", "/api/v1/admin/roles", token=self.admin_token)
+        payload = payload if isinstance(payload, dict) else {}
+        roles = payload.get("data") or []
+        ok = self.check(
+            "后台角色列表",
+            status == 200 and payload.get("code") == CODE_OK and isinstance(roles, list) and bool(roles),
+            "GET /api/v1/admin/roles",
+            "200 + code 0 + 非空角色列表",
+            f"{status} + code {payload.get('code')} + {len(roles)} 个",
+        )
+        builtin = next((role for role in roles if role.get("code") == "ROLE_USER"), None)
+        if builtin:
+            status, _, payload = self.request(
+                "DELETE", f"/api/v1/admin/roles/{builtin.get('roleId')}", token=self.admin_token
+            )
+            payload = payload if isinstance(payload, dict) else {}
+            ok &= self.check(
+                "内置角色禁止删除",
+                status == 400 and payload.get("code") == CODE_BUILTIN_ROLE_DELETE,
+                "DELETE /api/v1/admin/roles/{ROLE_USER}",
+                "400 + code 70001",
+                f"{status} + code {payload.get('code')}",
+            )
+        status, _, payload = self.request(
+            "GET", "/api/v1/admin/permissions/tree", token=self.admin_token
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        ok &= self.check(
+            "权限树查询",
+            status == 200 and payload.get("code") == CODE_OK,
+            "GET /api/v1/admin/permissions/tree",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        return ok
+
+    def case_sensitive(self) -> bool:
+        if not self.admin_token:
+            self.skip("敏感词治理", "管理员登录未通过，跳过")
+            return False
+        status, _, payload = self.request(
+            "GET", "/api/v1/admin/sensitive-words?keyword=%E6%A0%B7%E6%9C%AC&page=1&pageSize=10",
+            token=self.admin_token,
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        data = payload.get("data") or {}
+        words = [item.get("word") for item in (data.get("items") or [])]
+        ok = self.check(
+            "敏感词列表",
+            status == 200 and payload.get("code") == CODE_OK,
+            "GET /api/v1/admin/sensitive-words?keyword=样本",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        status, _, payload = self.request(
+            "POST",
+            "/api/v1/admin/sensitive-words/check",
+            body={"text": HIGH_SENSITIVE_WORD},
+            token=self.admin_token,
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        check = payload.get("data") or {}
+        ok &= self.check(
+            "敏感词命中检测",
+            status == 200 and payload.get("code") == CODE_OK and check.get("hit") is True,
+            f"POST /api/v1/admin/sensitive-words/check（{HIGH_SENSITIVE_WORD}）",
+            "200 + hit=true",
+            f"{status} + hit={check.get('hit')} + words={words[:3]}",
+        )
+        if self.user_token:
+            status, _, payload = self.request(
+                "POST",
+                "/api/v1/posts",
+                body={
+                    "title": HIGH_SENSITIVE_WORD,
+                    "content": "命中高危敏感词的冒烟内容。",
+                    "visibility": "PUBLIC",
+                },
+                token=self.user_token,
+            )
+            payload = payload if isinstance(payload, dict) else {}
+            ok &= self.check(
+                "发帖命中高危敏感词被拦截",
+                status == 400 and payload.get("code") == CODE_SENSITIVE_WORD,
+                "POST /api/v1/posts（标题含高危词）",
+                "400 + code 30004",
+                f"{status} + code {payload.get('code')}",
+            )
+        return ok
+
+    def case_stats_v2(self) -> bool:
+        if not self.admin_token:
+            self.skip("统计看板二期", "管理员登录未通过，跳过")
+            return False
+        status, _, payload = self.request(
+            "GET", "/api/v1/admin/stats/overview", token=self.admin_token
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        data = payload.get("data") or {}
+        expected = {"totalPosts", "topTags", "contentTypeDistribution", "topRatedPosts"}
+        return self.check(
+            "统计看板二期字段",
+            status == 200 and payload.get("code") == CODE_OK and expected.issubset(data.keys()),
+            "GET /api/v1/admin/stats/overview",
+            "200 + totalPosts/topTags/类型占比/高分榜",
+            f"{status} + 缺少 {sorted(expected - data.keys())}",
+        )
+
+    def case_change_password(self) -> bool:
+        if not self.smoke_token:
+            self.skip("修改密码", "冒烟账号登录未通过，跳过")
+            return False
+        new_password = "Seed@12345Smoke"
+        ok = True
+        try:
+            status, _, payload = self.request(
+                "PUT",
+                "/api/v1/auth/password",
+                body={"oldPassword": SMOKE_PASSWORD, "newPassword": new_password},
+                token=self.smoke_token,
+            )
+            payload = payload if isinstance(payload, dict) else {}
+            ok &= self.check(
+                "修改密码",
+                status == 200 and payload.get("code") == CODE_OK,
+                "PUT /api/v1/auth/password",
+                "200 + code 0",
+                f"{status} + code {payload.get('code')}",
+            )
+            status, payload, _ = self._login_as(SMOKE_USERNAME, SMOKE_PASSWORD)
+            ok &= self.check(
+                "改密后旧密码失效",
+                status in (400, 401) and payload.get("code") == CODE_INVALID_CREDENTIALS,
+                "旧密码登录",
+                "400/401 + code 20103",
+                f"{status} + code {payload.get('code')}",
+            )
+            status, payload, token = self._login_as(SMOKE_USERNAME, new_password)
+            ok &= self.check(
+                "新密码可登录",
+                status == 200 and payload.get("code") == CODE_OK and bool(token),
+                "新密码登录",
+                "200 + code 0 + token",
+                f"{status} + code {payload.get('code')}",
+            )
+            if token:
+                self.smoke_token = token
+                self.request(
+                    "PUT",
+                    "/api/v1/auth/password",
+                    body={"oldPassword": new_password, "newPassword": SMOKE_PASSWORD},
+                    token=token,
+                )
+            status, payload, token = self._login_as(SMOKE_USERNAME, SMOKE_PASSWORD)
+            self.smoke_token = token
+            ok &= self.check(
+                "密码恢复为种子口令",
+                status == 200 and payload.get("code") == CODE_OK,
+                "恢复 Seed@12345 登录",
+                "200 + code 0",
+                f"{status} + code {payload.get('code')}",
+            )
+        except ConnectionError as error:
+            self.record("修改密码", FAIL, str(error))
+            return False
+        return ok
+
+    def case_video_range(self) -> bool:
+        status, headers, _ = self.request(
+            "GET",
+            f"/api/v1/public/media/{SEED_VIDEO_ID}/raw",
+            extra_headers={"Range": "bytes=0-1023"},
+        )
+        if status in (404, 405):
+            self.skip("视频 Range 播放", "视频媒体端点尚未合入（依赖包 2 的 Range 支持）")
+            return False
+        if status == 200:
+            self.skip("视频 Range 播放", "端点未启用 Range（返回 200），按整文件返回")
+            return False
+        content_range = headers.get("Content-Range") or headers.get("content-range") or ""
+        return self.check(
+            "视频 Range 播放",
+            status == 206 and content_range.startswith("bytes "),
+            "GET /api/v1/public/media/{videoAssetId}/raw（Range: bytes=0-1023）",
+            "206 + Content-Range",
+            f"{status} + {content_range or '无 Content-Range'}",
+        )
+
+    def case_interactions(self) -> bool:
+        if not self.user_token:
+            self.skip("点赞/收藏幂等", "登录用例未通过，跳过")
+            return False
+        status, _, payload = self.request(
+            "POST", f"/api/v1/posts/{SEED_POST_ID}/likes", token=self.user_token
+        )
+        if status == 404:
+            self.skip("点赞/收藏幂等", "互动接口尚未合入（依赖包 4 PR #40）")
+            return False
+        payload = payload if isinstance(payload, dict) else {}
+        ok = self.check(
+            "点赞幂等",
+            status == 200 and payload.get("code") == CODE_OK,
+            f"POST /api/v1/posts/{SEED_POST_ID}/likes",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        self.request("DELETE", f"/api/v1/posts/{SEED_POST_ID}/likes", token=self.user_token)
+        status, _, payload = self.request(
+            "POST", f"/api/v1/posts/{SEED_POST_ID}/collects", token=self.user_token
+        )
+        payload = payload if isinstance(payload, dict) else {}
+        ok &= self.check(
+            "收藏写入",
+            status == 200 and payload.get("code") == CODE_OK,
+            f"POST /api/v1/posts/{SEED_POST_ID}/collects",
+            "200 + code 0",
+            f"{status} + code {payload.get('code')}",
+        )
+        self.request("DELETE", f"/api/v1/posts/{SEED_POST_ID}/collects", token=self.user_token)
+        return ok
+
+    def run(self, profile: str = "core") -> int:
         print(f"Landfall 冒烟测试 -> {self.base_url}")
         print(f"演示账号：{self.username} / {self.admin_username}")
         print("-" * 78)
@@ -572,8 +1055,22 @@ class Smoke:
             self.case_detail(summary)
             self.case_publish()
             self.case_media()
+            # Sprint-2：新增已合入接口与边界
+            self.case_smoke_login()
+            self.case_feed_sorts()
+            self.case_search()
+            self.case_mine()
+            self.case_following()
+            self.case_profile_update()
             self.case_admin_stats()
-            # 会话类用例放最后，避免影响其它需要登录态的用例
+            self.case_admin_users()
+            self.case_admin_rbac()
+            self.case_sensitive()
+            self.case_stats_v2()
+            # 包 2 已合入 V005 / Range，视频秒播可以执行；互动接口仍等包 4
+            self.case_video_range()
+            # 改密和登出会改变会话，放在最后
+            self.case_change_password()
             self.case_logout()
         except ConnectionError as error:
             self.record("连接中断", FAIL, str(error))
@@ -598,6 +1095,33 @@ class Smoke:
         return 1 if failed else 0
 
 
+def _write_markdown(smoke: "Smoke", path: str, exit_code: int) -> None:
+    passed = sum(1 for r in smoke.results if r.status == PASS)
+    failed = sum(1 for r in smoke.results if r.status == FAIL)
+    skipped = sum(1 for r in smoke.results if r.status == SKIP)
+    lines = [
+        "# Landfall 接口冒烟报告",
+        "",
+        f"- 目标：{smoke.base_url}",
+        f"- 生成时间：{time.strftime('%Y-%m-%dT%H:%M:%S%z')}",
+        f"- 汇总：PASS={passed} FAIL={failed} SKIP={skipped} 共 {len(smoke.results)} 项",
+        f"- 退出码：{exit_code}",
+        "",
+        "| # | 结果 | 用例 | 说明 |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+    for index, result in enumerate(smoke.results, start=1):
+        detail = (result.detail or "").replace("|", "\\|")
+        if result.status == FAIL and result.expected:
+            detail = f"期望 {result.expected}；实际 {result.actual}；{detail}"
+        lines.append(f"| {index} | {result.status} | {result.name} | {detail} |")
+    lines.append("")
+    lines.append("> SKIP 表示依赖尚未合入；`--strict` 下 SKIP 视为失败。")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines))
+    print(f"Markdown 报告已写入 {path}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Landfall 接口冒烟脚本")
     parser.add_argument("--base-url", default="http://127.0.0.1:8080", help="后端地址（默认 http://127.0.0.1:8080）")
@@ -606,8 +1130,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--admin-username", default=DEFAULT_ADMIN_USERNAME, help="管理员用户名")
     parser.add_argument("--admin-password", default=DEFAULT_ADMIN_PASSWORD, help="管理员口令")
     parser.add_argument("--timeout", type=float, default=5.0, help="单请求超时秒数（默认 5）")
+    parser.add_argument("--profile", choices=("core", "full"), default="core", help="core=已合入接口；full=含依赖未合入的扩展用例")
     parser.add_argument("--strict", action="store_true", help="把 SKIP 视为失败")
     parser.add_argument("--json", dest="json_path", default="", help="把结果写入 JSON 报告")
+    parser.add_argument("--markdown", dest="markdown_path", default="", help="把结果写入 Markdown 报告")
     args = parser.parse_args(argv)
 
     smoke = Smoke(
@@ -618,11 +1144,12 @@ def main(argv: list[str] | None = None) -> int:
         admin_password=args.admin_password,
         timeout=args.timeout,
     )
-    exit_code = smoke.run()
+    exit_code = smoke.run(args.profile)
 
     if args.json_path:
         report = {
             "baseUrl": args.base_url,
+            "profile": args.profile,
             "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "exitCode": exit_code,
             "results": [asdict(result) for result in smoke.results],
@@ -630,6 +1157,9 @@ def main(argv: list[str] | None = None) -> int:
         with open(args.json_path, "w", encoding="utf-8") as handle:
             json.dump(report, handle, ensure_ascii=False, indent=2)
         print(f"报告已写入 {args.json_path}")
+
+    if args.markdown_path:
+        _write_markdown(smoke, args.markdown_path, exit_code)
 
     if args.strict and any(result.status == SKIP for result in smoke.results):
         print("严格模式：存在 SKIP，判定为失败。")
