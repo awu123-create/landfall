@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Generate the deterministic 4-second motion sample used by the Sprint-2 seed.
 
-The clip is drawn offline with Pillow (sunset, moving sun/clouds/waves/birds and
-a fading title), then encoded to H.264 MP4 with ffmpeg.  It intentionally does
-not depend on any online media, so the demo machine only needs the committed
+The clip is drawn offline with Pillow (sunset, moving sun/clouds/waves/birds),
+then encoded to H.264 MP4 with ffmpeg.  It intentionally does not depend on any
+online media, so the demo machine only needs the committed
 `seed/videos/demo-01.mp4`.
 
 Requirements:
     - ffmpeg on PATH (Windows: `winget install Gyan.FFmpeg`, or use the
       `imageio-ffmpeg` wheel's bundled binary), and
-    - Pillow plus a CJK font (Windows: C:/Windows/Fonts/msyh.ttc).
+    - Pillow.
 
 Usage:
     python seed/generate-video.py [--out seed/videos]
@@ -25,26 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
-
-FONT_CANDIDATES = (
-    "C:/Windows/Fonts/msyh.ttc",
-    "C:/Windows/Fonts/msyhbd.ttc",
-    "C:/Windows/Fonts/simhei.ttf",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-)
-
-
-def load_font(size: int, bold: bool = False):
-    candidates = FONT_CANDIDATES if not bold else tuple(reversed(FONT_CANDIDATES))
-    for path in candidates:
-        try:
-            return ImageFont.truetype(path, size=size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
-
+from PIL import Image, ImageDraw
 
 def lerp(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
     return tuple(round(x + (y - x) * t) for x, y in zip(a, b, strict=True))
@@ -85,9 +66,6 @@ def render_frames(width: int, height: int, seconds: int, fps: int) -> list[Path]
     total = seconds * fps
     horizon_y = int(height * 0.62)
     background = build_background(width, height).convert("RGBA")
-    title_font = load_font(58, bold=True)
-    sub_font = load_font(24)
-    meta_font = load_font(18)
     temp_dir = Path(tempfile.mkdtemp(prefix="landfall-video-"))
     frames: list[Path] = []
 
@@ -143,19 +121,6 @@ def render_frames(width: int, height: int, seconds: int, fps: int) -> list[Path]
             by = int(height * base_y + math.sin(progress * math.pi * 2 + bird_index) * 12)
             draw.arc([bx - 16, by - 8, bx, by + 6], 200, 340, fill=(30, 30, 40, 220), width=2)
             draw.arc([bx, by - 8, bx + 16, by + 6], 200, 340, fill=(30, 30, 40, 220), width=2)
-
-        # 标题淡入淡出
-        fade_in = min(1.0, progress / 0.12)
-        fade_out = min(1.0, (1 - progress) / 0.18)
-        alpha = int(255 * min(fade_in, fade_out))
-        if alpha > 0:
-            title = "海边的日落"
-            sub = "见屿 · 4 秒演示短片"
-            tw = draw.textlength(title, font=title_font)
-            sw = draw.textlength(sub, font=sub_font)
-            draw.text(((width - tw) / 2, height * 0.18), title, font=title_font, fill=(255, 245, 225, alpha))
-            draw.text(((width - sw) / 2, height * 0.18 + 76), sub, font=sub_font, fill=(255, 235, 215, int(alpha * 0.85)))
-            draw.text((width - 130, height - 42), "Landfall", font=meta_font, fill=(255, 255, 255, int(alpha * 0.6)))
 
         frame = Image.alpha_composite(frame, overlay).convert("RGB")
         frame_path = temp_dir / f"frame-{index:03d}.png"
