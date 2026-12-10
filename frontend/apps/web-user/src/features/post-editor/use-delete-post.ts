@@ -1,21 +1,19 @@
-import { createPost, isApiError, type CreatePostReq } from "@landfall/shared";
+import { deletePost, isApiError } from "@landfall/shared";
 import { useMutation, useQueryClient } from "@tanstack/vue-query";
-import { useRouter } from "vue-router";
 import { handleUnauthorizedAuthError } from "@/features/auth";
 import { feedKeys } from "@/features/feed";
 import { useAuthSessionStore } from "@/stores/auth-session";
 
-export function useCreatePostMutation() {
-  const router = useRouter();
+/** 逻辑删除：只置 status=DELETED，服务端保留可见性与素材绑定。 */
+export function useDeletePostMutation() {
   const queryClient = useQueryClient();
   const authSession = useAuthSessionStore();
 
   return useMutation({
-    mutationFn: (req: CreatePostReq) => createPost(req),
-    onSuccess: (resp) => {
-      // 新作品发布后，让列表/详情缓存失效；#24 接入真实读接口后会自动刷新
+    mutationFn: (postId: string) => deletePost(postId),
+    onSuccess: (_result, postId) => {
+      queryClient.removeQueries({ queryKey: feedKeys.detail(postId) });
       void queryClient.invalidateQueries({ queryKey: feedKeys.all });
-      void router.push({ name: "post-detail", params: { postId: resp.postId } });
     },
     onError: (error) => {
       if (

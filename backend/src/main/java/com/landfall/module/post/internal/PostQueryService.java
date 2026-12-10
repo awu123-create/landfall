@@ -77,7 +77,7 @@ public class PostQueryService {
                    SELECT m.cover_url, m.thumb_url, m.raw_url
                      FROM media_assets m
                     WHERE m.post_id = p.id
-                    ORDER BY m.created_at, m.id
+                    ORDER BY m.sort_order, m.created_at, m.id
                     LIMIT 1
               ) media ON TRUE
              WHERE %s
@@ -103,7 +103,7 @@ public class PostQueryService {
                    SELECT m.cover_url, m.thumb_url, m.raw_url
                      FROM media_assets m
                     WHERE m.post_id = p.id
-                    ORDER BY m.created_at, m.id
+                    ORDER BY m.sort_order, m.created_at, m.id
                     LIMIT 1
               ) media ON TRUE
              WHERE %s
@@ -129,17 +129,6 @@ public class PostQueryService {
               JOIN tags t ON t.id = pt.tag_id
              WHERE pt.post_id = ANY(?::uuid[])
              ORDER BY t.name
-            """;
-
-    private static final String MEDIA_SQL =
-            """
-            SELECT id, media_type, raw_url, cover_url, hls_url, play_mode,
-                   metadata ->> 'width' AS width,
-                   metadata ->> 'height' AS height,
-                   metadata ->> 'durationSeconds' AS duration_seconds
-              FROM media_assets
-             WHERE post_id = ?::uuid
-             ORDER BY created_at, id
             """;
 
     private static final String TAG_FILTER_SQL =
@@ -262,7 +251,7 @@ public class PostQueryService {
         }
 
         List<PostTagResp> tags = loadTags(List.of(row.postId())).getOrDefault(row.postId(), List.of());
-        List<PostMediaResp> media = jdbcTemplate.query(MEDIA_SQL, (rs, rowNum) -> mapMedia(rs), postId.toString());
+        List<PostMediaResp> media = PostMediaQuery.findByPost(jdbcTemplate, postId);
 
         boolean followingAuthor = viewerId != null && mutualFollowDirectory.isFollowing(viewerId, row.authorId());
 
@@ -515,19 +504,6 @@ public class PostQueryService {
                 formatTimestamp(rs.getObject("created_at", OffsetDateTime.class)),
                 rs.getString("visibility"),
                 rs.getString("status"));
-    }
-
-    private PostMediaResp mapMedia(ResultSet rs) throws SQLException {
-        return new PostMediaResp(
-                rs.getObject("id", UUID.class),
-                rs.getString("media_type"),
-                rs.getString("raw_url"),
-                rs.getString("cover_url"),
-                rs.getString("hls_url"),
-                rs.getString("play_mode"),
-                parseInteger(rs.getString("width")),
-                parseInteger(rs.getString("height")),
-                parseInteger(rs.getString("duration_seconds")));
     }
 
     private static String toViewerParam(UUID viewerId) {

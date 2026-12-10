@@ -149,7 +149,8 @@ public class PostCommandService {
                 (String) row.get("content"),
                 PostVisibility.valueOf((String) row.get("visibility")),
                 tagNames,
-                mediaAssetBinder.orderedAssetIds(postId));
+                mediaAssetBinder.orderedAssetIds(postId),
+                PostMediaQuery.findByPost(jdbcTemplate, postId));
     }
 
     private void requireEditablePost(UUID actorId, UUID postId) {

@@ -137,7 +137,7 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 
 - `POST /media/upload`：`multipart/form-data`，唯一必填部分 `file`（`jpg` / `jpeg` / `png` / `mp4`，≤50MB）。响应 `MediaUploadResp`：`assetId`、`mediaType`、`rawUrl`、`thumbUrl`、`coverUrl`、`playMode`、`width`、`height`、`durationSeconds`、`sizeBytes`。
 - `CreatePostReq` / `UpdatePostReq`：`title`、`content`（均必填）、`visibility`（缺省 `PUBLIC`）、`tagNames`、`assetIds`。**`assetIds` 的顺序即展示顺序**，落库写入 `media_assets.sort_order`。
-- `PostEditResp`：`postId`、`title`、`content`、`visibility`、`tagNames`、`assetIds`（按 `sort_order` 升序）。
+- `PostEditResp`：`postId`、`title`、`content`、`visibility`、`tagNames`、`assetIds`（按 `sort_order` 升序）、`media`（与 `assetIds` 同序的素材明细，供编辑页回显缩略图与播放模式；只有该接口下发明细，公开详情走 `PostDetailResp.media`）。
 
 ### 语义约定
 

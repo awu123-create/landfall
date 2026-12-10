@@ -6,12 +6,15 @@
  * OpenAPI spec version: v1
  */
 import type { PostEditRespVisibility } from "./postEditRespVisibility.ts";
+import type { PostMediaResp } from "./postMediaResp.ts";
 
 export interface PostEditResp {
   /** 已绑定素材 ID 列表（按展示顺序） */
   assetIds: string[];
   /** 作品正文 */
   content: string;
+  /** 已绑定素材明细（与 assetIds 同序，供编辑页回显缩略图） */
+  media: PostMediaResp[];
   /** 作品 ID */
   postId: string;
   /** 标签名列表 */
