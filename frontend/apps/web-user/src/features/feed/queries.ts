@@ -11,7 +11,7 @@ import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { toCardItems, toDetailItem, toMyPostItems } from "./api-adapters";
 import { fetchDiscoverFeed, fetchMyPosts, fetchPostDetail, fetchSearch } from "./mock-posts";
 import { isMockFeedEnabled } from "./mock-switch";
-import type { MyPostItem, PostCardItem, PostDetailItem } from "./models";
+import type { MyPostItem, PostCardItem, PostDetailItem, PostSortKey } from "./models";
 import type { PostSearchCriteria } from "./search-criteria";
 
 /** 作品不存在或无权查看的业务码（契约 30001）。 */
@@ -33,15 +33,18 @@ export const feedKeys = {
   search: (criteria: PostSearchCriteria) => [...feedKeys.all, "search", criteria] as const,
 };
 
-/** 发现流。 */
-export function useDiscoverQuery() {
+/** 发现流。演示开关开启时用本地演示数据，否则走真实接口。 */
+export function useDiscoverQuery(sort: MaybeRefOrGetter<PostSortKey> = "LATEST") {
   return useQuery<PostCardItem[]>({
-    queryKey: feedKeys.list({ sort: "LATEST" }),
+    queryKey: computed(() => feedKeys.list({ sort: toValue(sort) })),
     queryFn: async () => {
+      const current = toValue(sort);
       if (isMockFeedEnabled()) {
-        return fetchDiscoverFeed();
+        return fetchDiscoverFeed(current);
       }
-      return toCardItems((await listFeed({ page: 1, pageSize: DEFAULT_PAGE_SIZE })).items);
+      return toCardItems(
+        (await listFeed({ page: 1, pageSize: DEFAULT_PAGE_SIZE, sort: current })).items,
+      );
     },
   });
 }

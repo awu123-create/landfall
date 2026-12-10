@@ -20,15 +20,26 @@ const openAuthorProfile = useOpenAuthorProfile();
 const keyword = ref(String(route.query.keyword ?? ""));
 const contentType = ref(String(route.query.type ?? ""));
 const sort = ref(String(route.query.sort ?? "LATEST"));
+const from = ref(String(route.query.from ?? ""));
+const to = ref(String(route.query.to ?? ""));
 
 const criteria = computed<PostSearchCriteria>(() => ({
   keyword: String(route.query.keyword ?? "") || undefined,
   contentType: (String(route.query.type ?? "") || undefined) as PostContentType | undefined,
+  from: String(route.query.from ?? "") || undefined,
+  to: String(route.query.to ?? "") || undefined,
   sort: (String(route.query.sort ?? "LATEST") || "LATEST") as PostSearchCriteria["sort"],
 }));
 
-/** 契约要求至少一个筛选条件；本页只有关键词与内容形态，故以二者是否填写为准。 */
-const hasFilter = computed(() => Boolean(criteria.value.keyword || criteria.value.contentType));
+/** 契约要求至少一个筛选条件；关键词、内容形态、日期区间任一填写即可检索。 */
+const hasFilter = computed(() =>
+  Boolean(
+    criteria.value.keyword ||
+    criteria.value.contentType ||
+    criteria.value.from ||
+    criteria.value.to,
+  ),
+);
 
 const searchQuery = useSearchQuery(criteria.value, hasFilter.value);
 const results = computed<PostCardItem[]>(() => searchQuery.data.value ?? []);
@@ -39,6 +50,8 @@ watch(
     keyword.value = String(route.query.keyword ?? "");
     contentType.value = String(route.query.type ?? "");
     sort.value = String(route.query.sort ?? "LATEST");
+    from.value = String(route.query.from ?? "");
+    to.value = String(route.query.to ?? "");
   },
 );
 
@@ -48,6 +61,8 @@ function submit(): void {
     query: {
       ...(keyword.value.trim() ? { keyword: keyword.value.trim() } : {}),
       ...(contentType.value ? { type: contentType.value } : {}),
+      ...(from.value ? { from: from.value } : {}),
+      ...(to.value ? { to: to.value } : {}),
       ...(sort.value && sort.value !== "LATEST" ? { sort: sort.value } : {}),
     },
   });
@@ -106,6 +121,28 @@ function openPost(postId: string): void {
               <option value="TOP_RATED">最高分</option>
             </select>
           </label>
+
+          <label class="flex items-center gap-2 text-muted-foreground">
+            发布日起
+            <input
+              v-model="from"
+              type="date"
+              aria-label="发布日起点"
+              class="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
+              @change="submit"
+            />
+          </label>
+
+          <label class="flex items-center gap-2 text-muted-foreground">
+            至
+            <input
+              v-model="to"
+              type="date"
+              aria-label="发布日终点"
+              class="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
+              @change="submit"
+            />
+          </label>
         </div>
       </form>
 
@@ -116,9 +153,7 @@ function openPost(postId: string): void {
         role="status"
       >
         <p class="text-sm font-medium text-foreground">输入关键词或选择内容形态开始检索</p>
-        <p class="text-xs text-muted-foreground">
-          日期区间与标签筛选待接入（与 #25 的接口参数一并补齐）
-        </p>
+        <p class="text-xs text-muted-foreground">标签筛选待接入（需要公开标签列表接口）</p>
       </div>
 
       <WaterfallGrid

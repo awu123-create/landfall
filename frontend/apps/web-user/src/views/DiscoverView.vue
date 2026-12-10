@@ -1,18 +1,39 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { RouterLink, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   WaterfallGrid,
   useDiscoverQuery,
   useOpenAuthorProfile,
   type PostCardItem,
+  type PostSortKey,
 } from "@/features/feed";
 import { AppShell } from "@/layouts";
 
+const SORT_OPTIONS: { key: PostSortKey; label: string }[] = [
+  { key: "RECOMMEND", label: "推荐" },
+  { key: "LATEST", label: "最新" },
+  { key: "HOT", label: "最热" },
+  { key: "TOP_RATED", label: "最高分" },
+];
+
+const route = useRoute();
 const router = useRouter();
 const openAuthorProfile = useOpenAuthorProfile();
-const feedQuery = useDiscoverQuery();
+
+/** 排序档位来自 URL，刷新与分享链接都能还原。 */
+const sort = computed<PostSortKey>(() => {
+  const raw = String(route.query.sort ?? "LATEST");
+  return SORT_OPTIONS.some((option) => option.key === raw) ? (raw as PostSortKey) : "LATEST";
+});
+
+const feedQuery = useDiscoverQuery(sort);
 const posts = computed<PostCardItem[]>(() => feedQuery.data.value ?? []);
+
+function changeSort(key: PostSortKey): void {
+  if (key === sort.value) return;
+  void router.replace({ name: "discover", query: key === "LATEST" ? {} : { sort: key } });
+}
 
 function openPost(postId: string): void {
   void router.push({ name: "post-detail", params: { postId } });
@@ -22,9 +43,23 @@ function openPost(postId: string): void {
 <template>
   <AppShell>
     <div class="mx-auto max-w-[1600px] px-3 py-4 lg:px-6 lg:py-6">
-      <div class="mb-4 flex items-baseline gap-3">
+      <div class="mb-4 flex flex-wrap items-center gap-3">
         <h1 class="text-base font-semibold text-foreground">发现</h1>
-        <p class="text-xs text-muted-foreground">按最新排序</p>
+
+        <div class="flex flex-wrap gap-1" role="tablist" aria-label="排序档位">
+          <button
+            v-for="option in SORT_OPTIONS"
+            :key="option.key"
+            type="button"
+            role="tab"
+            :aria-selected="sort === option.key"
+            class="rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted aria-[selected=true]:bg-foreground aria-[selected=true]:font-semibold aria-[selected=true]:text-background"
+            @click="changeSort(option.key)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+
         <RouterLink to="/search" class="ml-auto text-xs text-brand hover:underline"
           >搜索</RouterLink
         >

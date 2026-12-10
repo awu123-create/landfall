@@ -1,6 +1,9 @@
 /** 作品内容形态，与后端 `post_type` / 契约 `contentType` 保持一致。 */
 export type PostContentType = "TEXT" | "IMAGE" | "VIDEO";
 
+/** 发现流排序档位，与契约 `sort` 参数一致。 */
+export type PostSortKey = "LATEST" | "HOT" | "TOP_RATED" | "RECOMMEND";
+
 /** 封面宽高比。图文常见 1:1 / 3:4 / 4:5，视频封面 16:9 / 9:16；缺省按 4:5 渲染。 */
 export type CoverAspect = "1:1" | "3:4" | "4:5" | "16:9" | "9:16";
 
