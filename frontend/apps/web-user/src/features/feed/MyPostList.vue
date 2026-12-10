@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Pencil } from "@lucide/vue";
+import { Pencil, Trash2 } from "@lucide/vue";
 import { Button, Skeleton } from "@landfall/ui";
 import { computed } from "vue";
 import type { MyPostItem, PostStatus, PostVisibility } from "./models";
@@ -17,6 +17,7 @@ const emit = defineEmits<{
   select: [postId: string];
   retry: [];
   edit: [postId: string];
+  delete: [postId: string];
 }>();
 
 const STATUS_LABEL: Record<PostStatus, string> = {
@@ -104,18 +105,30 @@ function formatDate(iso: string): string {
           </div>
         </div>
 
-        <!-- 包 2 的编辑页就绪后替换为编辑路由跳转 -->
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled
-          title="编辑功能待接入（包 2）"
-          @click="emit('edit', post.postId)"
-        >
-          <Pencil class="size-3.5" aria-hidden="true" />
-          编辑
-        </Button>
+        <div class="flex shrink-0 gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="post.status === 'DELETED'"
+            :aria-label="`编辑作品：${post.title}`"
+            @click="emit('edit', post.postId)"
+          >
+            <Pencil class="size-3.5" aria-hidden="true" />
+            编辑
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="post.status === 'DELETED'"
+            :aria-label="`删除作品：${post.title}`"
+            @click="emit('delete', post.postId)"
+          >
+            <Trash2 class="size-3.5" aria-hidden="true" />
+            删除
+          </Button>
+        </div>
       </li>
     </ul>
   </div>

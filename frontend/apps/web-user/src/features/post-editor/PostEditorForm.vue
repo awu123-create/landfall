@@ -1,0 +1,159 @@
+<script setup lang="ts">
+import type { CreatePostReq, CreatePostReqVisibility } from "@landfall/shared";
+import { Button, Input, Label, Textarea } from "@landfall/ui";
+import { computed, ref } from "vue";
+import {
+  FALLBACK_LIMITS,
+  MediaUploader,
+  useUploadLimitsQuery,
+  type PlayableMedia,
+  type UploadedMedia,
+} from "@/features/media";
+import type { EditorInitialValues } from "./use-edit-draft";
+import { useSavePostMutation } from "./use-save-post";
+
+const props = defineProps<{
+  mode: "create" | "edit";
+  initial?: EditorInitialValues;
+}>();
+
+const title = ref(props.initial?.title ?? "");
+const content = ref(props.initial?.content ?? "");
+const visibility = ref<CreatePostReqVisibility>(props.initial?.visibility ?? "PUBLIC");
+const tagInput = ref((props.initial?.tagNames ?? []).join(", "));
+const assets = ref<UploadedMedia[]>(toUploaded(props.initial?.media ?? []));
+const isUploading = ref(false);
+const fieldErrors = ref<{ title?: string; content?: string; tags?: string; media?: string }>({});
+const submitError = ref<string | null>(null);
+
+const limitsQuery = useUploadLimitsQuery();
+const limits = computed(() => limitsQuery.data.value ?? FALLBACK_LIMITS);
+const mutation = useSavePostMutation();
+const isSubmitting = computed(() => mutation.isPending.value || isUploading.value);
+const submitLabel = computed(() => {
+  if (mutation.isPending.value) return props.mode === "edit" ? "保存中…" : "发布中…";
+  return props.mode === "edit" ? "保存修改" : "发布";
+});
+
+function toUploaded(media: PlayableMedia[]): UploadedMedia[] {
+  return media.map((item) => ({
+    assetId: item.assetId,
+    mediaType: item.mediaType,
+    rawUrl: item.rawUrl,
+    coverUrl: item.coverUrl,
+    playMode: item.playMode,
+    width: null,
+    height: null,
+  }));
+}
+
+function parseTags(): string[] {
+  return Array.from(
+    new Set(
+      tagInput.value
+        .split(/[,，\s]+/)
+        .map((tag) => tag.trim().replace(/^#+/, ""))
+        .filter(Boolean),
+    ),
+  );
+}
+
+function validateMedia(): string | null {
+  const videos = assets.value.filter((item) => item.mediaType === "VIDEO");
+  if (videos.length > 0 && assets.value.length > 1) {
+    return "视频作品只能包含 1 个视频，不能与图片混排";
+  }
+  if (videos.length === 0 && assets.value.length > limits.value.maxImagesPerPost) {
+    return `最多上传 ${limits.value.maxImagesPerPost} 张图片`;
+  }
+  return null;
+}
+
+async function handleSubmit(): Promise<void> {
+  submitError.value = null;
+  fieldErrors.value = {};
+
+  const trimmedTitle = title.value.trim();
+  const trimmedContent = content.value.trim();
+  const tagNames = parseTags();
+
+  if (!trimmedTitle) fieldErrors.value.title = "标题不能为空";
+  else if (trimmedTitle.length > 100) fieldErrors.value.title = "标题不能超过 100 字";
+  if (!trimmedContent) fieldErrors.value.content = "正文不能为空";
+  if (tagNames.length > 10) fieldErrors.value.tags = "最多 10 个标签";
+  else if (tagNames.some((tag) => tag.length > 50)) {
+    fieldErrors.value.tags = "单个标签不能超过 50 字";
+  }
+  const mediaError = validateMedia();
+  if (mediaError) fieldErrors.value.media = mediaError;
+
+  if (Object.keys(fieldErrors.value).length > 0) return;
+
+  const req: CreatePostReq = {
+    title: trimmedTitle,
+    content: trimmedContent,
+    visibility: visibility.value,
+    tagNames,
+    assetIds: assets.value.map((item) => item.assetId),
+  };
+
+  try {
+    await mutation.mutateAsync({ postId: props.initial?.postId, req });
+  } catch (error) {
+    submitError.value = error instanceof Error ? error.message : "提交失败，请稍后重试";
+  }
+}
+</script>
+
+<template>
+  <form
+    class="flex flex-col gap-5 rounded-card bg-card p-5 shadow-card lg:p-6"
+    @submit.prevent="handleSubmit"
+  >
+    <MediaUploader
+      v-model="assets"
+      :limits="limits"
+      :disabled="isSubmitting"
+      @update:busy="isUploading = $event"
+    />
+    <p v-if="fieldErrors.media" class="text-xs text-destructive">{{ fieldErrors.media }}</p>
+
+    <div class="flex flex-col gap-1.5">
+      <Label for="post-title">标题</Label>
+      <Input id="post-title" v-model="title" maxlength="100" placeholder="给作品起个标题" />
+      <p v-if="fieldErrors.title" class="text-xs text-destructive">{{ fieldErrors.title }}</p>
+    </div>
+
+    <div class="flex flex-col gap-1.5">
+      <Label for="post-content">正文</Label>
+      <Textarea id="post-content" v-model="content" rows="8" placeholder="写下你想分享的内容" />
+      <p v-if="fieldErrors.content" class="text-xs text-destructive">{{ fieldErrors.content }}</p>
+    </div>
+
+    <div class="flex flex-col gap-1.5">
+      <Label for="post-visibility">可见性</Label>
+      <select
+        id="post-visibility"
+        v-model="visibility"
+        class="h-9 rounded-md border border-input bg-background px-3 text-sm"
+      >
+        <option value="PUBLIC">公开</option>
+        <option value="FRIENDS">仅互关好友</option>
+        <option value="PRIVATE">仅自己</option>
+      </select>
+    </div>
+
+    <div class="flex flex-col gap-1.5">
+      <Label for="post-tags">标签（可选，用逗号分隔）</Label>
+      <Input id="post-tags" v-model="tagInput" placeholder="例如：Java, 后端" />
+      <p v-if="fieldErrors.tags" class="text-xs text-destructive">{{ fieldErrors.tags }}</p>
+    </div>
+
+    <p v-if="submitError" role="alert" class="text-sm text-destructive">{{ submitError }}</p>
+    <p v-if="isUploading" class="text-xs text-muted-foreground">素材上传中，完成后即可提交</p>
+
+    <div class="flex justify-end">
+      <Button type="submit" :disabled="isSubmitting">{{ submitLabel }}</Button>
+    </div>
+  </form>
+</template>

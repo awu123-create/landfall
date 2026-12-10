@@ -73,7 +73,11 @@ class PostEditDeleteIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.visibility").value("PUBLIC"))
                 .andExpect(jsonPath("$.data.tagNames", containsInAnyOrder("java", "backend")))
                 .andExpect(jsonPath("$.data.assetIds[0]").value(second.toString()))
-                .andExpect(jsonPath("$.data.assetIds[1]").value(first.toString()));
+                .andExpect(jsonPath("$.data.assetIds[1]").value(first.toString()))
+                .andExpect(jsonPath("$.data.media[0].assetId").value(second.toString()))
+                .andExpect(jsonPath("$.data.media[0].mediaType").value("IMAGE"))
+                .andExpect(jsonPath("$.data.media[0].rawUrl").isNotEmpty())
+                .andExpect(jsonPath("$.data.media[1].assetId").value(first.toString()));
     }
 
     @Test

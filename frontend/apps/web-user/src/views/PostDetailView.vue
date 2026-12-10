@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ArrowLeft, ChevronLeft, ChevronRight, Heart, MessageCircle, Star } from "@lucide/vue";
+import { ArrowLeft, Heart, MessageCircle, Star } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
-import { computed, ref, watch } from "vue";
+import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useCurrentUserQuery } from "@/features/auth";
 import { useOpenAuthorProfile, usePostDetailQuery } from "@/features/feed";
+import { MediaGallery } from "@/features/media";
 import { FollowButton } from "@/features/social";
 import { AppShell } from "@/layouts";
 
@@ -19,39 +20,13 @@ const isLoading = computed(() => detailQuery.isPending.value);
 const isNotFound = computed(() => detailQuery.isSuccess.value && post.value === null);
 const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCase() ?? "");
 
-/** 媒体轮播：图文作品按 1~9 图逐张切换；视频作品走播放器分支。 */
-const activeIndex = ref(0);
+/** 媒体展示交给 features/media 的 MediaGallery：多图切换与视频播放都在那里实现。 */
 const media = computed(() => post.value?.media ?? []);
-const activeMedia = computed(() => media.value[activeIndex.value] ?? null);
-const hasManyImages = computed(
-  () => media.value.length > 1 && media.value.every((item) => item.mediaType === "IMAGE"),
-);
-
-watch(media, () => {
-  activeIndex.value = 0;
-});
-
-function previousImage(): void {
-  if (media.value.length === 0) return;
-  activeIndex.value = (activeIndex.value - 1 + media.value.length) % media.value.length;
-}
-
-function nextImage(): void {
-  if (media.value.length === 0) return;
-  activeIndex.value = (activeIndex.value + 1) % media.value.length;
-}
 
 const viewerId = computed(() => currentUserQuery.data.value?.userId ?? null);
 const isSelf = computed(() => Boolean(post.value && viewerId.value === post.value.author.userId));
 const isFollowing = computed(() => post.value?.currentUser?.followingAuthor === true);
 const isMutualFollow = computed(() => post.value?.currentUser?.mutualFollow === true);
-
-/** 视频能否直接用原生播放器播放 HLS（Safari 可以，Chrome 需要 hls.js）。 */
-const canPlayHls = computed(() => {
-  if (typeof document === "undefined") return false;
-  const probe = document.createElement("video");
-  return Boolean(probe.canPlayType("application/vnd.apple.mpegurl"));
-});
 </script>
 
 <template>
@@ -94,64 +69,7 @@ const canPlayHls = computed(() => {
       </div>
 
       <article v-else-if="post" class="overflow-hidden rounded-card bg-card shadow-card">
-        <!-- 媒体区：图文逐张轮播；视频走播放器（HLS 在不支持的浏览器上给出提示） -->
-        <div v-if="media.length > 0" class="relative bg-muted" data-testid="post-media">
-          <template v-if="activeMedia?.mediaType === 'VIDEO'">
-            <video
-              v-if="activeMedia.playMode === 'RANGE' || canPlayHls"
-              class="max-h-[640px] w-full bg-black"
-              :src="
-                activeMedia.playMode === 'HLS' ? (activeMedia.hlsUrl ?? '') : activeMedia.rawUrl
-              "
-              :poster="activeMedia.coverUrl ?? undefined"
-              controls
-              preload="metadata"
-            />
-            <div
-              v-else
-              class="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-black text-xs text-white/70"
-            >
-              <img
-                v-if="activeMedia.coverUrl"
-                :src="activeMedia.coverUrl"
-                :alt="`${post.title} 的封面`"
-                class="absolute inset-0 size-full object-cover opacity-60"
-              />
-              <p class="relative">当前浏览器不支持 HLS 播放，请用 Safari 打开或等待播放器接入</p>
-            </div>
-          </template>
-
-          <img
-            v-else
-            :src="activeMedia?.rawUrl ?? ''"
-            :alt="`${post.title} 的第 ${activeIndex + 1} 张图`"
-            class="max-h-[640px] w-full object-contain"
-          />
-
-          <template v-if="hasManyImages">
-            <button
-              type="button"
-              class="absolute left-2 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-foreground/60 text-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              aria-label="上一张"
-              @click="previousImage"
-            >
-              <ChevronLeft class="size-5" />
-            </button>
-            <button
-              type="button"
-              class="absolute right-2 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-foreground/60 text-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              aria-label="下一张"
-              @click="nextImage"
-            >
-              <ChevronRight class="size-5" />
-            </button>
-            <span
-              class="absolute bottom-2 right-2 rounded-full bg-foreground/60 px-2 py-0.5 text-[11px] text-background"
-            >
-              {{ activeIndex + 1 }} / {{ media.length }}
-            </span>
-          </template>
-        </div>
+        <MediaGallery v-if="media.length > 0" :media="media" :title="post.title" />
 
         <div class="flex flex-col gap-4 p-5 lg:p-6">
           <div class="flex items-center gap-3">
