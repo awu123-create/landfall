@@ -2,12 +2,11 @@ package com.landfall.module.media.internal;
 
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import com.landfall.storage.StorageProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,9 +18,9 @@ class MediaFileService {
     private final JdbcTemplate jdbcTemplate;
     private final Path rootLocation;
 
-    MediaFileService(JdbcTemplate jdbcTemplate, @Value("${landfall.storage.local-path:./uploads}") String localPath) {
+    MediaFileService(JdbcTemplate jdbcTemplate, StorageProperties storageProperties) {
         this.jdbcTemplate = jdbcTemplate;
-        this.rootLocation = Paths.get(localPath).toAbsolutePath().normalize();
+        this.rootLocation = storageProperties.localPath().toAbsolutePath().normalize();
     }
 
     Resource loadImage(UUID assetId) {

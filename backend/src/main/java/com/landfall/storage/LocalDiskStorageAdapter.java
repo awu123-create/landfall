@@ -7,24 +7,23 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Locale;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 @Component
 public class LocalDiskStorageAdapter implements StorageAdapter {
 
-    private static final long MAX_FILE_SIZE = 50 * 1024 * 1024L; // 50MB 大小限制
-    private static final List<String> ALLOWED_EXTENSIONS = List.of("jpg", "jpeg", "png", "mp4");
-
     private final Path rootLocation;
+    private final long maxFileSizeBytes;
+    private final List<String> allowedExtensions;
 
-    // 使用构造器注入，从配置文件读取上传路径，默认是 ./uploads
-    public LocalDiskStorageAdapter(@Value("${landfall.storage.local-path:./uploads}") String uploadPath) {
-        this.rootLocation = Paths.get(uploadPath).toAbsolutePath().normalize();
+    // 使用构造器注入，落盘目录与准入约束统一来自 landfall.storage.*
+    public LocalDiskStorageAdapter(StorageProperties properties) {
+        this.rootLocation = properties.localPath().toAbsolutePath().normalize();
+        this.maxFileSizeBytes = properties.maxFileSize().toBytes();
+        this.allowedExtensions = properties.allowedExtensions();
     }
 
     @Override
@@ -35,7 +34,7 @@ public class LocalDiskStorageAdapter implements StorageAdapter {
         }
 
         // 2. 大小校验
-        if (file.getSize() > MAX_FILE_SIZE) {
+        if (file.getSize() > maxFileSizeBytes) {
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }
 
@@ -45,7 +44,7 @@ public class LocalDiskStorageAdapter implements StorageAdapter {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION);
         }
         String extension = getExtension(originalFilename);
-        if (!ALLOWED_EXTENSIONS.contains(extension)) {
+        if (!allowedExtensions.contains(extension)) {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION);
         }
 
