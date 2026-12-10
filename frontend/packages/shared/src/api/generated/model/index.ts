@@ -46,6 +46,7 @@ export * from "./postAuthorResp.ts";
 export * from "./postDetailResp.ts";
 export * from "./postEditResp.ts";
 export * from "./postEditRespVisibility.ts";
+export * from "./postInteractionStateResp.ts";
 export * from "./postMediaResp.ts";
 export * from "./postRatingResp.ts";
 export * from "./postResp.ts";
