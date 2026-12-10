@@ -9,7 +9,13 @@
  * 封面用内联 SVG，不依赖公网图片，断网也能完整展示。
  */
 
-import type { MyPostItem, PostCardItem, PostContentType, PostDetailItem } from "./models";
+import type {
+  MyPostItem,
+  PostCardItem,
+  PostContentType,
+  PostDetailItem,
+  PostMediaItem,
+} from "./models";
 import type { PostSearchCriteria } from "./search-criteria";
 
 const TITLES = [
@@ -110,23 +116,43 @@ function buildDetail(postId: string): PostDetailItem | null {
       "这里是被作品正文占位的示例文本。真实内容会在 #24 的详情接口接入后由后端返回，" +
       "当前长度用来验证详情页在长文本下的行宽与行距是否舒服。\n\n" +
       "第二段用来观察段落间距。详情页是单栏布局，正文宽度控制在 680px 左右，避免大屏上单行过长。",
-    media:
-      card.contentType === "TEXT"
-        ? []
-        : [
-            {
-              assetId: `asset-${index}-1`,
-              mediaType: card.contentType === "VIDEO" ? "VIDEO" : "IMAGE",
-              rawUrl: card.coverUrl ?? "",
-              coverUrl: card.coverUrl,
-              playMode: card.contentType === "VIDEO" ? "RANGE" : "IMAGE",
-              width: 1080,
-              height: 1440,
-            },
-          ],
+    media: buildMockMedia(card, index),
     rating: { avg: card.stats.ratingAvg, count: card.stats.ratingCount },
     currentUser: null,
   };
+}
+
+/** 图文作品给 2~5 张占位图以验证轮播；视频作品给 1 条 RANGE 播放项。 */
+function buildMockMedia(card: PostCardItem, index: number): PostMediaItem[] {
+  if (card.contentType === "TEXT") {
+    return [];
+  }
+  if (card.contentType === "VIDEO") {
+    return [
+      {
+        assetId: `asset-${index}-v`,
+        mediaType: "VIDEO",
+        rawUrl: card.coverUrl ?? "",
+        coverUrl: card.coverUrl,
+        playMode: "RANGE",
+        width: 1080,
+        height: 1920,
+      },
+    ];
+  }
+  const count = 2 + (index % 4);
+  return Array.from({ length: count }, (_, offset) => {
+    const cover = placeholderCover(index * 10 + offset);
+    return {
+      assetId: `asset-${index}-${offset}`,
+      mediaType: "IMAGE" as const,
+      rawUrl: cover,
+      coverUrl: cover,
+      playMode: "IMAGE" as const,
+      width: 1080,
+      height: 1440,
+    };
+  });
 }
 
 /** 详情页的临时数据；不存在的 ID 返回 null，用于验证 404 分支。 */

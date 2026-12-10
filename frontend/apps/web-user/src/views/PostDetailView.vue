@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ArrowLeft, Heart, MessageCircle, Star } from "@lucide/vue";
+import { ArrowLeft, ChevronLeft, ChevronRight, Heart, MessageCircle, Star } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useCurrentUserQuery } from "@/features/auth";
-import { usePostDetailQuery, useOpenAuthorProfile } from "@/features/feed";
+import { useOpenAuthorProfile, usePostDetailQuery } from "@/features/feed";
 import { FollowButton } from "@/features/social";
 import { AppShell } from "@/layouts";
 
@@ -13,12 +13,45 @@ const openAuthorProfile = useOpenAuthorProfile();
 const postId = computed(() => String(route.params.postId ?? ""));
 const detailQuery = usePostDetailQuery(postId);
 const currentUserQuery = useCurrentUserQuery();
-const currentUserId = computed(() => currentUserQuery.data.value?.userId ?? null);
 
 const post = computed(() => detailQuery.data.value ?? null);
 const isLoading = computed(() => detailQuery.isPending.value);
 const isNotFound = computed(() => detailQuery.isSuccess.value && post.value === null);
 const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCase() ?? "");
+
+/** 媒体轮播：图文作品按 1~9 图逐张切换；视频作品走播放器分支。 */
+const activeIndex = ref(0);
+const media = computed(() => post.value?.media ?? []);
+const activeMedia = computed(() => media.value[activeIndex.value] ?? null);
+const hasManyImages = computed(
+  () => media.value.length > 1 && media.value.every((item) => item.mediaType === "IMAGE"),
+);
+
+watch(media, () => {
+  activeIndex.value = 0;
+});
+
+function previousImage(): void {
+  if (media.value.length === 0) return;
+  activeIndex.value = (activeIndex.value - 1 + media.value.length) % media.value.length;
+}
+
+function nextImage(): void {
+  if (media.value.length === 0) return;
+  activeIndex.value = (activeIndex.value + 1) % media.value.length;
+}
+
+const viewerId = computed(() => currentUserQuery.data.value?.userId ?? null);
+const isSelf = computed(() => Boolean(post.value && viewerId.value === post.value.author.userId));
+const isFollowing = computed(() => post.value?.currentUser?.followingAuthor === true);
+const isMutualFollow = computed(() => post.value?.currentUser?.mutualFollow === true);
+
+/** 视频能否直接用原生播放器播放 HLS（Safari 可以，Chrome 需要 hls.js）。 */
+const canPlayHls = computed(() => {
+  if (typeof document === "undefined") return false;
+  const probe = document.createElement("video");
+  return Boolean(probe.canPlayType("application/vnd.apple.mpegurl"));
+});
 </script>
 
 <template>
@@ -61,24 +94,63 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
       </div>
 
       <article v-else-if="post" class="overflow-hidden rounded-card bg-card shadow-card">
-        <!-- 媒体区：图片直接展示；视频在 HLS/Range 播放器接入前先用封面 + 播放标记占位 -->
-        <div v-if="post.media.length > 0" class="relative bg-muted" data-testid="post-media">
-          <img
-            :src="post.media[0]?.coverUrl ?? post.media[0]?.rawUrl ?? ''"
-            :alt="`${post.title} 的封面`"
-            class="max-h-[640px] w-full object-cover"
-          />
-          <span
-            v-if="post.media[0]?.mediaType === 'VIDEO'"
-            class="absolute inset-0 grid place-items-center bg-foreground/20"
-            aria-hidden="true"
-          >
-            <span
-              class="grid size-14 place-items-center rounded-full bg-foreground/70 text-background"
+        <!-- 媒体区：图文逐张轮播；视频走播放器（HLS 在不支持的浏览器上给出提示） -->
+        <div v-if="media.length > 0" class="relative bg-muted" data-testid="post-media">
+          <template v-if="activeMedia?.mediaType === 'VIDEO'">
+            <video
+              v-if="activeMedia.playMode === 'RANGE' || canPlayHls"
+              class="max-h-[640px] w-full bg-black"
+              :src="
+                activeMedia.playMode === 'HLS' ? (activeMedia.hlsUrl ?? '') : activeMedia.rawUrl
+              "
+              :poster="activeMedia.coverUrl ?? undefined"
+              controls
+              preload="metadata"
+            />
+            <div
+              v-else
+              class="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-black text-xs text-white/70"
             >
-              ▶
+              <img
+                v-if="activeMedia.coverUrl"
+                :src="activeMedia.coverUrl"
+                :alt="`${post.title} 的封面`"
+                class="absolute inset-0 size-full object-cover opacity-60"
+              />
+              <p class="relative">当前浏览器不支持 HLS 播放，请用 Safari 打开或等待播放器接入</p>
+            </div>
+          </template>
+
+          <img
+            v-else
+            :src="activeMedia?.rawUrl ?? ''"
+            :alt="`${post.title} 的第 ${activeIndex + 1} 张图`"
+            class="max-h-[640px] w-full object-contain"
+          />
+
+          <template v-if="hasManyImages">
+            <button
+              type="button"
+              class="absolute left-2 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-foreground/60 text-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              aria-label="上一张"
+              @click="previousImage"
+            >
+              <ChevronLeft class="size-5" />
+            </button>
+            <button
+              type="button"
+              class="absolute right-2 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-foreground/60 text-background focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              aria-label="下一张"
+              @click="nextImage"
+            >
+              <ChevronRight class="size-5" />
+            </button>
+            <span
+              class="absolute bottom-2 right-2 rounded-full bg-foreground/60 px-2 py-0.5 text-[11px] text-background"
+            >
+              {{ activeIndex + 1 }} / {{ media.length }}
             </span>
-          </span>
+          </template>
         </div>
 
         <div class="flex flex-col gap-4 p-5 lg:p-6">
@@ -104,13 +176,16 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
                 <p class="text-xs text-muted-foreground">{{ post.createdAt.slice(0, 10) }}</p>
               </div>
             </button>
-            <FollowButton
-              class="ml-auto"
-              :user-id="post.author.userId"
-              :is-following="post.currentUser?.followingAuthor ?? false"
-              :is-mutual-follow="post.currentUser?.mutualFollow ?? false"
-              :is-self="currentUserId === post.author.userId"
-            />
+
+            <!-- 未登录时仍显示按钮：点击会由包 5 的组件拉起登录流程 -->
+            <div class="ml-auto">
+              <FollowButton
+                :user-id="post.author.userId"
+                :is-following="isFollowing"
+                :is-mutual-follow="isMutualFollow"
+                :is-self="isSelf"
+              />
+            </div>
           </div>
 
           <h1 class="text-xl font-semibold leading-relaxed text-foreground">{{ post.title }}</h1>
@@ -146,7 +221,7 @@ const initial = computed(() => post.value?.author.nickname.slice(0, 1).toUpperCa
             </span>
           </div>
 
-          <!-- 包 4 的互动操作栏挂载点；#21 批量互动状态与点赞收藏合入后替换为 <ActionBar /> -->
+          <!-- 包 4 的互动操作栏挂载点；点赞/收藏/评分合入后替换 -->
           <div class="flex flex-wrap gap-2" data-testid="interaction-mount">
             <Button type="button" variant="outline" size="sm" disabled title="点赞待接入（包 4）">
               <Heart class="size-4" aria-hidden="true" />点赞
