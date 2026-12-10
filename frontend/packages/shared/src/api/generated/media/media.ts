@@ -51,14 +51,29 @@ export const uploadConfig = (
   );
 };
 /**
- * @summary 读取图片原始字节流
+ * @summary 读取视频封面（未抽帧时 404）
  */
-export const serveImage = (
-  assetId: string,
-  options?: SecondParameter<typeof customInstance<Blob>>,
-) => {
+export const cover = (assetId: string, options?: SecondParameter<typeof customInstance<Blob>>) => {
+  return customInstance<Blob>(
+    { url: `/api/v1/public/media/${assetId}/cover`, method: "GET", responseType: "blob" },
+    options,
+  );
+};
+/**
+ * @summary 读取原始字节流（图片/视频，支持 HTTP Range 206）
+ */
+export const raw = (assetId: string, options?: SecondParameter<typeof customInstance<Blob>>) => {
   return customInstance<Blob>(
     { url: `/api/v1/public/media/${assetId}/raw`, method: "GET", responseType: "blob" },
+    options,
+  );
+};
+/**
+ * @summary 读取图片缩略图
+ */
+export const thumb = (assetId: string, options?: SecondParameter<typeof customInstance<Blob>>) => {
+  return customInstance<Blob>(
+    { url: `/api/v1/public/media/${assetId}/thumb`, method: "GET", responseType: "blob" },
     options,
   );
 };
@@ -69,4 +84,6 @@ type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 export type UploadResult = NonNullable<Awaited<ReturnType<typeof upload>>>;
 export type UploadConfigResult = NonNullable<Awaited<ReturnType<typeof uploadConfig>>>;
-export type ServeImageResult = NonNullable<Awaited<ReturnType<typeof serveImage>>>;
+export type CoverResult = NonNullable<Awaited<ReturnType<typeof cover>>>;
+export type RawResult = NonNullable<Awaited<ReturnType<typeof raw>>>;
+export type ThumbResult = NonNullable<Awaited<ReturnType<typeof thumb>>>;

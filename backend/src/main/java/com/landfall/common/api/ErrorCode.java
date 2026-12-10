@@ -36,6 +36,8 @@ public enum ErrorCode {
     MEDIA_ASSET_ALREADY_BOUND(30107, HttpStatus.BAD_REQUEST, "素材已绑定其他作品"),
     MEDIA_COUNT_INVALID(30108, HttpStatus.BAD_REQUEST, "素材数量不合法"),
     MEDIA_TYPE_MISMATCH(30109, HttpStatus.BAD_REQUEST, "图文与视频不能混排"),
+    RANGE_NOT_SATISFIABLE(30110, HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "请求的字节区间不可满足"),
+    MEDIA_DERIVED_NOT_FOUND(30111, HttpStatus.NOT_FOUND, "媒体派生文件不存在（缩略图或封面）"),
 
     // 包 2 标签写入限制 (302xx)
     TAG_COUNT_EXCEEDED(30201, HttpStatus.BAD_REQUEST, "标签数量超过上限"),
