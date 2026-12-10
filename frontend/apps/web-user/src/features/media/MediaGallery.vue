@@ -2,7 +2,7 @@
 import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import type { PlayableMedia } from "./models";
-import { mediaStreamUrl } from "./urls";
+import { resolveMediaUrl } from "./urls";
 import VideoPlayer from "./VideoPlayer.vue";
 
 const props = defineProps<{
@@ -29,7 +29,7 @@ function move(delta: number): void {
 function imageUrl(index: number): string {
   const item = props.media[index];
   // 展示用原图（瀑布流卡片才用缩略图），保证详情页清晰度
-  return item ? mediaStreamUrl(item.assetId, "raw") : "";
+  return item ? resolveMediaUrl(item, "raw") : "";
 }
 </script>
 
