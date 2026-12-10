@@ -1,16 +1,30 @@
 import {
   collect as collectPost,
+  createComment,
+  deleteComment,
   interactionState,
   like as likePost,
+  listComments,
+  rate,
+  ratingState,
   uncollect as uncollectPost,
   unlike as unlikePost,
+  type CommentItemResp,
+  type CreateCommentReq,
+  type PageResultCommentItemResp,
   type PostInteractionStateResp,
+  type PostRatingStateResp,
 } from "@landfall/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { feedKeys, isMockFeedEnabled } from "@/features/feed";
 import {
+  mockComments,
+  mockCreateComment,
+  mockDeleteComment,
   mockInteractionState,
+  mockRate,
+  mockRatingState,
   toggleMockInteraction,
   type MockInteractionSeed,
 } from "./mock-interaction";
@@ -20,14 +34,14 @@ export type InteractionAction = "like" | "unlike" | "collect" | "uncollect";
 export const interactionKeys = {
   all: ["interaction"] as const,
   state: (postId: string) => [...interactionKeys.all, "state", postId] as const,
+  rating: (postId: string) => [...interactionKeys.all, "rating", postId] as const,
+  comments: (postId: string) => [...interactionKeys.all, "comments", postId] as const,
+  rootComments: (postId: string) => [...interactionKeys.comments(postId), "roots"] as const,
+  replies: (postId: string, rootId: string) =>
+    [...interactionKeys.comments(postId), "replies", rootId] as const,
 };
 
-/**
- * 作品互动状态：公开读接口，游客同样可读（liked / collected 恒为 false）。
- *
- * <p>与发现流共用演示开关：`isMockFeedEnabled()` 为真时读本地演示状态，
- * 详情页会把 `post.stats` 作为初始计数传进来，保证离线演示时数字与页面一致。
- */
+/** 作品互动状态：公开读接口，游客同样可读（liked / collected 恒为 false）。 */
 export function useInteractionStateQuery(
   postId: MaybeRefOrGetter<string>,
   seed?: MaybeRefOrGetter<MockInteractionSeed | undefined>,
@@ -44,9 +58,7 @@ export function useInteractionStateQuery(
   });
 }
 
-/**
- * 点赞/收藏写操作：后端返回最新状态，成功后就地回写详情页缓存，按钮与计数无需重新拉取。
- */
+/** 点赞/收藏写操作：后端返回最新状态，成功后就地回写详情页缓存。 */
 export function useInteractionMutation(
   postId: MaybeRefOrGetter<string>,
   seed?: MaybeRefOrGetter<MockInteractionSeed | undefined>,
@@ -73,8 +85,115 @@ export function useInteractionMutation(
     onSuccess: (state) => {
       queryClient.setQueryData(interactionKeys.state(toValue(postId)), state);
       if (!isMockFeedEnabled()) {
-        // posts.like_count / collect_count 已在同事务更新：失效详情缓存，让统计行与操作栏同一口径。
         void queryClient.invalidateQueries({ queryKey: feedKeys.detail(toValue(postId)) });
+      }
+    },
+  });
+}
+
+/** 评分状态：均分、人数与我的评分。 */
+export function useRatingStateQuery(postId: MaybeRefOrGetter<string>) {
+  return useQuery({
+    queryKey: computed(() => interactionKeys.rating(toValue(postId))),
+    queryFn: () => {
+      const id = toValue(postId);
+      return isMockFeedEnabled() ? Promise.resolve(mockRatingState(id)) : ratingState(id);
+    },
+  });
+}
+
+/** 打分/改分：成功后就地回写评分缓存并失效详情，均分立即刷新。 */
+export function useRateMutation(postId: MaybeRefOrGetter<string>) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (score: number): Promise<PostRatingStateResp> => {
+      const id = toValue(postId);
+      return isMockFeedEnabled() ? Promise.resolve(mockRate(id, score)) : rate(id, { score });
+    },
+    onSuccess: (state) => {
+      queryClient.setQueryData(interactionKeys.rating(toValue(postId)), state);
+      if (!isMockFeedEnabled()) {
+        void queryClient.invalidateQueries({ queryKey: feedKeys.detail(toValue(postId)) });
+      }
+    },
+  });
+}
+
+/** 一级评论分页（含前两条回复预览）。 */
+export function useCommentsQuery(postId: MaybeRefOrGetter<string>, page: MaybeRefOrGetter<number>) {
+  return useQuery({
+    queryKey: computed(
+      () => [...interactionKeys.rootComments(toValue(postId)), toValue(page)] as const,
+    ),
+    queryFn: (): Promise<PageResultCommentItemResp> => {
+      const id = toValue(postId);
+      const current = { page: toValue(page) };
+      if (isMockFeedEnabled()) {
+        return Promise.resolve(mockComments(id, current));
+      }
+      return listComments(id, current) as unknown as Promise<PageResultCommentItemResp>;
+    },
+  });
+}
+
+/** 展开某个一级评论下的回复。 */
+export function useRepliesQuery(
+  postId: MaybeRefOrGetter<string>,
+  rootId: MaybeRefOrGetter<string>,
+) {
+  return useQuery({
+    queryKey: computed(() => interactionKeys.replies(toValue(postId), toValue(rootId))),
+    queryFn: (): Promise<PageResultCommentItemResp> => {
+      const id = toValue(postId);
+      if (isMockFeedEnabled()) {
+        return Promise.resolve(mockComments(id, { rootId: toValue(rootId) }));
+      }
+      return listComments(id, {
+        rootId: toValue(rootId),
+      }) as unknown as Promise<PageResultCommentItemResp>;
+    },
+  });
+}
+
+/** 发表评论/回复：成功后失效评论列表与详情统计。 */
+export function useCreateCommentMutation(postId: MaybeRefOrGetter<string>) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (req: CreateCommentReq): Promise<CommentItemResp> => {
+      const id = toValue(postId);
+      return isMockFeedEnabled()
+        ? Promise.resolve(mockCreateComment(id, req))
+        : createComment(id, req);
+    },
+    onSuccess: () => {
+      const id = toValue(postId);
+      void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(id) });
+      if (!isMockFeedEnabled()) {
+        void queryClient.invalidateQueries({ queryKey: feedKeys.detail(id) });
+      }
+    },
+  });
+}
+
+/** 删除自己的评论。 */
+export function useDeleteCommentMutation(postId: MaybeRefOrGetter<string>) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (commentId: string): Promise<void> => {
+      if (isMockFeedEnabled()) {
+        mockDeleteComment(toValue(postId), commentId);
+        return Promise.resolve();
+      }
+      return deleteComment(commentId) as unknown as Promise<void>;
+    },
+    onSuccess: () => {
+      const id = toValue(postId);
+      void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(id) });
+      if (!isMockFeedEnabled()) {
+        void queryClient.invalidateQueries({ queryKey: feedKeys.detail(id) });
       }
     },
   });

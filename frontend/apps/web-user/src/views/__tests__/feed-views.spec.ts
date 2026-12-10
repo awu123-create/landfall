@@ -23,16 +23,24 @@ vi.mock("@/features/social", () => ({
 }));
 
 // 页面已切到真实接口，测试用桩替换生成的请求函数，避免 happy-dom 发包。
-const { listFeedMock, getDetailMock, searchMock, listMineMock, interactionStateMock } = vi.hoisted(
-  () => ({
-    listFeedMock: vi.fn(),
-    getDetailMock: vi.fn(),
-    searchMock: vi.fn(),
-    listMineMock: vi.fn(),
-    // 详情页内嵌包 4 的 ActionBar 会读互动状态，这里一并打桩避免真实发包。
-    interactionStateMock: vi.fn(),
-  }),
-);
+const {
+  listFeedMock,
+  getDetailMock,
+  searchMock,
+  listMineMock,
+  interactionStateMock,
+  ratingStateMock,
+  listCommentsMock,
+} = vi.hoisted(() => ({
+  listFeedMock: vi.fn(),
+  getDetailMock: vi.fn(),
+  searchMock: vi.fn(),
+  listMineMock: vi.fn(),
+  // 详情页内嵌包 4 的互动区（点赞收藏 / 评分 / 评论）会读接口，这里一并打桩避免真实发包。
+  interactionStateMock: vi.fn(),
+  ratingStateMock: vi.fn(),
+  listCommentsMock: vi.fn(),
+}));
 
 vi.mock("@landfall/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@landfall/shared")>();
@@ -43,6 +51,8 @@ vi.mock("@landfall/shared", async (importOriginal) => {
     search: searchMock,
     listMine: listMineMock,
     interactionState: interactionStateMock,
+    ratingState: ratingStateMock,
+    listComments: listCommentsMock,
   };
 });
 
@@ -90,6 +100,14 @@ beforeEach(() => {
     likeCount: 0,
     collected: false,
     collectCount: 0,
+  });
+  ratingStateMock.mockResolvedValue({ avg: 0, count: 0, myScore: null });
+  listCommentsMock.mockResolvedValue({
+    items: [],
+    page: 1,
+    pageSize: 20,
+    total: 0,
+    hasMore: false,
   });
   listFeedMock.mockResolvedValue(apiPage(10));
   searchMock.mockResolvedValue(apiPage(1));

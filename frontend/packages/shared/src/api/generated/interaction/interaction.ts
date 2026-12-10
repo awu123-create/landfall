@@ -5,12 +5,29 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
-import type { PostInteractionStateResp } from "../model";
+import type {
+  CommentItemResp,
+  CreateCommentReq,
+  ListCommentsParams,
+  PageResultCommentItemResp,
+  PostInteractionStateResp,
+  PostRatingStateResp,
+  RatePostReq,
+} from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
+/**
+ * @summary 删除评论（作者本人或管理员）
+ */
+export const deleteComment = (
+  commentId: string,
+  options?: SecondParameter<typeof customInstance<void>>,
+) => {
+  return customInstance<void>({ url: `/api/v1/comments/${commentId}`, method: "DELETE" }, options);
+};
 /**
  * @summary 取消收藏（幂等，未收藏时同样返回成功）
  */
@@ -32,6 +49,24 @@ export const collect = (
 ) => {
   return customInstance<PostInteractionStateResp>(
     { url: `/api/v1/posts/${postId}/collects`, method: "POST" },
+    options,
+  );
+};
+/**
+ * @summary 发表评论或回复（传 parentId 表示回复，最多两级）
+ */
+export const createComment = (
+  postId: string,
+  createCommentReq: CreateCommentReq,
+  options?: SecondParameter<typeof customInstance<CommentItemResp>>,
+) => {
+  return customInstance<CommentItemResp>(
+    {
+      url: `/api/v1/posts/${postId}/comments`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: createCommentReq,
+    },
     options,
   );
 };
@@ -60,6 +95,37 @@ export const like = (
   );
 };
 /**
+ * @summary 给作品打分或改分（1~5 星，同一用户只保留一条记录，作者不可自评）
+ */
+export const rate = (
+  postId: string,
+  ratePostReq: RatePostReq,
+  options?: SecondParameter<typeof customInstance<PostRatingStateResp>>,
+) => {
+  return customInstance<PostRatingStateResp>(
+    {
+      url: `/api/v1/posts/${postId}/rating`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: ratePostReq,
+    },
+    options,
+  );
+};
+/**
+ * @summary 评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复
+ */
+export const listComments = (
+  postId: string,
+  params?: ListCommentsParams,
+  options?: SecondParameter<typeof customInstance<PageResultCommentItemResp>>,
+) => {
+  return customInstance<PageResultCommentItemResp>(
+    { url: `/api/v1/public/posts/${postId}/comments`, method: "GET", params },
+    options,
+  );
+};
+/**
  * @summary 查询作品互动状态（游客可读，登录时叠加当前访问者点赞/收藏态）
  */
 export const interactionState = (
@@ -71,13 +137,30 @@ export const interactionState = (
     options,
   );
 };
+/**
+ * @summary 查询作品评分（均分、人数与我的评分）
+ */
+export const ratingState = (
+  postId: string,
+  options?: SecondParameter<typeof customInstance<PostRatingStateResp>>,
+) => {
+  return customInstance<PostRatingStateResp>(
+    { url: `/api/v1/public/posts/${postId}/rating`, method: "GET" },
+    options,
+  );
+};
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
+export type DeleteCommentResult = NonNullable<Awaited<ReturnType<typeof deleteComment>>>;
 export type UncollectResult = NonNullable<Awaited<ReturnType<typeof uncollect>>>;
 export type CollectResult = NonNullable<Awaited<ReturnType<typeof collect>>>;
+export type CreateCommentResult = NonNullable<Awaited<ReturnType<typeof createComment>>>;
 export type UnlikeResult = NonNullable<Awaited<ReturnType<typeof unlike>>>;
 export type LikeResult = NonNullable<Awaited<ReturnType<typeof like>>>;
+export type RateResult = NonNullable<Awaited<ReturnType<typeof rate>>>;
+export type ListCommentsResult = NonNullable<Awaited<ReturnType<typeof listComments>>>;
 export type InteractionStateResult = NonNullable<Awaited<ReturnType<typeof interactionState>>>;
+export type RatingStateResult = NonNullable<Awaited<ReturnType<typeof ratingState>>>;

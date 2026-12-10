@@ -1,12 +1,17 @@
 /**
  * 演示模式下的互动状态（不连后端）。
  *
- * <p>与 `features/feed/mock-posts.ts` 配合使用：当 `isMockFeedEnabled()` 为真时，
- * 详情页展示的是演示作品，点赞/收藏也走本模块的内存状态，避免在离线演示时打真实接口报错。
- * 计数以详情页带入的 `post.stats` 作为初始值，点一下本地 +1 / -1。
+ * <p>与 `features/feed/mock-posts.ts` 配合：离线演示时点赞/收藏、评分与评论都走本模块内存状态，
+ * 避免没有后端时打真实接口报错；评分数值以详情页 `post.stats` 为初始值。
  */
 
-import type { PostInteractionStateResp } from "@landfall/shared";
+import type {
+  CommentItemResp,
+  CreateCommentReq,
+  PageResultCommentItemResp,
+  PostInteractionStateResp,
+  PostRatingStateResp,
+} from "@landfall/shared";
 
 export interface MockInteractionSeed {
   likeCount?: number;
@@ -16,6 +21,8 @@ export interface MockInteractionSeed {
 export type MockInteractionAction = "like" | "unlike" | "collect" | "uncollect";
 
 const states = new Map<string, PostInteractionStateResp>();
+const ratings = new Map<string, { sum: number; count: number; myScore: number | undefined }>();
+const comments = new Map<string, CommentItemResp[]>();
 
 export function mockInteractionState(
   postId: string,
@@ -70,4 +77,69 @@ export function toggleMockInteraction(
   }
   states.set(postId, next);
   return next;
+}
+
+export function mockRatingState(postId: string): PostRatingStateResp {
+  const rating = ratings.get(postId);
+  if (!rating) {
+    return { avg: 0, count: 0 };
+  }
+  return {
+    avg: rating.count === 0 ? 0 : Math.round((rating.sum / rating.count) * 100) / 100,
+    count: rating.count,
+    myScore: rating.myScore,
+  };
+}
+
+export function mockRate(postId: string, score: number): PostRatingStateResp {
+  const current = ratings.get(postId) ?? { sum: 0, count: 0, myScore: undefined };
+  const nextSum =
+    current.myScore === undefined ? current.sum + score : current.sum - current.myScore + score;
+  ratings.set(postId, {
+    sum: nextSum,
+    count: current.myScore === undefined ? current.count + 1 : current.count,
+    myScore: score,
+  });
+  return mockRatingState(postId);
+}
+
+export function mockComments(
+  postId: string,
+  params: { rootId?: string; page?: number },
+): PageResultCommentItemResp {
+  const all = comments.get(postId) ?? [];
+  const page = params.page ?? 1;
+  if (params.rootId) {
+    const items = all.filter((item) => item.rootId === params.rootId);
+    return { items, page: 1, pageSize: 20, total: items.length, hasMore: false };
+  }
+  const roots = all.filter((item) => !item.rootId);
+  return { items: roots, page, pageSize: 20, total: roots.length, hasMore: false };
+}
+
+export function mockCreateComment(postId: string, req: CreateCommentReq): CommentItemResp {
+  const all = comments.get(postId) ?? [];
+  const parent = req.parentId ? all.find((item) => item.commentId === req.parentId) : undefined;
+  const item: CommentItemResp = {
+    commentId: `mock-comment-${Date.now()}`,
+    postId,
+    userId: "mock-user",
+    nickname: "我",
+    content: req.content,
+    createdAt: new Date().toISOString(),
+    rootId: parent ? (parent.rootId ?? parent.commentId) : undefined,
+    replyToNickname: parent?.nickname,
+    replyCount: 0,
+    replies: [],
+  };
+  comments.set(postId, [item, ...all]);
+  return item;
+}
+
+export function mockDeleteComment(postId: string, commentId: string): void {
+  const all = comments.get(postId) ?? [];
+  comments.set(
+    postId,
+    all.filter((item) => item.commentId !== commentId),
+  );
 }

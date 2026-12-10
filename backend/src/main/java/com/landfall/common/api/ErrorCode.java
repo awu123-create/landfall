@@ -49,6 +49,11 @@ public enum ErrorCode {
     POST_NOT_FOUND(30001, HttpStatus.NOT_FOUND, "作品不存在或无权查看"),
     SENSITIVE_WORD_DETECTED(30004, HttpStatus.BAD_REQUEST, "内容包含敏感词"),
 
+    // 包 4 评分与评论 (400xx)
+    CANNOT_RATE_OWN_POST(40001, HttpStatus.BAD_REQUEST, "不能给自己的作品评分"),
+    RATING_OUT_OF_RANGE(40002, HttpStatus.BAD_REQUEST, "评分必须在 1~5 之间"),
+    COMMENT_PARENT_NOT_FOUND(40003, HttpStatus.BAD_REQUEST, "父评论不存在或不属于该作品"),
+
     // 包 5 社交与关注 (500xx)
     CANNOT_FOLLOW_SELF(50001, HttpStatus.BAD_REQUEST, "不能关注自己"),
     USER_NOT_FOUND(50002, HttpStatus.NOT_FOUND, "目标用户不存在"),

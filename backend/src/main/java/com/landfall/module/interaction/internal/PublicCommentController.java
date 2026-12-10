@@ -1,0 +1,35 @@
+package com.landfall.module.interaction.internal;
+
+import com.landfall.common.api.ApiResponse;
+import com.landfall.common.api.PageResult;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import java.util.UUID;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 公开评论读取：一级评论分页（含 2 条回复预览），或按 rootId 展开某条一级评论的回复。 */
+@Tag(name = "interaction", description = "作品评论")
+@RestController
+@RequestMapping("/api/v1/public/posts")
+class PublicCommentController {
+
+    private final PostCommentService postCommentService;
+
+    PublicCommentController(PostCommentService postCommentService) {
+        this.postCommentService = postCommentService;
+    }
+
+    @Operation(summary = "评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复")
+    @GetMapping("/{postId}/comments")
+    ApiResponse<PageResult<CommentItemResp>> listComments(
+            @PathVariable UUID postId,
+            @RequestParam(required = false) UUID rootId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer pageSize) {
+        return ApiResponse.ok(postCommentService.list(postId, rootId, page, pageSize));
+    }
+}
