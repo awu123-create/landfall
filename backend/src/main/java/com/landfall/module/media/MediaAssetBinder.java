@@ -94,6 +94,34 @@ public class MediaAssetBinder {
         }
     }
 
+    /** 按展示顺序读取作品已绑定素材 ID，供编辑草稿回显。 */
+    public List<UUID> orderedAssetIds(UUID postId) {
+        return jdbcTemplate.query(
+                "SELECT id FROM media_assets WHERE post_id = ?::uuid ORDER BY sort_order, created_at, id",
+                (resultSet, rowNum) -> UUID.fromString(resultSet.getString("id")),
+                postId.toString());
+    }
+
+    /** 解绑作品当前全部素材（回到 UNBOUND），由调用方事务保证原子性。 */
+    public void unbindAll(UUID postId) {
+        jdbcTemplate.update(
+                "UPDATE media_assets SET post_id = NULL, sort_order = 0, updated_at = now() WHERE post_id = ?::uuid",
+                postId.toString());
+    }
+
+    /**
+     * 编辑时整体替换素材集合：先解绑旧素材，再按新顺序校验并绑定。
+     *
+     * <p>先解绑使旧素材重新满足 {@link #inspect} 的“未绑定”前提，因此无需逐条做增删 diff；
+     * 任一步失败都由调用方事务回滚，旧绑定关系原样恢复。
+     */
+    public MediaSelection replaceBinding(UUID uploaderId, UUID postId, List<UUID> assetIds) {
+        unbindAll(postId);
+        MediaSelection selection = inspect(uploaderId, assetIds);
+        bind(uploaderId, postId, selection.assetIds());
+        return selection;
+    }
+
     private Map<UUID, AssetRow> loadRows(List<UUID> ordered) {
         String placeholders = String.join(", ", java.util.Collections.nCopies(ordered.size(), "?::uuid"));
         Object[] arguments = ordered.stream().map(UUID::toString).toArray();

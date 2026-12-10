@@ -9,7 +9,9 @@ import type {
   CreatePostReq,
   ListFollowingFeedParams,
   PageResultPostSummaryResp,
+  PostEditResp,
   PostResp,
+  UpdatePostReq,
 } from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
@@ -47,6 +49,48 @@ export const listFollowingFeed = (
     options,
   );
 };
+/**
+ * 仅作者可删除；只置 status=DELETED，保留可见性与媒体绑定，重复删除幂等
+ * @summary 逻辑删除作品
+ */
+export const deletePost = (
+  postId: string,
+  options?: SecondParameter<typeof customInstance<void>>,
+) => {
+  return customInstance<void>({ url: `/api/v1/posts/${postId}`, method: "DELETE" }, options);
+};
+/**
+ * 仅作者可编辑；标签与素材集合整体替换，已删除作品按不存在返回 30001
+ * @summary 编辑作品
+ */
+export const updatePost = (
+  postId: string,
+  updatePostReq: UpdatePostReq,
+  options?: SecondParameter<typeof customInstance<void>>,
+) => {
+  return customInstance<void>(
+    {
+      url: `/api/v1/posts/${postId}`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: updatePostReq,
+    },
+    options,
+  );
+};
+/**
+ * 仅作者可读，回显标题、正文、可见性、标签与按展示顺序排列的素材 ID
+ * @summary 读取编辑草稿
+ */
+export const getEditDraft = (
+  postId: string,
+  options?: SecondParameter<typeof customInstance<PostEditResp>>,
+) => {
+  return customInstance<PostEditResp>(
+    { url: `/api/v1/posts/${postId}/edit`, method: "GET" },
+    options,
+  );
+};
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
@@ -54,3 +98,6 @@ type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 export type CreatePostResult = NonNullable<Awaited<ReturnType<typeof createPost>>>;
 export type ListFollowingFeedResult = NonNullable<Awaited<ReturnType<typeof listFollowingFeed>>>;
+export type DeletePostResult = NonNullable<Awaited<ReturnType<typeof deletePost>>>;
+export type UpdatePostResult = NonNullable<Awaited<ReturnType<typeof updatePost>>>;
+export type GetEditDraftResult = NonNullable<Awaited<ReturnType<typeof getEditDraft>>>;
