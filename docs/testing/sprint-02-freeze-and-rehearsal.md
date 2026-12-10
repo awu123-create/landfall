@@ -30,10 +30,10 @@ powershell -ExecutionPolicy Bypass -File scripts\demo-up.ps1
 # 重置并灌入（可重复）
 powershell -ExecutionPolicy Bypass -File scripts\seed.ps1 -ViaDocker
 
-# core：已合入接口，目标零 SKIP
+# core：已合入接口，目标零 SKIP（当前基线 PASS=55）
 python tests\smoke\smoke.py --profile core --json smoke-core.json --markdown smoke-core.md
 
-# full：依赖全部合入后，目标零 SKIP
+# full：依赖全部合入后，目标零 SKIP（当前基线 PASS=55，视频 Range 已启用）
 python tests\smoke\smoke.py --profile full --strict --markdown smoke-full.md
 ```
 
@@ -64,7 +64,7 @@ Windows 无 GNU make 时按 `docs/agents/github.md` 的等价命令执行；以 
 | 包 | 展示路径 | 依赖/降级 |
 | :--- | :--- | :--- |
 | 1 | 登录/注册、改密后旧会话失效、后台用户管理接口 | 后台页面待包 6 时只演示接口 |
-| 2 | 纯文本发布；多图/视频上传（如已合入） | 未合入则展示种子多图作品详情 |
+| 2 | 九宫格上传 3 图 → 发布；单视频发布 → 拖动进度条看 206；编辑换图/删除 | V005 已合入；若上传异常用种子多图作品详情兜底 |
 | 3 | 首页排序、搜索筛选、详情页 | 封面 404 时用占位/直链接口说明 |
 | 4 | 点赞收藏、评分、评论 | PR 未合入则说明依赖并展示接口 |
 | 5 | 关注流、主页、资料编辑 | 已合入，可全链路 |
@@ -79,16 +79,17 @@ Windows 无 GNU make 时按 `docs/agents/github.md` 的等价命令执行；以 
 3. `docker compose up -d --wait` → 启动后端 → `seed.ps1 -ViaDocker`；
 4. 打开首页/详情/主页/管理端，按验收清单逐项勾；
 5. 运行 `smoke --profile core`，留存 JSON/Markdown；
-6. 记录失败项、截图、traceId，彩排后只修阻断项。
+6. 打开种子多图作品，确认 `post-15/16/17` 顺序；打开短视频拖动进度条，确认 206；
+7. 记录失败项、截图、traceId，彩排后只修阻断项。
 
 ## 6. 降级预案
 
 | 故障 | 处理 |
 | :--- | :--- |
 | 后端起不来 | 检查 8080 占用、Flyway 版本、`backend.log`；回退到上一提交 |
-| 种子失败 | `seed.ps1 -DryRun` 检查文件；确认 V001–V004；必要时只灌 01–03 |
+| 种子失败 | `seed.ps1 -DryRun` 检查文件；确认 V001–V005；必要时只灌 01–03 |
 | 首页封面裂图 | 说明 `coverUrl` 契约问题，展示媒体接口直链 |
-| 视频不能播 | 展示封面 + 说明 Range 端点待合入 |
+| 视频不能播 | 检查文件是否在 `backend/uploads/videos`，确认 Range 请求返回 206 |
 | 管理端无登录页 | 直链 `/dashboard`，说明包 6 待合入 |
 | 网络不可用 | 用本机 `localhost`，不要依赖公网图片 |
 
