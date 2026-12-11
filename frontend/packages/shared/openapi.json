@@ -5601,10 +5601,6 @@
       "name": "interaction"
     },
     {
-      "description": "媒体上传与读取",
-      "name": "media"
-    },
-    {
       "description": "媒体上传、读取与播放",
       "name": "media"
     },

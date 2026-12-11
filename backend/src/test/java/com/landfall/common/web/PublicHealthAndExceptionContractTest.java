@@ -19,10 +19,12 @@ import com.landfall.common.api.ApiResponse;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.trace.TraceIdContext;
+import jakarta.servlet.ServletException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,12 +35,16 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @WebMvcTest(controllers = {PublicHealthController.class, PublicHealthAndExceptionContractTest.ProbeController.class})
 @Import(PublicHealthAndExceptionContractTest.ProbeController.class)
@@ -157,6 +163,26 @@ class PublicHealthAndExceptionContractTest {
     }
 
     @Test
+    void multipartAndMediaTypeFailures_mapBusinessCodesWithoutLoggingError(CapturedOutput output) throws Exception {
+        mockMvc.perform(get("/api/v1/test-probe/max-upload-size"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(30102))
+                .andExpect(jsonPath("$.message").value(ErrorCode.FILE_TOO_LARGE.defaultMessage()));
+
+        mockMvc.perform(get("/api/v1/test-probe/missing-part"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+        mockMvc.perform(get("/api/v1/test-probe/multipart-failure"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+        mockMvc.perform(get("/api/v1/test-probe/media-type"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+
+        assertFalse(output.getAll().contains("ERROR"));
+    }
+
+    @Test
     void missingRouteAndWrongMethod_return10404And10405WithoutLoggingError(CapturedOutput output) throws Exception {
         mockMvc.perform(get("/api/v1/public/does-not-exist"))
                 .andExpect(status().isNotFound())
@@ -221,6 +247,26 @@ class PublicHealthAndExceptionContractTest {
         @GetMapping("/unexpected-error")
         ApiResponse<Void> unexpectedError() {
             throw new IllegalStateException("jdbc:postgresql://secret-internal-sql");
+        }
+
+        @GetMapping("/max-upload-size")
+        ApiResponse<Void> maxUploadSize() {
+            throw new MaxUploadSizeExceededException(1024);
+        }
+
+        @GetMapping("/missing-part")
+        ApiResponse<Void> missingPart() throws ServletException {
+            throw new MissingServletRequestPartException("file");
+        }
+
+        @GetMapping("/multipart-failure")
+        ApiResponse<Void> multipartFailure() {
+            throw new MultipartException("probe multipart failure");
+        }
+
+        @GetMapping("/media-type")
+        ApiResponse<Void> mediaType() throws ServletException {
+            throw new HttpMediaTypeNotSupportedException(MediaType.TEXT_PLAIN, List.of(MediaType.APPLICATION_JSON));
         }
     }
 

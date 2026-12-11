@@ -1,5 +1,7 @@
 package com.landfall.module.media.internal;
 
+import com.landfall.common.api.BusinessException;
+import com.landfall.common.api.ErrorCode;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -7,10 +9,14 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Iterator;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
 import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
+import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
 import org.springframework.stereotype.Component;
 
@@ -27,19 +33,44 @@ class MediaThumbnailer {
     private static final float JPEG_QUALITY = 0.82f;
 
     Thumbnail generate(InputStream source, int maxEdge) {
-        BufferedImage image;
+        ImageInputStream input;
         try {
-            image = ImageIO.read(source);
-        } catch (IOException e) {
+            input = ImageIO.createImageInputStream(source);
+        } catch (IOException ex) {
             return null;
         }
-        if (image == null || (long) image.getWidth() * image.getHeight() > MAX_SOURCE_PIXELS) {
+        if (input == null) {
             return null;
         }
-        try {
-            byte[] content = encodeJpeg(scale(image, maxEdge));
-            return new Thumbnail(content, image.getWidth(), image.getHeight());
-        } catch (IOException e) {
+        try (input) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                return null;
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                // 先读文件头宽高：巨图在解码前直接拒绝，绝不把像素载入堆内存。
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width <= 0 || height <= 0 || (long) width * height > MAX_SOURCE_PIXELS) {
+                    throw new BusinessException(ErrorCode.FILE_TOO_LARGE, "图片像素尺寸超出上限");
+                }
+                int subsampling = Math.max(1, Math.max(width, height) / Math.max(1, maxEdge * 2));
+                ImageReadParam params = reader.getDefaultReadParam();
+                params.setSourceSubsampling(subsampling, subsampling, 0, 0);
+                BufferedImage image = reader.read(0, params);
+                if (image == null) {
+                    return null;
+                }
+                byte[] content = encodeJpeg(scale(image, maxEdge));
+                return new Thumbnail(content, width, height);
+            } finally {
+                reader.dispose();
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (IOException ex) {
             return null;
         }
     }

@@ -140,7 +140,16 @@ class MediaStreamService {
         @Override
         public InputStream getInputStream() throws IOException {
             FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
-            channel.position(start);
+            try {
+                channel.position(start);
+            } catch (IOException | RuntimeException ex) {
+                try {
+                    channel.close();
+                } catch (IOException closeEx) {
+                    ex.addSuppressed(closeEx);
+                }
+                throw ex;
+            }
             return new BoundedInputStream(Channels.newInputStream(channel), length);
         }
 
