@@ -28,12 +28,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "landfall.storage.local-path=./target/it-uploads")
 class MediaStreamIT extends AbstractIntegrationTest {
 
     private static final int VIDEO_SIZE = 1000;
