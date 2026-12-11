@@ -1,5 +1,8 @@
 package com.landfall.module.auth.internal;
 
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -7,12 +10,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.landfall.common.api.BusinessException;
+import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
+import com.landfall.module.auth.AuthenticatedUser;
 import com.landfall.support.AbstractIntegrationTest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,24 +35,36 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 个人资料编辑真库集成测试：昵称/简介生效、空白昵称拒绝、敏感词拦截。
+ * 个人资料编辑真库集成测试：昵称/简介生效、空白昵称拒绝、敏感词拦截，以及资料定向更新与改密 CAS 并发安全。
  */
 @AutoConfigureMockMvc
 class ProfileUpdateIT extends AbstractIntegrationTest {
 
+    private static final String INITIAL_INPUT = "Pass123456";
+
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final AuthService authService;
+    private final TransactionTemplate transactionTemplate;
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<String> createdWords = new ArrayList<>();
 
     @Autowired
-    ProfileUpdateIT(MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate) {
+    ProfileUpdateIT(
+            MockMvc mockMvc,
+            ObjectMapper objectMapper,
+            JdbcTemplate jdbcTemplate,
+            AuthService authService,
+            TransactionTemplate transactionTemplate) {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.authService = authService;
+        this.transactionTemplate = transactionTemplate;
     }
 
     @AfterEach
@@ -106,6 +131,103 @@ class ProfileUpdateIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(30004));
     }
 
+    @Test
+    void updateProfile_doesNotOverwriteConcurrentBanAndRotatedHash() throws Exception {
+        UUID userId = registerUser("profile_race_");
+        String username = usernameOf(userId);
+        CountDownLatch lockHeld = new CountDownLatch(1);
+        CountDownLatch releaseBan = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // 事务 1 先持行锁将账号改为 BANNED 并轮换哈希但暂不提交；
+            // 若 updateProfile 退回旧版「先读旧 MVCC 快照(NORMAL)再整行 updateById」，等锁释放后就会把封禁与新哈希覆盖回旧值。
+            Future<?> banTx = pool.submit(() -> transactionTemplate.executeWithoutResult(status -> {
+                jdbcTemplate.update(
+                        "UPDATE sys_user SET status = 'BANNED', password_hash = ? WHERE id = ?",
+                        "rotated-hash",
+                        userId);
+                lockHeld.countDown();
+                try {
+                    assertTrue(releaseBan.await(30, TimeUnit.SECONDS));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertTrue(lockHeld.await(30, TimeUnit.SECONDS));
+
+            Future<?> profileTx = pool.submit(() -> authService.updateProfile(
+                    new AuthenticatedUser(userId, username, Set.of("ROLE_USER"), Set.of()),
+                    new UpdateProfileReq("并发昵称", "并发简介")));
+
+            await().atMost(10, TimeUnit.SECONDS).until(() -> {
+                Integer waiting = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM pg_stat_activity"
+                                + " WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                        Integer.class);
+                return waiting != null && waiting > 0;
+            });
+
+            releaseBan.countDown();
+            banTx.get(30, TimeUnit.SECONDS);
+            profileTx.get(30, TimeUnit.SECONDS);
+        } finally {
+            releaseBan.countDown();
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+        }
+
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT nickname, bio, status, password_hash, updated_at FROM sys_user WHERE id = ?", userId);
+        assertEquals("并发昵称", row.get("nickname"));
+        assertEquals("并发简介", row.get("bio"));
+        assertEquals("BANNED", row.get("status"));
+        assertEquals("rotated-hash", row.get("password_hash"));
+    }
+
+    @Test
+    void changePassword_concurrentSubmissionsWithSameOldPassword_casAllowsExactlyOneWinner() throws Exception {
+        UUID userId = registerUser("pwd_cas_");
+        String candidateA = "NewPassCas1";
+        String candidateB = "NewPassCas2";
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<ErrorCode> failures = new ArrayList<>();
+        String winnerValue;
+        try {
+            List<Future<Boolean>> submissions = new ArrayList<>();
+            for (String candidate : List.of(candidateA, candidateB)) {
+                submissions.add(pool.submit(() -> {
+                    barrier.await(30, TimeUnit.SECONDS);
+                    try {
+                        authService.changePassword(userId, new ChangePasswordReq(INITIAL_INPUT, candidate));
+                        return true;
+                    } catch (BusinessException ex) {
+                        failures.add(ex.getErrorCode());
+                        return false;
+                    }
+                }));
+            }
+            long winners = 0;
+            String winner = null;
+            for (int i = 0; i < submissions.size(); i++) {
+                if (submissions.get(i).get(30, TimeUnit.SECONDS)) {
+                    winners++;
+                    winner = i == 0 ? candidateA : candidateB;
+                }
+            }
+            assertEquals(1, winners, "并发改密必须严格一个成功");
+            assertEquals(ErrorCode.INVALID_OLD_PASSWORD, failures.get(0));
+            winnerValue = winner;
+        } finally {
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+        }
+
+        // 库中哈希严格等于胜者的新密码，败者密码不能登录
+        loginExpect(usernameOf(userId), winnerValue, 200);
+        loginExpect(usernameOf(userId), winnerValue.equals(candidateA) ? candidateB : candidateA, 400);
+    }
+
     private void createSensitiveWord(String word) throws Exception {
         createdWords.add(word);
         String adminToken = adminToken();
@@ -148,10 +270,14 @@ class ProfileUpdateIT extends AbstractIntegrationTest {
     }
 
     private String login(String account) throws Exception {
+        return loginExpect(account, "Pass123456", 200);
+    }
+
+    private String loginExpect(String account, String password, int expectedStatus) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("account", account, "password", "Pass123456"))))
-                .andExpect(status().isOk())
+                        .content(objectMapper.writeValueAsString(Map.of("account", account, "password", password))))
+                .andExpect(status().is(expectedStatus))
                 .andReturn();
         return objectMapper
                 .readTree(result.getResponse().getContentAsString())
@@ -161,6 +287,10 @@ class ProfileUpdateIT extends AbstractIntegrationTest {
 
     private String accountOf(UUID userId) {
         return jdbcTemplate.queryForObject("SELECT username FROM sys_user WHERE id = ?", String.class, userId);
+    }
+
+    private String usernameOf(UUID userId) {
+        return accountOf(userId);
     }
 
     private static String suffix() {

@@ -89,7 +89,7 @@ class AuthService {
         }
 
         String token = StpUtil.createLoginSession(user.getId().toString());
-        AuthRbacCache.RbacSnapshot rbac = authRbacCache.loadForUser(user.getId());
+        AuthRbacCache.RbacSnapshot rbac = authRbacCache.loadForUser(user.getId(), user.getRbacVersion());
         activityLogRecorder.record(user.getId(), ActivityAction.LOGIN, null);
         return new LoginResp(token, AuthUserResp.from(user, rbac.roles(), rbac.permissions()));
     }
@@ -108,15 +108,20 @@ class AuthService {
         }
 
         String newHash = passwordEncoder.encode(req.newPassword());
+        // CAS：仅当库中哈希仍是本请求校验过的旧哈希时才允许改写，防止并发抢改被后到请求静默覆盖。
         int updated = sysUserMapper.update(
                 null,
                 Wrappers.<SysUserEntity>lambdaUpdate()
                         .eq(SysUserEntity::getId, userId)
                         .isNull(SysUserEntity::getDeletedAt)
+                        .eq(SysUserEntity::getPasswordHash, user.getPasswordHash())
                         .set(SysUserEntity::getPasswordHash, newHash)
                         .set(SysUserEntity::getUpdatedAt, Instant.now()));
         if (updated == 0) {
-            throw new BusinessException(ErrorCode.SESSION_EXPIRED);
+            if (sysUserMapper.selectActiveById(userId) == null) {
+                throw new BusinessException(ErrorCode.SESSION_EXPIRED);
+            }
+            throw new BusinessException(ErrorCode.INVALID_OLD_PASSWORD);
         }
         StpUtil.logout(userId.toString());
         authRbacCache.evict(userId);
@@ -127,13 +132,18 @@ class AuthService {
         String bio = req.bio() == null ? "" : req.bio().trim();
         sensitiveWordGuard.assertClean(nickname, bio);
 
-        SysUserEntity user = sysUserMapper.selectActiveById(currentUser.userId());
-        if (user == null) {
+        // 定向更新昵称/简介：绝不整行回写，避免覆盖并发分支写入的 status/password_hash 等字段。
+        int updated = sysUserMapper.update(
+                null,
+                Wrappers.<SysUserEntity>lambdaUpdate()
+                        .eq(SysUserEntity::getId, currentUser.userId())
+                        .isNull(SysUserEntity::getDeletedAt)
+                        .set(SysUserEntity::getNickname, nickname)
+                        .set(SysUserEntity::getBio, bio)
+                        .set(SysUserEntity::getUpdatedAt, Instant.now()));
+        if (updated == 0) {
             throw new BusinessException(ErrorCode.SESSION_EXPIRED);
         }
-        user.setNickname(nickname);
-        user.setBio(bio);
-        sysUserMapper.updateById(user);
         return currentUserProfile(currentUser);
     }
 

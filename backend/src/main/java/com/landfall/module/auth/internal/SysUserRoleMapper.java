@@ -56,6 +56,18 @@ interface SysUserRoleMapper extends BaseMapper<SysUserRoleEntity> {
             """)
     boolean existsRoleCodeByUserId(@Param("userId") UUID userId, @Param("roleCode") String roleCode);
 
+    @Select(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM sys_user_role ur
+                JOIN sys_user u ON u.id = ur.user_id
+                JOIN sys_role r ON r.id = ur.role_id
+                WHERE u.deleted_at IS NULL AND r.code = 'ROLE_ADMIN'
+            )
+            """)
+    boolean existsActiveAdminBinding();
+
     @Select("SELECT user_id FROM sys_user_role WHERE role_id = #{roleId}")
     List<UUID> selectUserIdsByRoleId(@Param("roleId") UUID roleId);
 }

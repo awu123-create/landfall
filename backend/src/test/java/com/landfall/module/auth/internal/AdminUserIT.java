@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.landfall.module.auth.UserSoftDeletedEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,14 +31,23 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationEvent;
+import org.springframework.context.PayloadApplicationEvent;
+import org.springframework.context.event.GenericApplicationListener;
+import org.springframework.context.support.AbstractApplicationContext;
+import org.springframework.core.ResolvableType;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @AutoConfigureMockMvc
 class AdminUserIT extends AdminAuthITSupport {
+
+    @Autowired
+    private AbstractApplicationContext applicationContext;
 
     @Autowired
     AdminUserIT(MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate) {
@@ -382,6 +393,53 @@ class AdminUserIT extends AdminAuthITSupport {
 
         assertEquals(Boolean.FALSE, stringRedisTemplate.hasKey(AuthRbacCache.KEY_PREFIX + targetId));
         call(targetToken, get("/api/v1/admin/stats/overview"), null).andExpect(status().isOk());
+    }
+
+    @Test
+    void deleteUser_publishesSoftDeletedEventInsideTransactionAndSkipsWhenUserMissing() throws Exception {
+        String adminToken = login("admin", ADMIN_PASSWORD);
+        UUID targetId = registerUser("evt_u_" + suffix());
+
+        SoftDeletedEventListener listener = new SoftDeletedEventListener();
+        applicationContext.addApplicationListener(listener);
+        try {
+            call(adminToken, delete("/api/v1/admin/users/" + targetId), null)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(0));
+
+            assertEquals(1, listener.events.size());
+            assertEquals(targetId, listener.events.get(0).userId());
+            assertTrue(listener.transactionActive.get(0), "软删事件必须与软删 UPDATE 同在活跃事务内发布，回滚时不留悬空事件");
+
+            // 目标已软删：重复删除返 404/50002，不再发布事件
+            call(adminToken, delete("/api/v1/admin/users/" + targetId), null)
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value(50002));
+            assertEquals(1, listener.events.size());
+        } finally {
+            applicationContext.removeApplicationListener(listener);
+        }
+    }
+
+    /** 记录软删事件与事件到达时的事务状态；事件以非 ApplicationEvent 载荷发布，需实现通用监听器接口。 */
+    private static final class SoftDeletedEventListener implements GenericApplicationListener {
+
+        private final List<UserSoftDeletedEvent> events = new CopyOnWriteArrayList<>();
+        private final List<Boolean> transactionActive = new CopyOnWriteArrayList<>();
+
+        @Override
+        public boolean supportsEventType(ResolvableType eventType) {
+            return true;
+        }
+
+        @Override
+        public void onApplicationEvent(ApplicationEvent event) {
+            if (event instanceof PayloadApplicationEvent<?> payload
+                    && payload.getPayload() instanceof UserSoftDeletedEvent softDeleted) {
+                events.add(softDeleted);
+                transactionActive.add(TransactionSynchronizationManager.isActualTransactionActive());
+            }
+        }
     }
 
     @Test
