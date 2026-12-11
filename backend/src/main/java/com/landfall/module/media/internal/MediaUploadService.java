@@ -76,25 +76,26 @@ class MediaUploadService {
         // 存储层负责大小/扩展名/魔数校验与落盘
         StorageResponse stored = storageAdapter.upload(file, isImage ? FOLDER_IMAGES : FOLDER_VIDEOS);
 
-        MediaThumbnailer.Thumbnail thumbnail = isImage ? createThumbnail(file) : null;
         String thumbUrl = null;
-        if (thumbnail != null) {
-            thumbUrl = storageAdapter
-                    .store(thumbnail.content(), "jpg", FOLDER_THUMBS)
-                    .url();
-        }
-
-        String mediaType = isImage ? MEDIA_TYPE_IMAGE : MEDIA_TYPE_VIDEO;
-        // 视频默认以 HTTP Range(206) 播放；FFmpeg 转码成功后才切到 HLS
-        String playMode = isImage ? MEDIA_TYPE_IMAGE : "RANGE";
-        String transcodeStatus = isImage ? "READY" : "FALLBACK_READY";
-        Integer width = thumbnail == null ? null : thumbnail.sourceWidth();
-        Integer height = thumbnail == null ? null : thumbnail.sourceHeight();
-        UUID assetId = UUID.fromString(stored.assetId());
-
+        Integer width = null;
+        Integer height = null;
         try {
+            // createThumbnail 只吞解码 IOException；像素超限等 BusinessException 继续上抛触发补偿。
+            MediaThumbnailer.Thumbnail thumbnail = isImage ? createThumbnail(file) : null;
+            if (thumbnail != null) {
+                thumbUrl = storageAdapter
+                        .store(thumbnail.content(), "jpg", FOLDER_THUMBS)
+                        .url();
+                width = thumbnail.sourceWidth();
+                height = thumbnail.sourceHeight();
+            }
+
+            String mediaType = isImage ? MEDIA_TYPE_IMAGE : MEDIA_TYPE_VIDEO;
+            // 视频默认以 HTTP Range(206) 播放；FFmpeg 转码成功后才切到 HLS
+            String playMode = isImage ? MEDIA_TYPE_IMAGE : "RANGE";
+            String transcodeStatus = isImage ? "READY" : "FALLBACK_READY";
             insertUnboundAsset(
-                    assetId,
+                    UUID.fromString(stored.assetId()),
                     uploaderId,
                     mediaType,
                     stored.url(),
@@ -106,15 +107,25 @@ class MediaUploadService {
                     width,
                     height);
         } catch (RuntimeException ex) {
-            storageAdapter.delete(stored.url());
+            // 落库或缩略图链路失败时补偿删除已落盘文件；删除失败仅挂到原异常上，不遮蔽也不跳过。
+            compensateDelete(stored.url(), ex);
             if (thumbUrl != null) {
-                storageAdapter.delete(thumbUrl);
+                compensateDelete(thumbUrl, ex);
             }
             throw ex;
         }
 
         return new MediaUploadResp(
-                assetId, mediaType, stored.url(), thumbUrl, null, playMode, width, height, null, file.getSize());
+                UUID.fromString(stored.assetId()),
+                isImage ? MEDIA_TYPE_IMAGE : MEDIA_TYPE_VIDEO,
+                stored.url(),
+                thumbUrl,
+                null,
+                isImage ? MEDIA_TYPE_IMAGE : "RANGE",
+                width,
+                height,
+                null,
+                file.getSize());
     }
 
     MediaUploadConfigResp uploadConfig() {
@@ -168,6 +179,14 @@ class MediaUploadService {
             return objectMapper.writeValueAsString(metadata);
         } catch (JsonProcessingException e) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "媒体元数据序列化失败");
+        }
+    }
+
+    private void compensateDelete(String url, RuntimeException failure) {
+        try {
+            storageAdapter.delete(url);
+        } catch (RuntimeException deleteEx) {
+            failure.addSuppressed(deleteEx);
         }
     }
 

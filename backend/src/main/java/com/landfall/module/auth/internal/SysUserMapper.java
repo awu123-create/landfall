@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 interface SysUserMapper extends BaseMapper<SysUserEntity> {
@@ -37,7 +38,7 @@ interface SysUserMapper extends BaseMapper<SysUserEntity> {
 
     @Select(
             """
-            SELECT id, username, email, password_hash, nickname, avatar_url, bio, status, created_at, updated_at, deleted_at
+            SELECT id, username, email, password_hash, nickname, avatar_url, bio, status, rbac_version, created_at, updated_at, deleted_at
             FROM sys_user
             WHERE deleted_at IS NULL
               AND (LOWER(username) = LOWER(#{username}) OR LOWER(email) = LOWER(#{email}))
@@ -99,6 +100,25 @@ interface SysUserMapper extends BaseMapper<SysUserEntity> {
             @Param("fromInclusive") OffsetDateTime fromInclusive,
             @Param("toExclusive") OffsetDateTime toExclusive,
             @Param("zoneId") String zoneId);
+
+    @Update(
+            """
+            <script>
+            UPDATE sys_user u
+            SET rbac_version = u.rbac_version + 1, updated_at = now()
+            FROM (
+                SELECT id
+                FROM sys_user
+                WHERE deleted_at IS NULL
+                  AND id IN
+                  <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+                ORDER BY id
+                FOR NO KEY UPDATE
+            ) locked
+            WHERE u.id = locked.id
+            </script>
+            """)
+    int incrementRbacVersions(@Param("ids") Collection<UUID> ids);
 
     record DailyRegistrationRow(LocalDate statDate, long count) {}
 }

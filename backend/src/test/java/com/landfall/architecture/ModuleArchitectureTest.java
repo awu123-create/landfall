@@ -21,6 +21,18 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.RestController;
@@ -29,6 +41,15 @@ class ModuleArchitectureTest {
 
     private static final String PRODUCTION_ROOT = "com.landfall";
     private static final String FIXTURE_ROOT = "com.landfall.architecture.fixture";
+
+    /** 各模块独占表：表名只允许出现在归属模块的 SQL（或常量/注解）里。 */
+    private static final Map<String, String> EXCLUSIVE_TABLE_OWNERS = Map.of(
+            "sys_role", "auth",
+            "sys_permission", "auth",
+            "sys_user_role", "auth",
+            "sys_role_permission", "auth",
+            "sensitive_words", "moderation",
+            "user_follows", "social");
 
     private static final JavaClasses PRODUCTION_CLASSES = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
@@ -82,6 +103,18 @@ class ModuleArchitectureTest {
     }
 
     @Test
+    void commonClasses_doNotDependOnModules() {
+        ArchRuleDefinition.noClasses()
+                .that()
+                .resideInAPackage(PRODUCTION_ROOT + ".common..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage(PRODUCTION_ROOT + ".module..")
+                .allowEmptyShould(true)
+                .check(PRODUCTION_CLASSES);
+    }
+
+    @Test
     void moduleInternalRule_allowsPublicApiAndSameModuleInternalAccess() {
         JavaClasses allowedFixtures =
                 new ClassFileImporter().importClasses(AlphaConsumer.class, BetaPublicApi.class, BetaSecret.class);
@@ -111,6 +144,21 @@ class ModuleArchitectureTest {
         assertTrue(error.getMessage().contains("BetaSecret"), error.getMessage());
     }
 
+    @Test
+    void commonDoesNotDependOnModulesRule_blocksViolatingFixture() {
+        JavaClasses violation = new ClassFileImporter().importClasses(CommonViolator.class, BetaSecret.class);
+
+        AssertionError error = assertThrows(AssertionError.class, () -> ArchRuleDefinition.noClasses()
+                .that()
+                .resideInAPackage(FIXTURE_ROOT + ".common..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage(FIXTURE_ROOT + ".module..")
+                .check(violation));
+
+        assertTrue(error.getMessage().contains("CommonViolator"), error.getMessage());
+    }
+
     private static ArchRule noExternalAccessToModuleInternal(String rootPackage) {
         String modulePackages = rootPackage + ".module..";
         ArchRule crossModuleRule = modules()
@@ -126,5 +174,48 @@ class ModuleArchitectureTest {
                 .dependOnClassesThat(resideInAPackage(modulePackages).and(resideInAPackage("..internal..")))
                 .allowEmptyShould(true);
         return of(crossModuleRule).and(nonModuleRule);
+    }
+
+    @Test
+    void moduleSources_keepExclusiveTableOwnershipInSql() throws IOException {
+        Path moduleRoot = Path.of("src", "main", "java", "com", "landfall", "module");
+        assertTrue(Files.isDirectory(moduleRoot), "应从 backend/ 工作目录扫描模块源码: " + moduleRoot.toAbsolutePath());
+        Map<String, List<String>> offenders = new HashMap<>();
+        try (Stream<Path> paths = Files.walk(moduleRoot)) {
+            paths.filter(Files::isRegularFile)
+                    .filter(file -> file.getFileName().toString().endsWith(".java"))
+                    .forEach(file -> {
+                        String moduleName =
+                                moduleRoot.relativize(file).getName(0).toString();
+                        for (Map.Entry<String, String> owner : EXCLUSIVE_TABLE_OWNERS.entrySet()) {
+                            if (!moduleName.equals(owner.getValue()) && containsNonCommentTable(file, owner.getKey())) {
+                                offenders
+                                        .computeIfAbsent(owner.getKey(), ignored -> new ArrayList<>())
+                                        .add(moduleRoot.relativize(file).toString());
+                            }
+                        }
+                    });
+        }
+        assertTrue(offenders.isEmpty(), "跨模块 SQL 表所有权被侵犯: " + offenders);
+    }
+
+    private static boolean containsNonCommentTable(Path file, String table) {
+        // 表名按词边界匹配（sys_role 不误伤 sys_role_permission），注释行排除以免误伤 javadoc 提及。
+        String tableWordPattern = "\\b" + Pattern.quote(table) + "\\b";
+        try {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                String trimmed = line.strip();
+                if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+                    continue;
+                }
+                if (line.contains(table)
+                        && Pattern.compile(tableWordPattern).matcher(line).find()) {
+                    return true;
+                }
+            }
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+        return false;
     }
 }

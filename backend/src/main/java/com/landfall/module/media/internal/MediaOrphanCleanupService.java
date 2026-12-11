@@ -18,7 +18,8 @@ import org.springframework.stereotype.Service;
  * 清理「先传后绑」留下的孤儿素材：上传超过保留期仍未绑定任何作品的 {@code media_assets}。
  *
  * <p>先按 {@code post_id IS NULL} 条件原子删除数据库行（{@code DELETE ... RETURNING}），再尽力删除磁盘文件：
- * 删除语句自带 {@code post_id IS NULL} 谓词，即使清理与发布并发，也不会误删刚被绑定的素材。
+ * 删除语句自带 {@code post_id IS NULL} 谓词且内层用 {@code FOR UPDATE SKIP LOCKED} 跳过发帖事务尚未提交的绑定行，
+ * 即使清理与发布并发，也不会误删刚被绑定的素材。
  * 文件清理失败只记日志，不回滚数据库行——记录消失后前端不会再展示，残留文件可由运维兜底。
  */
 @Service
@@ -29,14 +30,16 @@ class MediaOrphanCleanupService {
     private static final String DELETE_BATCH_SQL =
             """
             DELETE FROM media_assets
-             WHERE id IN (
+             WHERE post_id IS NULL
+               AND id IN (
                    SELECT id
                      FROM media_assets
                     WHERE post_id IS NULL
                       AND created_at < now() - make_interval(hours => ?)
                     ORDER BY created_at
                     LIMIT ?
-             )
+                    FOR UPDATE SKIP LOCKED
+               )
              RETURNING id, raw_url, thumb_url, cover_url, hls_url
             """;
 

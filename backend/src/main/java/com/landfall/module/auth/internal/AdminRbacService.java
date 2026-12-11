@@ -33,6 +33,7 @@ class AdminRbacService {
     private final SysPermissionMapper sysPermissionMapper;
     private final SysRolePermissionMapper sysRolePermissionMapper;
     private final SysUserRoleMapper sysUserRoleMapper;
+    private final SysUserMapper sysUserMapper;
     private final AuthRbacCache authRbacCache;
     private final TransactionTemplate transactionTemplate;
 
@@ -41,12 +42,14 @@ class AdminRbacService {
             SysPermissionMapper sysPermissionMapper,
             SysRolePermissionMapper sysRolePermissionMapper,
             SysUserRoleMapper sysUserRoleMapper,
+            SysUserMapper sysUserMapper,
             AuthRbacCache authRbacCache,
             TransactionTemplate transactionTemplate) {
         this.sysRoleMapper = sysRoleMapper;
         this.sysPermissionMapper = sysPermissionMapper;
         this.sysRolePermissionMapper = sysRolePermissionMapper;
         this.sysUserRoleMapper = sysUserRoleMapper;
+        this.sysUserMapper = sysUserMapper;
         this.authRbacCache = authRbacCache;
         this.transactionTemplate = transactionTemplate;
     }
@@ -116,6 +119,10 @@ class AdminRbacService {
                 throw new BusinessException(ErrorCode.BUILTIN_ROLE_DELETE_FORBIDDEN);
             }
             List<UUID> userIds = sysUserRoleMapper.selectUserIdsByRoleId(roleId);
+            // 级联清理绑定前同事务推进受影响用户的 RBAC 版本号，防旧权限快照复活。
+            if (!userIds.isEmpty()) {
+                sysUserMapper.incrementRbacVersions(userIds);
+            }
             // sys_user_role / sys_role_permission 由数据库外键级联清理。
             sysRoleMapper.deleteById(roleId);
             return userIds;
@@ -145,6 +152,10 @@ class AdminRbacService {
                 throw new BusinessException(ErrorCode.ADMIN_CORE_PERMISSION_REQUIRED);
             }
             List<UUID> affectedUserIds = sysUserRoleMapper.selectUserIdsByRoleId(roleId);
+            // 同事务推进受影响用户的 RBAC 版本号，防旧权限快照复活。
+            if (!affectedUserIds.isEmpty()) {
+                sysUserMapper.incrementRbacVersions(affectedUserIds);
+            }
             sysRolePermissionMapper.delete(
                     Wrappers.<SysRolePermissionEntity>lambdaQuery().eq(SysRolePermissionEntity::getRoleId, roleId));
             for (UUID permissionId : uniqueIds) {

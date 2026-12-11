@@ -17,27 +17,34 @@ class AuthRbacCache implements StpInterface {
 
     static final String KEY_PREFIX = "landfall:auth:rbac:";
 
+    private final SysUserMapper sysUserMapper;
     private final SysUserRoleMapper sysUserRoleMapper;
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
     private final AuthProperties authProperties;
 
     AuthRbacCache(
+            SysUserMapper sysUserMapper,
             SysUserRoleMapper sysUserRoleMapper,
             StringRedisTemplate stringRedisTemplate,
             ObjectMapper objectMapper,
             AuthProperties authProperties) {
+        this.sysUserMapper = sysUserMapper;
         this.sysUserRoleMapper = sysUserRoleMapper;
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
         this.authProperties = authProperties;
     }
 
-    RbacSnapshot loadForUser(UUID userId) {
+    RbacSnapshot loadForUser(UUID userId, long expectedRbacVersion) {
         String key = KEY_PREFIX + userId;
         String cached = stringRedisTemplate.opsForValue().get(key);
         if (cached != null) {
-            return deserialize(cached);
+            RbacSnapshot snapshot = deserialize(cached);
+            // 版本不符（撤权后旧请求晚写回旧快照）视作未命中，防止过期权限复活。
+            if (snapshot.rbacVersion() == expectedRbacVersion) {
+                return snapshot;
+            }
         }
 
         List<SysUserRoleMapper.RolePermissionRow> rows = sysUserRoleMapper.selectRolePermissionsByUserId(userId);
@@ -52,7 +59,7 @@ class AuthRbacCache implements StpInterface {
                 .distinct()
                 .sorted()
                 .toList();
-        RbacSnapshot loaded = new RbacSnapshot(roles, permissions);
+        RbacSnapshot loaded = new RbacSnapshot(expectedRbacVersion, roles, permissions);
         stringRedisTemplate.opsForValue().set(key, serialize(loaded), authProperties.permissionCacheTtl());
         return loaded;
     }
@@ -77,7 +84,11 @@ class AuthRbacCache implements StpInterface {
         if (requestUser.isPresent() && userId.equals(requestUser.get().userId())) {
             return List.copyOf(requestUser.get().permissionCodes());
         }
-        return loadForUser(userId).permissions();
+        SysUserEntity user = sysUserMapper.selectActiveById(userId);
+        if (user == null) {
+            return List.of();
+        }
+        return loadForUser(userId, user.getRbacVersion()).permissions();
     }
 
     @Override
@@ -87,7 +98,11 @@ class AuthRbacCache implements StpInterface {
         if (requestUser.isPresent() && userId.equals(requestUser.get().userId())) {
             return List.copyOf(requestUser.get().roleCodes());
         }
-        return loadForUser(userId).roles();
+        SysUserEntity user = sysUserMapper.selectActiveById(userId);
+        if (user == null) {
+            return List.of();
+        }
+        return loadForUser(userId, user.getRbacVersion()).roles();
     }
 
     private String serialize(RbacSnapshot snapshot) {
@@ -106,5 +121,5 @@ class AuthRbacCache implements StpInterface {
         }
     }
 
-    record RbacSnapshot(List<String> roles, List<String> permissions) {}
+    record RbacSnapshot(long rbacVersion, List<String> roles, List<String> permissions) {}
 }

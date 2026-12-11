@@ -8,6 +8,7 @@ import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.common.api.PaginationProperties;
 import com.landfall.common.persistence.SqlPatterns;
+import com.landfall.module.auth.UserSoftDeletedEvent;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -35,6 +37,7 @@ class AdminUserService {
     private final AuthRbacCache authRbacCache;
     private final PaginationProperties paginationProperties;
     private final TransactionTemplate transactionTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     AdminUserService(
             SysUserMapper sysUserMapper,
@@ -43,7 +46,8 @@ class AdminUserService {
             PasswordEncoder passwordEncoder,
             AuthRbacCache authRbacCache,
             PaginationProperties paginationProperties,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            ApplicationEventPublisher eventPublisher) {
         this.sysUserMapper = sysUserMapper;
         this.sysUserRoleMapper = sysUserRoleMapper;
         this.sysRoleMapper = sysRoleMapper;
@@ -51,6 +55,7 @@ class AdminUserService {
         this.authRbacCache = authRbacCache;
         this.paginationProperties = paginationProperties;
         this.transactionTemplate = transactionTemplate;
+        this.eventPublisher = eventPublisher;
     }
 
     PageResult<AdminUserResp> listUsers(String keyword, UserStatus status, Integer page, Integer pageSize) {
@@ -130,13 +135,18 @@ class AdminUserService {
             lockForMutation(operatorId, userId);
             assertCanMutateTarget(operatorId, userId);
             Instant now = Instant.now();
-            sysUserMapper.update(
+            int updated = sysUserMapper.update(
                     null,
                     Wrappers.<SysUserEntity>lambdaUpdate()
                             .eq(SysUserEntity::getId, userId)
                             .isNull(SysUserEntity::getDeletedAt)
                             .set(SysUserEntity::getDeletedAt, now)
                             .set(SysUserEntity::getUpdatedAt, now));
+            if (updated == 0) {
+                throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+            }
+            // 与软删 UPDATE 同事务发布领域事件：回滚时事件监听方已写库的联动数据一并回滚。
+            eventPublisher.publishEvent(new UserSoftDeletedEvent(userId));
         });
         // 逻辑软删：不物理删行、不清 sys_user_role，仅全端踢下线并清缓存。
         invalidateSession(userId);
@@ -145,9 +155,11 @@ class AdminUserService {
     void replaceRoles(UUID operatorId, UUID userId, ReplaceUserRolesReq req) {
         LinkedHashSet<UUID> uniqueRoleIds = new LinkedHashSet<>(req.roleIds());
         transactionTemplate.executeWithoutResult(status -> {
-            lockForMutation(operatorId, userId);
+            // 全局锁偏序 sys_role(ORDER BY id) -> sys_user(ORDER BY id)，避免与 AdminRbacService 形成跨表 AB-BA 锁环；
+            // ROLE_NOT_FOUND 仍留在 lockForMutation 之后抛出，维持操作者/目标账号异常的原有优先级。
             List<SysRoleEntity> newRoles =
                     uniqueRoleIds.isEmpty() ? List.of() : sysRoleMapper.selectByIdsForKeyShare(uniqueRoleIds);
+            lockForMutation(operatorId, userId);
             if (newRoles.size() != uniqueRoleIds.size()) {
                 throw new BusinessException(ErrorCode.ROLE_NOT_FOUND);
             }
@@ -160,12 +172,8 @@ class AdminUserService {
             for (UUID roleId : uniqueRoleIds) {
                 sysUserRoleMapper.insert(new SysUserRoleEntity(userId, roleId));
             }
-            sysUserMapper.update(
-                    null,
-                    Wrappers.<SysUserEntity>lambdaUpdate()
-                            .eq(SysUserEntity::getId, userId)
-                            .isNull(SysUserEntity::getDeletedAt)
-                            .set(SysUserEntity::getUpdatedAt, Instant.now()));
+            // 同事务推进 RBAC 版本号：持有旧版本快照的在途请求回写缓存后也会因版本不符被拒。
+            sysUserMapper.incrementRbacVersions(List.of(userId));
         });
         // 角色覆盖仅清权限缓存，不踢下线，在线会话下一次鉴权重载新角色。
         authRbacCache.evict(userId);

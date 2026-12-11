@@ -18,6 +18,8 @@ class SysUserEntity {
     private String avatarUrl;
     private String bio;
     private UserStatus status;
+    // 装箱 Long 保证未显式设值时视为 null，插入省略该列由数据库 DEFAULT 1 兜底；getter 在 null 时回退 1L。
+    private Long rbacVersion;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant deletedAt;
@@ -87,6 +89,14 @@ class SysUserEntity {
 
     UserStatus getStatus() {
         return status;
+    }
+
+    long getRbacVersion() {
+        return rbacVersion == null ? 1L : rbacVersion;
+    }
+
+    void setRbacVersion(Long rbacVersion) {
+        this.rbacVersion = rbacVersion;
     }
 
     Instant getCreatedAt() {

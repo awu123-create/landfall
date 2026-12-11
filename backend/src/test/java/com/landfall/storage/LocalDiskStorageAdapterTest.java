@@ -7,13 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.util.unit.DataSize;
+import org.springframework.web.multipart.MultipartFile;
 
 class LocalDiskStorageAdapterTest {
 
@@ -72,5 +77,106 @@ class LocalDiskStorageAdapterTest {
         assertNotNull(response);
         assertNotNull(response.assetId());
         assertTrue(response.url().startsWith("/images/"));
+    }
+
+    @Test
+    void store_persistsDerivedJpegEvenWhenUploadWhitelistOnlyAllowsPng() throws Exception {
+        LocalDiskStorageAdapter pngOnlyAdapter = new LocalDiskStorageAdapter(
+                new StorageProperties(Path.of("./target/test-uploads"), DataSize.ofMegabytes(50), List.of("png")));
+
+        StorageResponse response = pngOnlyAdapter.store("derived-bytes".getBytes(), "JPG", "thumbs");
+
+        assertTrue(response.url().startsWith("/thumbs/"));
+        assertTrue(response.url().endsWith(".jpg"));
+        assertTrue(Files.isRegularFile(
+                Path.of("./target/test-uploads").resolve(response.url().replaceFirst("^/", ""))));
+    }
+
+    @Test
+    void store_rejectsUnsafeExtensionCharacters() {
+        for (String extension : List.of("", "../evil", "jpg;rm", " JPG")) {
+            BusinessException ex = assertThrows(
+                    BusinessException.class, () -> storageAdapter.store("derived".getBytes(), extension, "thumbs"));
+            assertEquals(ErrorCode.INVALID_FILE_EXTENSION, ex.getErrorCode());
+        }
+    }
+
+    @Test
+    void upload_validatesMp4MagicThroughTricklingStream() {
+        byte[] mp4Header = new byte[] {
+            0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x02, 0x00
+        };
+        MultipartFile trickling =
+                new FixedStreamMultipartFile("clip.mp4", mp4Header, content -> new ByteArrayInputStream(content) {
+                    @Override
+                    public int read(byte[] buffer, int offset, int length) {
+                        return super.read(buffer, offset, Math.min(length, 2));
+                    }
+                });
+
+        StorageResponse response = storageAdapter.upload(trickling, "videos");
+
+        assertTrue(response.url().startsWith("/videos/"));
+    }
+
+    @Test
+    void upload_reportsInternalErrorWhenUploadStreamFails() {
+        MultipartFile broken = new FixedStreamMultipartFile("clip.mp4", new byte[16], content -> {
+            throw new IOException("storage backend unavailable");
+        });
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> storageAdapter.upload(broken, "videos"));
+
+        assertEquals(ErrorCode.INTERNAL_ERROR, ex.getErrorCode());
+        assertTrue(ex.getMessage().contains("读取上传文件流失败"));
+    }
+
+    /** 固定字节内容并可控注入 getInputStream 的上传文件替身。 */
+    private record FixedStreamMultipartFile(String filename, byte[] content, StreamSupplier streamSupplier)
+            implements MultipartFile {
+
+        @Override
+        public String getName() {
+            return "file";
+        }
+
+        @Override
+        public String getOriginalFilename() {
+            return filename;
+        }
+
+        @Override
+        public String getContentType() {
+            return "application/octet-stream";
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return content.length == 0;
+        }
+
+        @Override
+        public long getSize() {
+            return content.length;
+        }
+
+        @Override
+        public byte[] getBytes() {
+            return content;
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return streamSupplier.open(content);
+        }
+
+        @Override
+        public void transferTo(java.io.File dest) {
+            throw new UnsupportedOperationException("transferTo 不应再被存储层调用");
+        }
+
+        interface StreamSupplier {
+            InputStream open(byte[] content) throws IOException;
+        }
     }
 }

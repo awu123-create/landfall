@@ -39,6 +39,11 @@ public class MediaAssetBinder {
         if (ordered.isEmpty()) {
             return MediaSelection.none();
         }
+        // 拼接 IN 查询前先拒绝超量列表，防止把无上限的客户端列表直接打进 SQL。
+        if (ordered.size() > Math.max(1, mediaProperties.maxImagesPerPost())) {
+            throw new BusinessException(
+                    ErrorCode.MEDIA_COUNT_INVALID, "单个作品最多 " + mediaProperties.maxImagesPerPost() + " 张图片");
+        }
 
         Map<UUID, AssetRow> rows = loadRows(ordered);
         int imageCount = 0;
@@ -66,10 +71,6 @@ public class MediaAssetBinder {
         }
         if (videoCount > 1) {
             throw new BusinessException(ErrorCode.MEDIA_COUNT_INVALID, "单个作品只能包含 1 个视频");
-        }
-        if (imageCount > mediaProperties.maxImagesPerPost()) {
-            throw new BusinessException(
-                    ErrorCode.MEDIA_COUNT_INVALID, "单个作品最多 " + mediaProperties.maxImagesPerPost() + " 张图片");
         }
         return new MediaSelection(videoCount == 1 ? MediaKind.VIDEO : MediaKind.IMAGE, ordered);
     }
@@ -149,9 +150,10 @@ public class MediaAssetBinder {
         }
         LinkedHashSet<UUID> ordered = new LinkedHashSet<>(assetIds.size());
         for (UUID assetId : assetIds) {
-            if (assetId != null) {
-                ordered.add(assetId);
+            if (assetId == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "素材 ID 不能为空");
             }
+            ordered.add(assetId);
         }
         return new ArrayList<>(ordered);
     }

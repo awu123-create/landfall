@@ -10,13 +10,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
+import com.landfall.storage.StorageProperties;
 import com.landfall.support.AbstractIntegrationTest;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -26,12 +30,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "landfall.storage.local-path=./target/it-uploads")
 class MediaUploadIT extends AbstractIntegrationTest {
 
     private static final String UPLOAD_PATH = "/api/v1/media/upload";
@@ -40,13 +42,19 @@ class MediaUploadIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final StorageProperties storageProperties;
     private final List<UUID> createdUserIds = new ArrayList<>();
 
     @Autowired
-    MediaUploadIT(MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate) {
+    MediaUploadIT(
+            MockMvc mockMvc,
+            ObjectMapper objectMapper,
+            JdbcTemplate jdbcTemplate,
+            StorageProperties storageProperties) {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.storageProperties = storageProperties;
     }
 
     @AfterEach
@@ -156,6 +164,32 @@ class MediaUploadIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.maxVideoDurationSeconds").value(60))
                 .andExpect(jsonPath("$.data.allowedImageTypes[0]").value("image/jpeg"))
                 .andExpect(jsonPath("$.data.allowedVideoTypes[0]").value("video/mp4"));
+    }
+
+    @Test
+    void upload_rejectsHugePixelHeaderAndLeavesNoResidue() throws Exception {
+        UUID userId = registerUser("media_huge_");
+        String token = login(accountOf(userId));
+        long filesBefore = countStoredFiles();
+
+        mockMvc.perform(multipart(UPLOAD_PATH)
+                        .file(new MockMultipartFile(
+                                "file", "huge.png", "image/png", TestPngs.pngWithDimensions(20000, 20000)))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(30102));
+
+        assertEquals(filesBefore, countStoredFiles(), "像素超限被拒后不得残留任何磁盘文件");
+        Integer assetRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_assets WHERE uploader_id = ?", Integer.class, userId);
+        assertEquals(0, assetRows, "像素超限被拒后不得落库素材记录");
+    }
+
+    private long countStoredFiles() throws Exception {
+        Path root = storageProperties.localPath().toAbsolutePath().normalize();
+        try (Stream<Path> paths = Files.walk(root)) {
+            return paths.filter(Files::isRegularFile).count();
+        }
     }
 
     private Map<String, Object> queryAsset(String assetId) {

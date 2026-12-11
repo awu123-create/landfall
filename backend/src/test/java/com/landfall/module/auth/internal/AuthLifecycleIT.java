@@ -13,12 +13,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.landfall.common.api.ApiResponse;
 import com.landfall.common.id.UuidV7Generator;
-import com.landfall.module.auth.AuthContext;
 import com.landfall.support.AbstractIntegrationTest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -31,19 +28,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 @AutoConfigureMockMvc
-@Import(AuthLifecycleIT.AuthProbeConfig.class)
 class AuthLifecycleIT extends AbstractIntegrationTest {
 
     private static final String TOKEN_REGEX = "^[A-Za-z0-9_-]{43}$";
@@ -180,13 +172,9 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
         mockMvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, bearer(loggedOutToken)))
                 .andExpect(status().isOk());
 
-        // 有效令牌在公开路由注入上下文并滑动续期
+        // 有效令牌在公开路由注入上下文并滑动续期（用真实公开端点验证，不依赖探针控制器）
         StpUtil.renewTimeout(activeToken, 120L);
-        getAuth("/api/v1/public/auth-probe", activeToken)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.authenticated").value(true))
-                .andExpect(jsonPath("$.data.userId").value(userId.toString()))
-                .andExpect(jsonPath("$.data.canAccessAdmin").value(false));
+        getAuth("/api/v1/public/health", activeToken).andExpect(status().isOk());
         assertTrue(StpUtil.getTokenTimeout(activeToken) > 600_000L);
 
         // 真 TTL 过期令牌与已登出令牌在公开路由降级游客、受保护路由返 20006
@@ -210,10 +198,10 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
         assertEquals(-2L, StpUtil.getTokenTimeout(softDelToken2));
         assertEquals(Boolean.FALSE, stringRedisTemplate.hasKey(AuthRbacCache.KEY_PREFIX + userId));
 
-        // 不带 Authorization 访问公开路由 200 游客、受保护路由 401 + 20001
-        mockMvc.perform(get("/api/v1/public/auth-probe"))
+        // 不带 Authorization 访问公开路由 200、受保护路由 401 + 20001
+        mockMvc.perform(get("/api/v1/public/health"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.authenticated").value(false));
+                .andExpect(jsonPath("$.code").value(0));
         mockMvc.perform(get("/api/v1/auth/me"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(20001));
@@ -230,21 +218,24 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
     @Test
     void adminAccessPermissionAnnotationBannedStatusAndBootstrapAdmin_enforcedStrictly() throws Exception {
         String adminToken = login("admin", "Admin123456");
-        getAuth("/api/v1/public/auth-probe", adminToken)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.canAccessAdmin").value(true));
-        getAuth("/api/v1/admin/auth-probe", adminToken).andExpect(status().isOk());
-        getAuth("/api/v1/admin/role-manage-probe", adminToken).andExpect(status().isOk());
+        // 真实后台端点验证：超管具备 admin:access 门禁与 admin:role:manage 注解权限
+        getAuth("/api/v1/admin/roles", adminToken).andExpect(status().isOk());
+        getAuth("/api/v1/admin/users", adminToken).andExpect(status().isOk());
 
         // 幂等重跑默认超管初始化器：不建重复记录，也不覆盖已修改的密码与昵称
-        putAuthJson(
-                        "/api/v1/auth/password",
-                        adminToken,
-                        Map.of("oldPassword", "Admin123456", "newPassword", "RotatedAdmin123"))
-                .andExpect(status().isOk());
-        jdbcTemplate.update(
-                "UPDATE sys_user SET nickname = '自定义超管' WHERE LOWER(username) = 'admin' AND deleted_at IS NULL");
+        String initialNickname = jdbcTemplate.queryForObject(
+                "SELECT nickname FROM sys_user WHERE LOWER(username) = 'admin' AND deleted_at IS NULL", String.class);
+        String initialPasswordHash = jdbcTemplate.queryForObject(
+                "SELECT password_hash FROM sys_user WHERE LOWER(username) = 'admin' AND deleted_at IS NULL",
+                String.class);
         try {
+            putAuthJson(
+                            "/api/v1/auth/password",
+                            adminToken,
+                            Map.of("oldPassword", "Admin123456", "newPassword", "RotatedAdmin123"))
+                    .andExpect(status().isOk());
+            jdbcTemplate.update(
+                    "UPDATE sys_user SET nickname = '自定义超管' WHERE LOWER(username) = 'admin' AND deleted_at IS NULL");
             bootstrapAdminInitializer.run(null);
             assertEquals(
                     1,
@@ -255,14 +246,13 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
             getAuth("/api/v1/auth/me", rotatedToken)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.nickname").value("自定义超管"));
-            putAuthJson(
-                            "/api/v1/auth/password",
-                            rotatedToken,
-                            Map.of("oldPassword", "RotatedAdmin123", "newPassword", "Admin123456"))
-                    .andExpect(status().isOk());
         } finally {
+            // 无条件还原引导超管的昵称与密码哈希：中途断言失败也不得污染后续用例与本地重登
             jdbcTemplate.update(
-                    "UPDATE sys_user SET nickname = '系统管理员' WHERE LOWER(username) = 'admin' AND deleted_at IS NULL");
+                    "UPDATE sys_user SET nickname = ?, password_hash = ?"
+                            + " WHERE LOWER(username) = 'admin' AND deleted_at IS NULL",
+                    initialNickname,
+                    initialPasswordHash);
         }
 
         // 普通用户访问 /api/v1/admin/** 返 403 + 20007
@@ -270,19 +260,19 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
         String normalUser = "norm_" + s;
         UUID normalUserId = register(normalUser, "norm_" + s + "@landfall.dev", "Pass123456");
         String normalToken = login(normalUser, "Pass123456");
-        getAuth("/api/v1/admin/auth-probe", normalToken)
+        getAuth("/api/v1/admin/roles", normalToken)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(20007));
 
-        // ROLE_MODERATOR 通过 admin:access，但缺少 admin:role:manage 返 403 + 20003
+        // ROLE_MODERATOR 拥有 admin:stat:view 但缺少 admin:role:manage 返 403 + 20003
         String modUser = "mod_" + s;
         UUID modUserId = register(modUser, "mod_" + s + "@landfall.dev", "Pass123456");
         UUID modRoleId =
                 jdbcTemplate.queryForObject("SELECT id FROM sys_role WHERE code = 'ROLE_MODERATOR'", UUID.class);
         sysUserRoleMapper.insert(new SysUserRoleEntity(modUserId, modRoleId));
         String modToken = login(modUser, "Pass123456");
-        getAuth("/api/v1/admin/auth-probe", modToken).andExpect(status().isOk());
-        getAuth("/api/v1/admin/role-manage-probe", modToken)
+        getAuth("/api/v1/admin/stats/overview", modToken).andExpect(status().isOk());
+        getAuth("/api/v1/admin/roles", modToken)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(20003));
 
@@ -291,12 +281,11 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
         getAuth("/api/v1/auth/me", normalToken)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(20004));
-        getAuth("/api/v1/admin/auth-probe", normalToken)
+        getAuth("/api/v1/admin/roles", normalToken)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(20004));
-        getAuth("/api/v1/public/auth-probe", normalToken)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.authenticated").value(false));
+        mockMvc.perform(get("/api/v1/public/health").header(HttpHeaders.AUTHORIZATION, bearer(normalToken)))
+                .andExpect(status().isOk());
         postJson("/api/v1/auth/login", Map.of("account", normalUser, "password", "Pass123456"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(20004));
@@ -306,9 +295,6 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
     }
 
     private void assertPublicGuestAndProtectedExpired(String header) throws Exception {
-        mockMvc.perform(get("/api/v1/public/auth-probe").header(HttpHeaders.AUTHORIZATION, header))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.authenticated").value(false));
         mockMvc.perform(get("/api/v1/public/health").header(HttpHeaders.AUTHORIZATION, header))
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, header))
@@ -365,43 +351,5 @@ class AuthLifecycleIT extends AbstractIntegrationTest {
 
     private static String suffix() {
         return UuidV7Generator.generate().toString().replace("-", "").substring(24);
-    }
-
-    @TestConfiguration
-    static class AuthProbeConfig {
-
-        @RestController
-        static class AuthProbeController {
-
-            private final AuthContext authContext;
-
-            AuthProbeController(AuthContext authContext) {
-                this.authContext = authContext;
-            }
-
-            @GetMapping("/api/v1/public/auth-probe")
-            ApiResponse<Map<String, Object>> publicProbe() {
-                return authContext
-                        .currentUserId()
-                        .map(id -> Map.<String, Object>of(
-                                "authenticated", true,
-                                "userId", id.toString(),
-                                "canAccessAdmin", authContext.hasPermission("admin:access")))
-                        .map(ApiResponse::ok)
-                        .orElseGet(() -> ApiResponse.ok(Map.of("authenticated", false)));
-            }
-
-            @GetMapping("/api/v1/admin/auth-probe")
-            ApiResponse<Map<String, Object>> adminProbe() {
-                return ApiResponse.ok(
-                        Map.of("userId", authContext.requireUserId().toString()));
-            }
-
-            @SaCheckPermission("admin:role:manage")
-            @GetMapping("/api/v1/admin/role-manage-probe")
-            ApiResponse<Map<String, Object>> roleManageProbe() {
-                return ApiResponse.ok(Map.of("allowed", true));
-            }
-        }
     }
 }

@@ -72,7 +72,7 @@ class AuthRequestAuthenticator {
             }
         }
 
-        AuthRbacCache.RbacSnapshot rbac = authRbacCache.loadForUser(userId);
+        AuthRbacCache.RbacSnapshot rbac = authRbacCache.loadForUser(userId, user.getRbacVersion());
         AuthenticatedUser principal = new AuthenticatedUser(
                 userId, user.getUsername(), Set.copyOf(rbac.roles()), Set.copyOf(rbac.permissions()));
         return TokenResolution.active(new AuthenticatedSession(principal, token));

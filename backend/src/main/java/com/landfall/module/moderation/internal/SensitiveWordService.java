@@ -54,6 +54,7 @@ class SensitiveWordService {
     SensitiveWordResp create(CreateSensitiveWordReq req) {
         String normalizedWord = DfaMatcher.normalizeWord(req.word());
         String category = normalizeCategory(req.category());
+        assertWithinBounds(normalizedWord, category);
         boolean enabled = req.enabled() == null || req.enabled();
         SensitiveWordEntity entity = SensitiveWordEntity.create(normalizedWord, req.level(), category, enabled);
         try {
@@ -72,6 +73,7 @@ class SensitiveWordService {
         }
         String normalizedWord = DfaMatcher.normalizeWord(req.word());
         String category = normalizeCategory(req.category());
+        assertWithinBounds(normalizedWord, category);
         Instant now = Instant.now();
         try {
             int updated = sensitiveWordMapper.update(
@@ -107,6 +109,16 @@ class SensitiveWordService {
 
     SensitiveWordCheckResp checkText(SensitiveWordCheckReq req) {
         return SensitiveWordCheckResp.from(sensitiveWordEngine.check(List.of(req.text())));
+    }
+
+    private static void assertWithinBounds(String normalizedWord, String category) {
+        // 部分字符归一化（如土耳其带点 İ 转小写、咝音字母转大写）会膨胀码点数，须按归一化后长度拦截。
+        if (normalizedWord.isEmpty() || normalizedWord.codePointCount(0, normalizedWord.length()) > 64) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "敏感词归一化后长度不能超过 64 个字符");
+        }
+        if (category.codePointCount(0, category.length()) > 32) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "分类归一化后长度不能超过 32 个字符");
+        }
     }
 
     private static String normalizeCategory(String raw) {

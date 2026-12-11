@@ -3,6 +3,7 @@ package com.landfall.module.moderation.internal;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -235,6 +236,74 @@ class SensitiveWordModerationIT extends AbstractIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(70102));
+    }
+
+    @Test
+    void crud_survivesRedisVersionKeyLossAndRejectsOverlongUnicodeValues() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+
+        // 1. 正常建词后版本号存在
+        String firstWord = "版本词_" + suffix();
+        MvcResult created = mockMvc.perform(post("/api/v1/admin/sensitive-words")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("word", firstWord, "level", "NORMAL", "category", "GENERAL"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID firstWordId = UUID.fromString(jsonText(created, "/data/wordId"));
+        createdWordIds.add(firstWordId);
+        String versionBefore = stringRedisTemplate.opsForValue().get(SensitiveWordEngine.VERSION_KEY);
+        assertNotNull(versionBefore);
+
+        // 2. Redis 版本键被删（模拟重启丢数据）后增删改词仍单调递增刷新，不撞旧版本号
+        stringRedisTemplate.delete(SensitiveWordEngine.VERSION_KEY);
+        String secondWord = "丢键后新词_" + suffix();
+        MvcResult recreated = mockMvc.perform(post("/api/v1/admin/sensitive-words")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("word", secondWord, "level", "HIGH", "category", "GENERAL"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID secondWordId = UUID.fromString(jsonText(recreated, "/data/wordId"));
+        createdWordIds.add(secondWordId);
+
+        String versionAfter = stringRedisTemplate.opsForValue().get(SensitiveWordEngine.VERSION_KEY);
+        assertNotNull(versionAfter);
+        assertTrue(Long.parseLong(versionAfter) > Long.parseLong(versionBefore), "丢键后重建的版本号必须严格大于历史版本");
+
+        // 新词热更新立即生效
+        mockMvc.perform(post("/api/v1/admin/sensitive-words/check")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("text", "正文夹带 " + secondWord))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hit").value(true));
+
+        // 删除新词同样走单调自增
+        mockMvc.perform(delete("/api/v1/admin/sensitive-words/{wordId}", secondWordId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
+                .andExpect(status().isOk());
+        createdWordIds.remove(secondWordId);
+
+        // 3. Unicode 归一化膨胀超长：土耳其带点大写 İ 转小写后码点数翻倍，64 个字扩到 128
+        mockMvc.perform(post("/api/v1/admin/sensitive-words")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("word", "İ".repeat(64), "level", "NORMAL", "category", "GENERAL"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+
+        // 分类归一化膨胀超长：咝音字母 ß 转大写后翻倍，32 个字扩到 64
+        mockMvc.perform(post("/api/v1/admin/sensitive-words")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("word", "短词_" + suffix(), "level", "NORMAL", "category", "ß".repeat(32)))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
     }
 
     private UUID createRoleWithPermissions(String code, List<String> permissionCodes) {
