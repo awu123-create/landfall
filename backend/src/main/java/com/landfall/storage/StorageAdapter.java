@@ -1,35 +1,36 @@
 package com.landfall.storage;
 
-import org.springframework.web.multipart.MultipartFile;
+import java.util.Optional;
 
 /**
- * 存储适配器接口：负责把文件落盘并返回访问信息。
+ * 纯净对象存储端口：仅承载预签名直传/直读、元数据探测、头部魔数抽样与幂等删除，不依赖任何 Web 框架或本地文件系统类型。
  */
 public interface StorageAdapter {
 
-    /**
-     * 上传用户提供的文件，执行大小、扩展名与文件头魔数校验。
-     *
-     * @param file   Spring 的 MultipartFile
-     * @param folder 存储的业务目录（如 "images"、"videos"）
-     * @return 落盘结果
-     */
-    StorageResponse upload(MultipartFile file, String folder);
+    int HEADER_INSPECT_BYTES = 32;
 
     /**
-     * 写入服务端派生的文件（如缩略图），内容可信，因此不重复做魔数校验。
-     *
-     * @param content   文件字节
-     * @param extension 小写扩展名（如 "jpg"）
-     * @param folder    存储的业务目录（如 "thumbs"）
-     * @return 落盘结果
+     * 签发限时直传 PUT 请求，将 {@code contentType} 与文件 SHA-256 摘要（64 位小写十六进制）绑定进签名请求头。
      */
-    StorageResponse store(byte[] content, String extension, String folder);
+    PresignedRequest presignPut(String objectKey, String contentType, String sha256Hex);
 
     /**
-     * 删除已落盘文件，文件不存在时静默返回；供落库失败时补偿清理孤儿文件。
-     *
-     * @param url {@link StorageResponse#url()} 返回的相对路径
+     * 纯本地离线计算限时直读 GET 请求（零网络开销）。
      */
-    void delete(String url);
+    PresignedRequest presignGet(String objectKey);
+
+    /**
+     * HEAD 查询对象元数据；对象不存在时返回 {@link Optional#empty()}，权限/网络/超时故障按异常抛出。
+     */
+    Optional<ObjectInfo> inspect(String objectKey);
+
+    /**
+     * 通过 HTTP Range 仅读取对象前 {@link #HEADER_INSPECT_BYTES} 字节（对象不足 32 字节时返回实际字节），供魔数核验。
+     */
+    byte[] readHeader(String objectKey);
+
+    /**
+     * 幂等删除对象；目标对象不存在时视为成功返回。
+     */
+    void delete(String objectKey);
 }

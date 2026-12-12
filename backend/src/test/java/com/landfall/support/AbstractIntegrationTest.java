@@ -1,19 +1,19 @@
 package com.landfall.support;
 
-import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Comparator;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,11 +25,20 @@ import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.Delete;
+import software.amazon.awssdk.services.s3.model.DeleteBucketRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 
 /**
- * 真实 PostgreSQL 16 + Redis 7 集成测试基类：按测试 JVM 动态建删空库，Redis 固定隔离在 DB 15，其余连接参数沿用 application.yml 与 .env。
+ * 真实 PostgreSQL 16 + Redis 7 + MinIO 集成测试基类：按测试 JVM 动态建删空库与临时 S3 桶，
+ * Redis 固定隔离在 DB 15，其余连接参数沿用 application.yml 与 .env。
  *
- * <p>统一在此注册 JVM 级唯一临时上传目录并关闭孤儿素材定时清理，全部 {@code *IT} 共享单一 Spring 上下文。
+ * <p>数据库与 S3 连接都拒绝非本地回环地址：防误连云端生产实例删数据。全部 {@code *IT} 共享单一 Spring 上下文。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -37,13 +46,17 @@ public abstract class AbstractIntegrationTest {
 
     protected static final int REDIS_TEST_DATABASE = 15;
     private static final Logger log = LoggerFactory.getLogger(AbstractIntegrationTest.class);
-    private static final List<String> LOCAL_REDIS_HOSTS = List.of("localhost", "127.0.0.1", "::1");
+    private static final List<String> LOCAL_HOSTS = List.of("localhost", "127.0.0.1", "::1");
     private static final Properties DOT_ENV = loadDotEnv();
     private static final String POSTGRES_HOST = setting("POSTGRES_HOST", "localhost");
     private static final String POSTGRES_PORT = setting("POSTGRES_PORT", "5432");
     private static final String POSTGRES_USER = setting("POSTGRES_USER", "landfall");
     private static final String POSTGRES_PASSWORD = setting("POSTGRES_PASSWORD", "landfall123");
-    private static final Path TEMP_UPLOAD_DIR = createTempUploadDir();
+    private static final String S3_ENDPOINT = setting("S3_ENDPOINT", "http://localhost:9000");
+    private static final String S3_REGION = setting("S3_REGION", "us-east-1");
+    private static final String S3_ACCESS_KEY = setting("S3_ACCESS_KEY", "landfall");
+    private static final String S3_SECRET_KEY = setting("S3_SECRET_KEY", "landfall123");
+    private static final String TEST_BUCKET = ensureLocalS3AndCreateTempBucketName();
 
     private static volatile String tempDatabaseName;
 
@@ -59,7 +72,7 @@ public abstract class AbstractIntegrationTest {
         String jdbcUrl = "jdbc:postgresql://" + POSTGRES_HOST + ":" + POSTGRES_PORT + "/" + dbName;
         registry.add("spring.datasource.url", () -> jdbcUrl);
         registry.add("spring.data.redis.database", () -> REDIS_TEST_DATABASE);
-        registry.add("landfall.storage.local-path", TEMP_UPLOAD_DIR::toString);
+        registry.add("landfall.storage.bucket", () -> TEST_BUCKET);
         registry.add("landfall.media.cleanup-enabled", () -> "false");
     }
 
@@ -67,7 +80,7 @@ public abstract class AbstractIntegrationTest {
     void clearRedisTestDatabase() {
         // Redis 只固定隔离在 DB 15，仍拒绝任何非本地回环地址的 flushDb，防误连生产实例清库。
         String redisHost = environment.getProperty("spring.data.redis.host", "localhost");
-        if (!LOCAL_REDIS_HOSTS.contains(redisHost)) {
+        if (!LOCAL_HOSTS.contains(redisHost)) {
             throw new IllegalStateException("Refusing to flush non-local Redis database: " + redisHost);
         }
         stringRedisTemplate.execute((RedisCallback<Void>) connection -> {
@@ -76,28 +89,49 @@ public abstract class AbstractIntegrationTest {
         });
     }
 
-    private static Path createTempUploadDir() {
-        try {
-            Path dir = Files.createTempDirectory("landfall-it-uploads-");
-            Runtime.getRuntime()
-                    .addShutdownHook(new Thread(() -> deleteRecursively(dir), "landfall-it-uploads-cleanup"));
-            return dir;
-        } catch (IOException ex) {
-            throw new IllegalStateException("Failed to create temp upload directory", ex);
+    /**
+     * 校验 S3 endpoint 必须是本地回环（防误连云端生产桶删数据），并为每个测试 JVM 生成唯一临时桶名。
+     */
+    private static String ensureLocalS3AndCreateTempBucketName() {
+        String host = hostOf(S3_ENDPOINT);
+        if (!LOCAL_HOSTS.contains(host)) {
+            throw new IllegalStateException("Refusing integration tests against non-local S3 endpoint: " + S3_ENDPOINT);
         }
+        String bucket =
+                "landfall-it-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> dropTempBucket(bucket), "landfall-it-bucket-cleanup"));
+        return bucket;
     }
 
-    private static void deleteRecursively(Path root) {
-        try (Stream<Path> paths = Files.walk(root)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(file -> {
-                try {
-                    Files.deleteIfExists(file);
-                } catch (IOException ex) {
-                    log.warn("Failed to clean up temp upload file {}", file, ex);
-                }
-            });
-        } catch (IOException ex) {
-            log.warn("Failed to walk temp upload directory {}", root, ex);
+    private static String hostOf(String endpoint) {
+        String host = java.net.URI.create(endpoint).getHost();
+        if (host == null) {
+            throw new IllegalStateException("S3_ENDPOINT is not a valid URI: " + endpoint);
+        }
+        return host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+    }
+
+    private static void dropTempBucket(String bucket) {
+        try (S3Client client = S3Client.builder()
+                .endpointOverride(java.net.URI.create(S3_ENDPOINT))
+                .region(Region.of(S3_REGION))
+                .credentialsProvider(
+                        StaticCredentialsProvider.create(AwsBasicCredentials.create(S3_ACCESS_KEY, S3_SECRET_KEY)))
+                .forcePathStyle(true)
+                .build()) {
+            List<ObjectIdentifier> objects = new ArrayList<>();
+            client.listObjectsV2Paginator(b -> b.bucket(bucket)).forEach(response -> response.contents()
+                    .forEach(object -> objects.add(
+                            ObjectIdentifier.builder().key(object.key()).build())));
+            if (!objects.isEmpty()) {
+                client.deleteObjects(DeleteObjectsRequest.builder()
+                        .bucket(bucket)
+                        .delete(Delete.builder().objects(objects).build())
+                        .build());
+            }
+            client.deleteBucket(DeleteBucketRequest.builder().bucket(bucket).build());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to drop temporary integration test bucket {}", bucket, ex);
         }
     }
 
@@ -138,7 +172,7 @@ public abstract class AbstractIntegrationTest {
             if (Files.isRegularFile(candidate)) {
                 try (Reader reader = Files.newBufferedReader(candidate, StandardCharsets.UTF_8)) {
                     props.load(reader);
-                } catch (IOException ex) {
+                } catch (java.io.IOException ex) {
                     throw new IllegalStateException("Failed to read " + candidate, ex);
                 }
             }
@@ -153,5 +187,15 @@ public abstract class AbstractIntegrationTest {
         }
         String fileVal = DOT_ENV.getProperty(name);
         return (fileVal == null || fileVal.isBlank()) ? fallback : fileVal.trim();
+    }
+
+    /** 测试辅助：为直传预签名生成内容的 SHA-256 小写十六进制摘要。 */
+    protected static String sha256Hex(byte[] content) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(content);
+            return HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 }
