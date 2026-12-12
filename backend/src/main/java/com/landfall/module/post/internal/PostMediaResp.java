@@ -1,9 +1,10 @@
 package com.landfall.module.post.internal;
 
+import com.landfall.module.media.MediaAssetView;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.UUID;
 
-/** 详情页的媒体条目；`width` / `height` / `durationSeconds` 取自 `media_assets.metadata`。 */
+/** 详情页与编辑草稿回显的媒体条目；所有 URL 均为限时预签名读取地址。 */
 @Schema(description = "作品媒体项")
 public record PostMediaResp(
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID assetId,
@@ -14,4 +15,18 @@ public record PostMediaResp(
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String playMode,
         Integer width,
         Integer height,
-        Integer durationSeconds) {}
+        Integer durationSeconds) {
+
+    static PostMediaResp from(MediaAssetView view) {
+        return new PostMediaResp(
+                view.assetId(),
+                view.mediaType(),
+                view.rawUrl(),
+                view.coverUrl(),
+                view.hlsUrl(),
+                view.playMode(),
+                view.width(),
+                view.height(),
+                view.durationSeconds());
+    }
+}

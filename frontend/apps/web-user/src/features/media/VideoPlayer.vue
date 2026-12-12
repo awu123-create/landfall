@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { HlsInstance, HlsModule, PlayableMedia } from "./models";
-import { resolveMediaUrl } from "./urls";
 
 const props = defineProps<{
   media: PlayableMedia;
@@ -22,12 +21,8 @@ const canPlayNativeHls = computed(() => {
   return document.createElement("video").canPlayType("application/vnd.apple.mpegurl") !== "";
 });
 const usesNativeSource = computed(() => !isHls.value || canPlayNativeHls.value);
-const sourceUrl = computed(() =>
-  isHls.value ? (props.media.hlsUrl ?? "") : resolveMediaUrl(props.media, "raw"),
-);
-const posterUrl = computed(() =>
-  props.media.coverUrl ? resolveMediaUrl(props.media, "cover") : undefined,
-);
+const sourceUrl = computed(() => (isHls.value ? (props.media.hlsUrl ?? "") : props.media.rawUrl));
+const posterUrl = computed(() => props.media.coverUrl ?? undefined);
 
 let hlsInstance: HlsInstance | null = null;
 

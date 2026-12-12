@@ -2,6 +2,7 @@ package com.landfall.module.media;
 
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -16,9 +17,19 @@ import org.springframework.stereotype.Service;
  *
  * <p>职责边界：归属、数量与形态组合校验在 {@link #inspect} 完成；真正写 {@code post_id} 与 {@code sort_order}
  * 在 {@link #bind}，两步共用调用方的事务，任一步失败都由外层事务整体回滚。
+ *
+ * <p>与 {@code V010} 的 {@code chk_media_assets_bound_uploaded} 约束闭环：未完成直传确认
+ * （{@code uploaded_at IS NULL}）的素材既不能通过 {@link #inspect}，也无法命中 {@link #bind} 的 UPDATE。
  */
 @Service
 public class MediaAssetBinder {
+
+    private static final String LOAD_ROWS_SQL =
+            """
+            SELECT id, uploader_id, media_type, post_id, uploaded_at
+              FROM media_assets
+             WHERE id IN (%s)
+            """;
 
     private final JdbcTemplate jdbcTemplate;
     private final MediaProperties mediaProperties;
@@ -32,7 +43,7 @@ public class MediaAssetBinder {
      * 校验素材可被当前用户绑定到新作品，并推导作品的素材形态。
      *
      * <p>失败语义：素材不存在 {@code 30105}、不属于当前用户 {@code 30106}、已绑定其他作品 {@code 30107}、
-     * 数量非法 {@code 30108}、图文混排等形态冲突 {@code 30109}。
+     * 数量非法 {@code 30108}、图文混排等形态冲突 {@code 30109}、未完成直传确认 {@code 30112}。
      */
     public MediaSelection inspect(UUID uploaderId, List<UUID> assetIds) {
         List<UUID> ordered = distinct(assetIds);
@@ -59,6 +70,9 @@ public class MediaAssetBinder {
             if (row.postId() != null) {
                 throw new BusinessException(ErrorCode.MEDIA_ASSET_ALREADY_BOUND);
             }
+            if (row.uploadedAt() == null) {
+                throw new BusinessException(ErrorCode.MEDIA_UPLOAD_INCOMPLETE);
+            }
             if ("VIDEO".equals(row.mediaType())) {
                 videoCount++;
             } else {
@@ -82,7 +96,8 @@ public class MediaAssetBinder {
                     """
                     UPDATE media_assets
                     SET post_id = ?::uuid, sort_order = ?, updated_at = now()
-                    WHERE id = ?::uuid AND uploader_id = ?::uuid AND post_id IS NULL
+                    WHERE id = ?::uuid AND uploader_id = ?::uuid
+                      AND post_id IS NULL AND uploaded_at IS NOT NULL
                     """,
                     postId.toString(),
                     (short) index,
@@ -126,19 +141,22 @@ public class MediaAssetBinder {
     private Map<UUID, AssetRow> loadRows(List<UUID> ordered) {
         String placeholders = String.join(", ", java.util.Collections.nCopies(ordered.size(), "?::uuid"));
         Object[] arguments = ordered.stream().map(UUID::toString).toArray();
+        String sql = LOAD_ROWS_SQL.formatted(placeholders);
         Map<UUID, AssetRow> rows = new HashMap<>();
         jdbcTemplate.query(
-                "SELECT id, uploader_id, media_type, post_id FROM media_assets WHERE id IN (" + placeholders + ")",
+                sql,
                 resultSet -> {
                     UUID id = UUID.fromString(resultSet.getString("id"));
                     String postId = resultSet.getString("post_id");
+                    Timestamp uploadedAt = resultSet.getTimestamp("uploaded_at");
                     rows.put(
                             id,
                             new AssetRow(
                                     id,
                                     UUID.fromString(resultSet.getString("uploader_id")),
                                     resultSet.getString("media_type"),
-                                    postId == null ? null : UUID.fromString(postId)));
+                                    postId == null ? null : UUID.fromString(postId),
+                                    uploadedAt == null ? null : uploadedAt.toInstant()));
                 },
                 arguments);
         return rows;
@@ -158,5 +176,5 @@ public class MediaAssetBinder {
         return new ArrayList<>(ordered);
     }
 
-    private record AssetRow(UUID id, UUID uploaderId, String mediaType, UUID postId) {}
+    private record AssetRow(UUID id, UUID uploaderId, String mediaType, UUID postId, java.time.Instant uploadedAt) {}
 }

@@ -5,36 +5,49 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
-import type { MediaUploadConfigResp, MediaUploadResp, UploadBody } from "../model";
+import type {
+  CompleteMediaUploadReq,
+  CreateMediaUploadReq,
+  CreateMediaUploadResp,
+  MediaUploadConfigResp,
+  MediaUploadResp,
+} from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 /**
- * @summary 上传图片或视频素材（先传后绑，返回 UNBOUND 素材 ID）
+ * @summary 申请媒体对象存储预签名直传授权（先传后绑第一步）
  */
-export const upload = (
-  uploadBody?: UploadBody,
+export const createMediaUpload = (
+  createMediaUploadReq: CreateMediaUploadReq,
+  options?: SecondParameter<typeof customInstance<CreateMediaUploadResp>>,
+) => {
+  return customInstance<CreateMediaUploadResp>(
+    {
+      url: `/api/v1/media/uploads`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: createMediaUploadReq,
+    },
+    options,
+  );
+};
+/**
+ * @summary 确认媒体对象存储直传完成并核验头部魔数（先传后绑第二步）
+ */
+export const completeMediaUpload = (
+  assetId: string,
+  completeMediaUploadReq: CompleteMediaUploadReq,
   options?: SecondParameter<typeof customInstance<MediaUploadResp>>,
 ) => {
-  const formData =
-    uploadBody === undefined
-      ? undefined
-      : (() => {
-          const formData = new FormData();
-          if (uploadBody?.file !== undefined) {
-            formData.append(`file`, uploadBody.file);
-          }
-          return formData;
-        })();
-
   return customInstance<MediaUploadResp>(
     {
-      url: `/api/v1/media/upload`,
+      url: `/api/v1/media/uploads/${assetId}/complete`,
       method: "POST",
-      headers: { "Content-Type": "multipart/form-data" },
-      data: formData,
+      headers: { "Content-Type": "application/json" },
+      data: completeMediaUploadReq,
     },
     options,
   );
@@ -50,40 +63,13 @@ export const uploadConfig = (
     options,
   );
 };
-/**
- * @summary 读取视频封面（未抽帧时 404）
- */
-export const cover = (assetId: string, options?: SecondParameter<typeof customInstance<Blob>>) => {
-  return customInstance<Blob>(
-    { url: `/api/v1/public/media/${assetId}/cover`, method: "GET", responseType: "blob" },
-    options,
-  );
-};
-/**
- * @summary 读取原始字节流（图片/视频，支持 HTTP Range 206）
- */
-export const raw = (assetId: string, options?: SecondParameter<typeof customInstance<Blob>>) => {
-  return customInstance<Blob>(
-    { url: `/api/v1/public/media/${assetId}/raw`, method: "GET", responseType: "blob" },
-    options,
-  );
-};
-/**
- * @summary 读取图片缩略图
- */
-export const thumb = (assetId: string, options?: SecondParameter<typeof customInstance<Blob>>) => {
-  return customInstance<Blob>(
-    { url: `/api/v1/public/media/${assetId}/thumb`, method: "GET", responseType: "blob" },
-    options,
-  );
-};
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
-export type UploadResult = NonNullable<Awaited<ReturnType<typeof upload>>>;
+export type CreateMediaUploadResult = NonNullable<Awaited<ReturnType<typeof createMediaUpload>>>;
+export type CompleteMediaUploadResult = NonNullable<
+  Awaited<ReturnType<typeof completeMediaUpload>>
+>;
 export type UploadConfigResult = NonNullable<Awaited<ReturnType<typeof uploadConfig>>>;
-export type CoverResult = NonNullable<Awaited<ReturnType<typeof cover>>>;
-export type RawResult = NonNullable<Awaited<ReturnType<typeof raw>>>;
-export type ThumbResult = NonNullable<Awaited<ReturnType<typeof thumb>>>;

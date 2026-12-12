@@ -6,6 +6,7 @@ import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.module.media.MediaAssetBinder;
+import com.landfall.module.media.MediaAssetQuery;
 import com.landfall.module.media.MediaSelection;
 import com.landfall.module.moderation.SensitiveWordGuard;
 import com.landfall.module.post.PostVisibility;
@@ -30,16 +31,19 @@ public class PostCommandService {
     private final SensitiveWordGuard sensitiveWordGuard;
     private final ActivityLogRecorder activityLogRecorder;
     private final MediaAssetBinder mediaAssetBinder;
+    private final MediaAssetQuery mediaAssetQuery;
 
     public PostCommandService(
             JdbcTemplate jdbcTemplate,
             SensitiveWordGuard sensitiveWordGuard,
             ActivityLogRecorder activityLogRecorder,
-            MediaAssetBinder mediaAssetBinder) {
+            MediaAssetBinder mediaAssetBinder,
+            MediaAssetQuery mediaAssetQuery) {
         this.jdbcTemplate = jdbcTemplate;
         this.sensitiveWordGuard = sensitiveWordGuard;
         this.activityLogRecorder = activityLogRecorder;
         this.mediaAssetBinder = mediaAssetBinder;
+        this.mediaAssetQuery = mediaAssetQuery;
     }
 
     /**
@@ -150,7 +154,9 @@ public class PostCommandService {
                 PostVisibility.valueOf((String) row.get("visibility")),
                 tagNames,
                 mediaAssetBinder.orderedAssetIds(postId),
-                PostMediaQuery.findByPost(jdbcTemplate, postId));
+                mediaAssetQuery.findByPostId(postId).stream()
+                        .map(PostMediaResp::from)
+                        .toList());
     }
 
     private void requireEditablePost(UUID actorId, UUID postId) {

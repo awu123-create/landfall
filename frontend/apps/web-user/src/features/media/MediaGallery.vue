@@ -2,7 +2,6 @@
 import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import type { PlayableMedia } from "./models";
-import { resolveMediaUrl } from "./urls";
 import VideoPlayer from "./VideoPlayer.vue";
 
 const props = defineProps<{
@@ -25,12 +24,6 @@ function move(delta: number): void {
   if (props.media.length === 0) return;
   activeIndex.value = (activeIndex.value + delta + props.media.length) % props.media.length;
 }
-
-function imageUrl(index: number): string {
-  const item = props.media[index];
-  // 展示用原图（瀑布流卡片才用缩略图），保证详情页清晰度
-  return item ? resolveMediaUrl(item, "raw") : "";
-}
 </script>
 
 <template>
@@ -39,7 +32,7 @@ function imageUrl(index: number): string {
 
     <template v-else>
       <img
-        :src="imageUrl(activeIndex)"
+        :src="media[activeIndex]?.rawUrl"
         :alt="`${title} 的第 ${activeIndex + 1} 张图`"
         class="max-h-[640px] w-full object-contain"
       />

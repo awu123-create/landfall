@@ -1,27 +1,34 @@
 package com.landfall.module.media.internal;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
-import com.landfall.storage.StorageProperties;
+import com.landfall.storage.ObjectInfo;
+import com.landfall.storage.S3StorageAdapter;
 import com.landfall.support.AbstractIntegrationTest;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Stream;
-import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,38 +36,37 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+/**
+ * 两步直传全链路真库 + 真 MinIO 集成测试：预签名授权 → 原始 HTTP PUT 直传 → 完成确认核验（大小、MIME、魔数）
+ * → 幂等重放与派生图降级；对象 Key 与签名头全部由真实 S3 适配器签发。
+ */
 @AutoConfigureMockMvc
 class MediaUploadIT extends AbstractIntegrationTest {
-
-    private static final String UPLOAD_PATH = "/api/v1/media/upload";
-    private static final String CONFIG_PATH = "/api/v1/public/config/media";
 
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
-    private final StorageProperties storageProperties;
+    private final S3StorageAdapter storageAdapter;
+    private final HttpClient httpClient =
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final List<UUID> createdUserIds = new ArrayList<>();
 
     @Autowired
     MediaUploadIT(
-            MockMvc mockMvc,
-            ObjectMapper objectMapper,
-            JdbcTemplate jdbcTemplate,
-            StorageProperties storageProperties) {
+            MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate, S3StorageAdapter storageAdapter) {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
-        this.storageProperties = storageProperties;
+        this.storageAdapter = storageAdapter;
     }
 
     @AfterEach
-    void cleanupCreatedUsers() {
+    void cleanupCreatedData() {
         for (UUID userId : createdUserIds) {
-            // media_assets.uploader_id 是 RESTRICT 外键，必须先删素材再删用户
+            jdbcTemplate.update("DELETE FROM posts WHERE author_id = ?", userId);
             jdbcTemplate.update("DELETE FROM media_assets WHERE uploader_id = ?", userId);
             jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
         }
@@ -68,139 +74,313 @@ class MediaUploadIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void uploadImage_persistsUnboundAssetWithThumbnailAndMetadata() throws Exception {
-        UUID userId = registerUser("media_img_");
-        String token = login(accountOf(userId));
+    void twoStepUpload_imageWithThumbnail_completesAndIsIdempotent() throws Exception {
+        UUID author = registerUser("up_img_");
+        String token = login(accountOf(author));
+        byte[] original = jpegBytes(96);
+        byte[] thumbnail = jpegBytes(48);
+        JsonNode created = createUpload(
+                token,
+                uploadBody(
+                        "photo.jpg",
+                        "image/jpeg",
+                        original.length,
+                        sha256Hex(original),
+                        thumbnail.length,
+                        sha256Hex(thumbnail)));
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
 
-        MvcResult result = mockMvc.perform(multipart(UPLOAD_PATH)
-                        .file(jpeg("photo.jpg", 1600, 1200))
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
+        assertEquals("IMAGE", created.at("/mediaType").asText());
+        assertEquals(200, put(created.at("/originalUpload"), original));
+        assertEquals(200, put(created.at("/derivedUpload"), thumbnail));
+
+        JsonNode completed = complete(token, assetId, Map.of("derivedUploaded", true, "width", 100, "height", 80));
+
+        assertEquals(assetId.toString(), completed.at("/assetId").asText());
+        assertEquals("IMAGE", completed.at("/mediaType").asText());
+        assertEquals("IMAGE", completed.at("/playMode").asText());
+        assertEquals(original.length, completed.at("/sizeBytes").asLong());
+        assertFalse(completed.at("/rawUrl").asText().isBlank());
+        assertFalse(completed.at("/thumbUrl").asText().isBlank());
+        assertNull(completed.at("/coverUrl").textValue());
+        assertEquals(100, completed.at("/width").asInt());
+        assertEquals(80, completed.at("/height").asInt());
+        assertTrue(rowValue(assetId, "uploaded_at") != null, "完成确认必须落 uploaded_at");
+        assertEquals(rowValue(assetId, "thumbnail_key"), "media/" + assetId + "/thumbnail.jpg");
+
+        // 直读签名 URL 可取回原始字节
+        assertEquals(200, httpGet(completed.at("/rawUrl").asText(), null).statusCode());
+        assertArrayEquals(
+                original, httpGet(completed.at("/rawUrl").asText(), null).body());
+
+        // 幂等重放：即使携带不同参数（derivedUploaded=false）重放，也不覆盖已提交的缩略图与宽高或误删 S3 缩略图
+        JsonNode replayed = complete(token, assetId, Map.of("derivedUploaded", false));
+        assertEquals(completed.at("/assetId").asText(), replayed.at("/assetId").asText());
+        assertEquals(original.length, replayed.at("/sizeBytes").asLong());
+        assertFalse(replayed.at("/thumbUrl").asText().isBlank());
+        assertEquals(100, replayed.at("/width").asInt());
+        assertTrue(storageAdapter.inspect("media/" + assetId + "/thumbnail.jpg").isPresent());
+    }
+
+    @Test
+    void complete_beforeOriginalUploaded_isRejected30112() throws Exception {
+        UUID author = registerUser("up_missing_");
+        String token = login(accountOf(author));
+        byte[] original = jpegBytes(64);
+        JsonNode created =
+                createUpload(token, uploadBody("photo.jpg", "image/jpeg", original.length, sha256Hex(original)));
+
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30112, 400);
+        assertTrue(rowValue(assetId, "uploaded_at") == null, "未完成确认不得落 uploaded_at");
+    }
+
+    @Test
+    void complete_sizeMismatchWithDeclaration_isRejected30113() throws Exception {
+        UUID author = registerUser("up_mismatch_");
+        String token = login(accountOf(author));
+        byte[] original = jpegBytes(64);
+        // 声明 1024 字节，实际上传 64 字节：完成确认必须拒绝
+        JsonNode created = createUpload(token, uploadBody("photo.jpg", "image/jpeg", 1024, sha256Hex(original)));
+        assertEquals(200, put(created.at("/originalUpload"), original));
+
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30113, 400);
+        assertEquals(1, countAssets(assetId), "对账失败保留意向行供客户端重传");
+    }
+
+    @Test
+    void complete_invalidMagic_deletesIntentAndObjects30104() throws Exception {
+        UUID author = registerUser("up_magic_");
+        String token = login(accountOf(author));
+        // 扩展名 jpg 但内容是纯文本
+        byte[] fake = "definitely not a jpeg".getBytes(StandardCharsets.UTF_8);
+        JsonNode created = createUpload(token, uploadBody("fake.jpg", "image/jpeg", fake.length, sha256Hex(fake)));
+        assertEquals(200, put(created.at("/originalUpload"), fake));
+
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        String objectKey = (String) rowValue(assetId, "object_key");
+        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30104, 400);
+
+        assertEquals(0, countAssets(assetId), "魔数不符必须删除意向行");
+        assertTrue(storageAdapter.inspect(objectKey).isEmpty(), "违规对象必须一并删除");
+    }
+
+    @Test
+    void complete_pngPixelBomb_isRejected30102AndPurged() throws Exception {
+        UUID author = registerUser("up_bomb_");
+        String token = login(accountOf(author));
+        byte[] bomb = pngBytesWithDimensions(60_000, 60_000);
+        JsonNode created = createUpload(token, uploadBody("huge.png", "image/png", bomb.length, sha256Hex(bomb)));
+        assertEquals(200, put(created.at("/originalUpload"), bomb));
+
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        String objectKey = (String) rowValue(assetId, "object_key");
+        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30102, 400);
+
+        assertEquals(0, countAssets(assetId));
+        assertTrue(storageAdapter.inspect(objectKey).isEmpty());
+    }
+
+    @Test
+    void complete_derivedMissing_degradesToNoDerivedImage() throws Exception {
+        UUID author = registerUser("up_degrade_");
+        String token = login(accountOf(author));
+        byte[] original = jpegBytes(64);
+        byte[] thumbnail = jpegBytes(32);
+        // 申请了派生缩略图但客户端没有直传，完成时 derivedUploaded = false
+        JsonNode created = createUpload(
+                token,
+                uploadBody(
+                        "photo.jpg",
+                        "image/jpeg",
+                        original.length,
+                        sha256Hex(original),
+                        thumbnail.length,
+                        sha256Hex(thumbnail)));
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        assertEquals(200, put(created.at("/originalUpload"), original));
+        // 派生对象未上传；预留对象删除按幂等处理不报错
+
+        JsonNode completed = complete(token, assetId, Map.of("derivedUploaded", false));
+
+        assertNull(completed.at("/thumbUrl").textValue(), "未直传的派生图必须降级为 null");
+        assertNull(rowValue(assetId, "thumbnail_key"));
+        assertNotNull(rowValue(assetId, "uploaded_at"), "派生缺失绝不阻断原文件完成");
+        Optional<ObjectInfo> originalInfo = storageAdapter.inspect((String) rowValue(assetId, "object_key"));
+        assertTrue(originalInfo.isPresent());
+        assertEquals(original.length, originalInfo.get().sizeBytes());
+    }
+
+    @Test
+    void complete_derivedDeclaredButAbsent_isRejected30112() throws Exception {
+        UUID author = registerUser("up_dermiss_");
+        String token = login(accountOf(author));
+        byte[] original = jpegBytes(64);
+        byte[] thumbnail = jpegBytes(32);
+        JsonNode created = createUpload(
+                token,
+                uploadBody(
+                        "photo.jpg",
+                        "image/jpeg",
+                        original.length,
+                        sha256Hex(original),
+                        thumbnail.length,
+                        sha256Hex(thumbnail)));
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        assertEquals(200, put(created.at("/originalUpload"), original));
+
+        completeExpecting(token, assetId, Map.of("derivedUploaded", true), 30112, 400);
+    }
+
+    @Test
+    void createUpload_rejectsUnsupportedExtensionAndMismatchedMime() throws Exception {
+        UUID author = registerUser("up_reject_");
+        String token = login(accountOf(author));
+
+        createUploadExpecting(token, uploadBody("photo.gif", "image/gif", 64, sha256Hex(new byte[64])), 30103);
+        createUploadExpecting(token, uploadBody("photo.jpg", "image/png", 64, sha256Hex(new byte[64])), 30103);
+        createUploadExpecting(token, uploadBody("archive.zip", "application/zip", 64, sha256Hex(new byte[64])), 30103);
+        createUploadExpecting(
+                token, uploadBody("photo.jpg", "image/jpeg", 51L * 1024 * 1024, sha256Hex(new byte[64])), 30102);
+    }
+
+    @Test
+    void complete_unknownAsset404_andForeignAsset403() throws Exception {
+        UUID author = registerUser("up_own_");
+        UUID stranger = registerUser("up_other_");
+        String authorToken = login(accountOf(author));
+        String strangerToken = login(accountOf(stranger));
+        byte[] original = jpegBytes(64);
+        JsonNode created =
+                createUpload(authorToken, uploadBody("photo.jpg", "image/jpeg", original.length, sha256Hex(original)));
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+
+        // 陌生人对别人的素材确认：403 / 30106
+        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", assetId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(strangerToken))
+                        .content(objectMapper.writeValueAsString(Map.of("derivedUploaded", false))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(30106))
+                .andReturn();
+        assertNotNull(result);
+        // 完全不存在的素材：404 / 30105
+        mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", UuidV7Generator.generate())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(authorToken))
+                        .content(objectMapper.writeValueAsString(Map.of("derivedUploaded", false))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30105));
+    }
+
+    private JsonNode createUpload(String token, Map<String, Object> body) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.mediaType").value("IMAGE"))
-                .andExpect(jsonPath("$.data.playMode").value("IMAGE"))
-                .andExpect(jsonPath("$.data.thumbUrl").isNotEmpty())
-                .andExpect(jsonPath("$.data.width").value(1600))
-                .andExpect(jsonPath("$.data.height").value(1200))
                 .andReturn();
-
-        String assetId = objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .at("/data/assetId")
-                .asText();
-        Map<String, Object> row = queryAsset(assetId);
-        assertNull(row.get("post_id"));
-        assertEquals("IMAGE", row.get("media_type"));
-        assertEquals("IMAGE", row.get("play_mode"));
-        assertEquals("READY", row.get("transcode_status"));
-        assertEquals("1600", row.get("width"));
-        assertEquals(0, ((Number) row.get("sort_order")).intValue());
+        return objectMapper.readTree(result.getResponse().getContentAsString()).at("/data");
     }
 
-    @Test
-    void uploadVideo_fallsBackToHttpRangeMode() throws Exception {
-        UUID userId = registerUser("media_vid_");
-        String token = login(accountOf(userId));
-
-        MvcResult result = mockMvc.perform(multipart(UPLOAD_PATH)
-                        .file(new MockMultipartFile("file", "clip.mp4", "video/mp4", mp4Header()))
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.mediaType").value("VIDEO"))
-                .andExpect(jsonPath("$.data.playMode").value("RANGE"))
-                .andExpect(jsonPath("$.data.thumbUrl").doesNotExist())
-                .andExpect(jsonPath("$.data.coverUrl").doesNotExist())
-                .andReturn();
-
-        String assetId = objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .at("/data/assetId")
-                .asText();
-        Map<String, Object> row = queryAsset(assetId);
-        assertNull(row.get("post_id"));
-        assertEquals("VIDEO", row.get("media_type"));
-        assertEquals("RANGE", row.get("play_mode"));
-        assertEquals("FALLBACK_READY", row.get("transcode_status"));
-        assertNull(row.get("hls_url"));
-    }
-
-    @Test
-    void upload_rejectsFakeJpegByMagicNumber() throws Exception {
-        UUID userId = registerUser("media_fake_");
-        String token = login(accountOf(userId));
-
-        mockMvc.perform(multipart(UPLOAD_PATH)
-                        .file(new MockMultipartFile("file", "fake.jpg", "image/jpeg", "not an image".getBytes()))
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
+    private void createUploadExpecting(String token, Map<String, Object> body, int expectedCode) throws Exception {
+        mockMvc.perform(post("/api/v1/media/uploads")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(30104));
+                .andExpect(jsonPath("$.code").value(expectedCode));
     }
 
-    @Test
-    void upload_rejectsUnsupportedExtension() throws Exception {
-        UUID userId = registerUser("media_gif_");
-        String token = login(accountOf(userId));
-
-        mockMvc.perform(multipart(UPLOAD_PATH)
-                        .file(new MockMultipartFile("file", "anim.gif", "image/gif", jpegBytes(10, 10)))
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(30103));
-    }
-
-    @Test
-    void upload_requiresLogin() throws Exception {
-        mockMvc.perform(multipart(UPLOAD_PATH).file(jpeg("photo.jpg", 20, 20)))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value(20001));
-    }
-
-    @Test
-    void publicUploadConfig_isReadableByGuest() throws Exception {
-        mockMvc.perform(get(CONFIG_PATH))
+    private JsonNode complete(String token, UUID assetId, Map<String, Object> body) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", assetId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.maxImagesPerPost").value(9))
-                .andExpect(jsonPath("$.data.maxVideoDurationSeconds").value(60))
-                .andExpect(jsonPath("$.data.allowedImageTypes[0]").value("image/jpeg"))
-                .andExpect(jsonPath("$.data.allowedVideoTypes[0]").value("video/mp4"));
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).at("/data");
     }
 
-    @Test
-    void upload_rejectsHugePixelHeaderAndLeavesNoResidue() throws Exception {
-        UUID userId = registerUser("media_huge_");
-        String token = login(accountOf(userId));
-        long filesBefore = countStoredFiles();
-
-        mockMvc.perform(multipart(UPLOAD_PATH)
-                        .file(new MockMultipartFile(
-                                "file", "huge.png", "image/png", TestPngs.pngWithDimensions(20000, 20000)))
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(30102));
-
-        assertEquals(filesBefore, countStoredFiles(), "像素超限被拒后不得残留任何磁盘文件");
-        Integer assetRows = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM media_assets WHERE uploader_id = ?", Integer.class, userId);
-        assertEquals(0, assetRows, "像素超限被拒后不得落库素材记录");
+    private void completeExpecting(
+            String token, UUID assetId, Map<String, Object> body, int expectedCode, int httpStatus) throws Exception {
+        mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", assetId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().is(httpStatus))
+                .andExpect(jsonPath("$.code").value(expectedCode));
     }
 
-    private long countStoredFiles() throws Exception {
-        Path root = storageProperties.localPath().toAbsolutePath().normalize();
-        try (Stream<Path> paths = Files.walk(root)) {
-            return paths.filter(Files::isRegularFile).count();
+    private int put(JsonNode target, byte[] content) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        target.at("/headers")
+                .fields()
+                .forEachRemaining(
+                        entry -> headers.put(entry.getKey(), entry.getValue().asText()));
+        return putBytes(target.at("/url").asText(), headers, content);
+    }
+
+    private int putBytes(String url, Map<String, String> headers, byte[] content) {
+        HttpRequest.Builder builder =
+                HttpRequest.newBuilder(URI.create(url)).PUT(HttpRequest.BodyPublishers.ofByteArray(content));
+        headers.forEach(builder::header);
+        try {
+            return httpClient
+                    .send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+                    .statusCode();
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to PUT " + url, ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Failed to PUT " + url, ex);
         }
     }
 
-    private Map<String, Object> queryAsset(String assetId) {
-        return jdbcTemplate.queryForMap(
-                """
-                SELECT post_id, media_type, play_mode, transcode_status, hls_url, sort_order,
-                       metadata ->> 'width' AS width
-                FROM media_assets
-                WHERE id = ?::uuid
-                """,
-                assetId);
+    private HttpResponse<byte[]> httpGet(String url, String range) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url)).GET();
+        if (range != null) {
+            builder.header("Range", range);
+        }
+        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private Map<String, Object> uploadBody(String fileName, String contentType, long sizeBytes, String sha256) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("fileName", fileName);
+        body.put("contentType", contentType);
+        body.put("sizeBytes", sizeBytes);
+        body.put("sha256", sha256);
+        return body;
+    }
+
+    private Map<String, Object> uploadBody(
+            String fileName,
+            String contentType,
+            long sizeBytes,
+            String sha256,
+            long derivedSize,
+            String derivedSha256) {
+        Map<String, Object> body = uploadBody(fileName, contentType, sizeBytes, sha256);
+        body.put("derived", Map.of("contentType", "image/jpeg", "sizeBytes", derivedSize, "sha256", derivedSha256));
+        return body;
+    }
+
+    private Object rowValue(UUID assetId, String column) {
+        List<Object> values = jdbcTemplate.query(
+                "SELECT " + column + " FROM media_assets WHERE id = ?::uuid",
+                (resultSet, rowNum) -> resultSet.getObject(column),
+                assetId.toString());
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    private int countAssets(UUID assetId) {
+        Integer rows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_assets WHERE id = ?::uuid", Integer.class, assetId.toString());
+        return rows == null ? 0 : rows;
     }
 
     private UUID registerUser(String usernamePrefix) throws Exception {
@@ -236,28 +416,40 @@ class MediaUploadIT extends AbstractIntegrationTest {
         return jdbcTemplate.queryForObject("SELECT username FROM sys_user WHERE id = ?", String.class, userId);
     }
 
-    private static MockMultipartFile jpeg(String filename, int width, int height) throws Exception {
-        return new MockMultipartFile("file", filename, "image/jpeg", jpegBytes(width, height));
-    }
-
-    private static byte[] jpegBytes(int width, int height) throws Exception {
-        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        ImageIO.write(image, "jpg", buffer);
-        return buffer.toByteArray();
-    }
-
-    private static byte[] mp4Header() {
-        return new byte[] {
-            0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x02, 0x00
-        };
-    }
-
     private static String bearer(String token) {
         return "Bearer " + token;
     }
 
     private static String suffix() {
         return UuidV7Generator.generate().toString().replace("-", "").substring(24);
+    }
+
+    private static byte[] jpegBytes(int length) {
+        byte[] content = new byte[length];
+        new java.util.Random(length).nextBytes(content);
+        content[0] = (byte) 0xFF;
+        content[1] = (byte) 0xD8;
+        content[2] = (byte) 0xFF;
+        return content;
+    }
+
+    private static byte[] pngBytesWithDimensions(int width, int height) {
+        byte[] content = new byte[48];
+        new java.util.Random(7).nextBytes(content);
+        byte[] signature = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+        System.arraycopy(signature, 0, content, 0, signature.length);
+        content[12] = 'I';
+        content[13] = 'H';
+        content[14] = 'D';
+        content[15] = 'R';
+        content[16] = (byte) (width >>> 24);
+        content[17] = (byte) (width >>> 16);
+        content[18] = (byte) (width >>> 8);
+        content[19] = (byte) width;
+        content[20] = (byte) (height >>> 24);
+        content[21] = (byte) (height >>> 16);
+        content[22] = (byte) (height >>> 8);
+        content[23] = (byte) height;
+        return content;
     }
 }

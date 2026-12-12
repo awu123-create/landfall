@@ -6,7 +6,7 @@ import VideoPlayer from "../VideoPlayer.vue";
 const baseMedia: PlayableMedia = {
   assetId: "asset-1",
   mediaType: "VIDEO",
-  rawUrl: "/videos/asset-1.mp4",
+  rawUrl: "http://localhost:9000/landfall-media/media/asset-1/original.mp4?X-Amz-Signature=demo",
   coverUrl: null,
   hlsUrl: null,
   playMode: "RANGE",
@@ -22,11 +22,11 @@ afterEach(() => {
 });
 
 describe("VideoPlayer", () => {
-  it("RANGE 模式通过公开流地址播放", () => {
+  it("RANGE 模式直接使用预签名原视频地址播放", () => {
     const { container } = render(VideoPlayer, { props: { media: baseMedia } });
 
     const video = container.querySelector("video");
-    expect(video?.src).toContain("/api/v1/public/media/asset-1/raw");
+    expect(video?.src).toBe(baseMedia.rawUrl);
     expect(
       container.querySelector("[data-testid='video-player']")?.getAttribute("data-play-mode"),
     ).toBe("RANGE");
@@ -59,6 +59,16 @@ describe("VideoPlayer", () => {
     expect(attachMedia).toHaveBeenCalled();
     // 交给 hls.js 后，原生 <video> 不应再去拉 m3u8
     expect(container.querySelector("video")?.getAttribute("src") ?? "").toBe("");
+  });
+
+  it("视频封面直接使用预签名 poster 地址", () => {
+    const coverUrl =
+      "http://localhost:9000/landfall-media/media/asset-1/cover.jpg?X-Amz-Signature=cover";
+    const { container } = render(VideoPlayer, {
+      props: { media: { ...baseMedia, coverUrl } },
+    });
+
+    expect(container.querySelector("video")?.getAttribute("poster")).toBe(coverUrl);
   });
 
   it("hls.js 不可用时降级为提示文案", async () => {

@@ -40,6 +40,7 @@ function toUploaded(media: PlayableMedia[]): UploadedMedia[] {
     assetId: item.assetId,
     mediaType: item.mediaType,
     rawUrl: item.rawUrl,
+    thumbUrl: item.mediaType === "IMAGE" ? item.coverUrl : null,
     coverUrl: item.coverUrl,
     playMode: item.playMode,
     width: null,

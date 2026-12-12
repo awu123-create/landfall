@@ -18,7 +18,7 @@ com.landfall.module.post/                # 模块公开边界（其他模块唯�
 ```
 
 - **跨模块硬隔离**：模块 A（如 `admin`、`interaction`、`ai`）只允许通过构造器注入调用模块 B **根包**公开的 Service / `AccessPolicy` 方法及不可变 `record` DTO / Spring 事件；**严禁跨模块 `import` 他人 `.internal.*` 下的任何类（尤其是他人的 `Mapper` 与 `Entity`）**。该边界由常驻 `ArchUnit` 架构测试在 `mvn test` 阶段机械强制执行。
-- **禁止 `IXxxService + XxxServiceImpl` 反模式**：Spring Boot 默认基于 CGLIB 代理具体类，单实现的业务服务直接编写具体的 `@Service` 类，**禁止建立 1:1 透传接口对**，更**严禁继承 MyBatis-Plus 的 `IService<Entity>` / `ServiceImpl<Mapper, Entity>`**（防止自动暴露 40 余个绕过权限与敏感词校验的裸表读写方法）。仅当系统内真有多个可替换实现时（如 `StorageAdapter` 的 `LocalDiskStorageAdapter` 与 `S3StorageAdapter`）才定义接口。
+- **禁止 `IXxxService + XxxServiceImpl` 反模式**：Spring Boot 默认基于 CGLIB 代理具体类，单实现的业务服务直接编写具体的 `@Service` 类，**禁止建立 1:1 透传接口对**，更**严禁继承 MyBatis-Plus 的 `IService<Entity>` / `ServiceImpl<Mapper, Entity>`**（防止自动暴露 40 余个绕过权限与敏感词校验的裸表读写方法）。仅当系统内真有多个可替换实现时（如 `StorageAdapter` 的 `S3StorageAdapter` 与测试内存 `FakeStorageAdapter`）才定义接口。
 - **持久化细节零外泄**：`Controller` 只负责 HTTP 参数绑定（`@Valid`）、读取当前登录上下文、调用本模块 Service 并包装返回 `ApiResponse<XxxResp>`；**严禁在 `Controller` 中直接注入 `Mapper`、拼装 `LambdaQueryWrapper` 或将 `Entity` 暴露为接口入参/出参**。
 - **DTO 统一使用 Java 21 `record`**：所有 HTTP 请求体（`*Req`）、响应体（`*Resp`）与跨模块传输对象统一声明为不可变 `record`；`Entity ↔ record` 转换使用模块内显式静态工厂或轻量转换方法，不引入重型反射拷贝工具（如 `BeanUtils.copyProperties`，编译期无法发现字段名拼写错位或类型不兼容）。
 
