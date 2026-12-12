@@ -46,7 +46,7 @@
 
 **Judgement.**
 
-- 当前只有 1 个成员的注册表、策略接口或查表直接写具体实现，出现第 2 个真实成员（如 `StorageAdapter` 的本地磁盘与 S3 两种实现）时再抽接口或查表。
+- 当前只有 1 个成员的注册表、策略接口或查表直接写具体实现，出现第 2 个真实成员（如 `StorageAdapter` 的 `S3StorageAdapter` 与内存契约替身 `FakeStorageAdapter`）时再抽接口或查表。
 - 当前 Issue 未要求的机制（额外审计表、预留功能开关、未使用的后台筛选项）留给需要它的 Issue。
 
 **Smell baseline override.** 本节规则裁决 **Speculative Generality**。

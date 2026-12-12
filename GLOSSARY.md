@@ -13,7 +13,7 @@ Landfall（见屿）是一个面向图文、单视频与纯文本创作的多媒
 _Avoid_: `Note`, `Article`, `Topic`, `Moment`, `FeedItem`（特指列表卡片投影时可作视图名，不替代领域实体名）
 
 **MediaAsset（媒体素材）**:
-用户上传的图片或视频资源实体，遵循“先上传登记 `UNBOUND`、发布作品时校验归属并转为 `BOUND`”生命周期，承载原始地址、缩略图、封面以及播放模式（`IMAGE` / `RANGE` / `HLS`）与转码状态。
+用户直传对象存储的图片或视频资源实体，遵循“先申请预签名直传并完成核验登记 `UNBOUND`、发布作品时校验归属并转为 `BOUND`”生命周期，持久化对象存储 Key（原始、缩略图、封面、HLS）及播放模式（`IMAGE` / `RANGE` / `HLS`）与转码状态，对外按需签发限时预签名读取地址。
 _Avoid_: `PostMedia`, `Attachment`, `UploadFile`, `MediaResource`
 
 **Visibility（可见性）**:

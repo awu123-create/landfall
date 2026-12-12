@@ -26,13 +26,13 @@ com.landfall
 │   ├── post                     # 作品读写与治理：PostAccessPolicy、PostStatMetrics、给后台的 PostModerationService / TagModerationService
 │   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖/编辑/删除/编辑草稿）、PostQueryService、PostCommandService、PostStatConfig、读写 DTO
 │   ├── recommendation           # 推荐排序服务：PostRecommendationRanker、RecommendationCandidate（互动热度 × 时间衰减 × 用户标签偏好）
-│   ├── media                    # 媒体先传后绑：上传、缩略图、公开上传配置与字节流读取
-│   │   └── internal             # MediaUploadController/MediaUploadService/MediaThumbnailer、MediaStreamController/MediaStreamService
+│   ├── media                    # 媒体对象存储先传后绑：公开门面 MediaAssetBinder、MediaAssetQuery、MediaAssetView
+│   │   └── internal             # MediaUploadController/MediaUploadService（两步预签名直传与魔数核验）、MediaAssetQueryService、MediaOrphanCleanupService
 │   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
 │   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
 │   └── stat                     # 管理后台统计看板概览（活跃指标、近 7 日趋势、热门标签、内容形态占比与高分作品榜）
 │       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp/TagStatResp/ContentTypeStatResp/TopRatedPostStatResp
-└── storage                      # StorageAdapter 抽象（upload/store/delete）、LocalDiskStorageAdapter 实现与 StorageProperties
+└── storage                      # 纯净对象存储端口 StorageAdapter（presignPut/presignGet/inspect/readHeader/delete）、S3StorageAdapter 实现与 StorageProperties
 ```
 
 ## 作品读取链路（包 3）
@@ -46,7 +46,7 @@ com.landfall
 | `GET /api/v1/public/posts/{postId}` | 详情聚合（作品 + 媒体 + 作者 + 统计 + 评分） | `PostQueryService#getDetail` |
 
 - **可见性**：查询层把 `PostAccessPolicy.canView` 的判定翻译成 SQL 谓词，两者由 `PostReadIT#visibilityPolicyAndSqlAgree` 参数化对拍，防止 Java 与 SQL 两份实现漂移。
-- **封面**：`posts` 不存封面，列表用 `LEFT JOIN LATERAL` 取该作品首条媒体的封面/缩略图/原图逐级回退，避免逐行补查。
+- **封面**：`posts` 不存封面，查询层仅对当前页作品 ID 调用 `MediaAssetQuery#findCoverUrlsByPostIds` 执行单条 `DISTINCT ON (post_id)` 批量查询并在内存离线签发限时 `GET` URL（图文优先缩略图回退原图，视频取封面），不跨模块直查 `media_assets` 表，也无对象存储网络 N+1。
 - **标签**：按当前页批量 `= ANY(?::uuid[])` 取回后在内存分组，不做 N+1。
 - **无权与不存在**：详情统一返回 `404` / `30001`，不区分二者以防存在性探测。
 - **推荐排序（`sort=RECOMMEND`）**：`PostQueryService` 在保持全部可见性与筛选 SQL 谓词不变的前提下取近期 500 条可见候选作品，调用 `com.landfall.module.recommendation.PostRecommendationRanker` 读取访问者近 30 天内有目标作品的互动流水（`ActivityLogQuery#findRecentPostActivities`），单批 `loadTags` 汇总候选作品与已互动作品标签后，按「互动热度（赞×3 + 藏×4 + 评×2 + 评分数×均分×1.5） × 时间衰减（重力曲线） × 标签偏好加权（`1 + ln(1 + tagAffinity) × 1.5`）」重排并切片分页；游客或无近期互动记录的冷启动用户自动退化为纯互动热度 + 时间衰减，深分页（offset ≥ 500）退化为 `LATEST`。`PostCommandService#createTextPost` 发文同步写入 `ActivityAction.POST_CREATE` 流水以支撑 DAU 与标签偏好积累。
@@ -198,30 +198,25 @@ POST   /api/v1/admin/sensitive-words/check   → ApiResponse<SensitiveWordCheckR
 - **DFA + Redis 版本号热更新**：`DfaMatcher` 构建不可变内存前缀树（支持大小写不敏感与重叠长词捕获）；`SensitiveWordEngine` 热路径比对 Redis 键 `landfall:moderation:words:version`（一致时零 DB 读），词库增删改/启停后立即自增版本号并重建本地前缀树。
 - **跨模块接入与后台页面**：`com.landfall.module.moderation.SensitiveWordGuard` 向全组暴露 `check` / `assertClean`（命中返 `400` + `30004`），已接入作品发布（标题/正文/标签）与注册昵称校验；`web-admin` 挂载 `/words`（`views/SensitiveWordsView.vue` → `features/words/`），受 `admin:access` 与 `@SaCheckPermission("admin:word:manage")` 保护。
 
-## 媒体先传后绑与作品写链路（media / post · 包 2）
+## 媒体对象存储直传直读与作品写链路（media / post · 包 2）
 
 ```text
-POST   /api/v1/media/upload        → ApiResponse<MediaUploadResp>       （登录，multipart）
-GET    /api/v1/public/config/media → ApiResponse<MediaUploadConfigResp> （游客）
-POST   /api/v1/posts               → ApiResponse<PostResp>              （登录，含 assetIds）
-PUT    /api/v1/posts/{postId}      → ApiResponse<Void>                  （作者）
-DELETE /api/v1/posts/{postId}      → ApiResponse<Void>                  （作者，逻辑删除）
-GET    /api/v1/posts/{postId}/edit → ApiResponse<PostEditResp>          （作者）
-GET    /api/v1/public/media/{assetId}/raw   → 200 全量 / 206 分段（Accept-Ranges: bytes）
-GET    /api/v1/public/media/{assetId}/thumb → 200 JPEG 缩略图
-GET    /api/v1/public/media/{assetId}/cover → 200 视频封面（未抽帧 404 / 30111）
+POST   /api/v1/media/uploads                    → ApiResponse<CreateMediaUploadResp> （登录，申请预签名 PUT）
+POST   /api/v1/media/uploads/{assetId}/complete → ApiResponse<MediaUploadResp>       （上传者，HEAD + 32B 魔数确认）
+GET    /api/v1/public/config/media              → ApiResponse<MediaUploadConfigResp> （游客）
+POST   /api/v1/posts                            → ApiResponse<PostResp>              （登录，含 assetIds）
+PUT    /api/v1/posts/{postId}                   → ApiResponse<Void>                  （作者）
+DELETE /api/v1/posts/{postId}                   → ApiResponse<Void>                  （作者，逻辑删除）
+GET    /api/v1/posts/{postId}/edit              → ApiResponse<PostEditResp>          （作者）
 ```
 
-- **先传后绑两段式**：`MediaUploadService` 校验后先落盘再插 `media_assets`（`post_id IS NULL`），落库失败补偿删除已落盘文件；发布/编辑时 `MediaAssetBinder` 在作品事务内按 `assetIds` 顺序绑定，影响行数不为 1 即整体回滚，杜绝「作品存在但媒体缺失」。
+- **两步预签名直传 + 先传后绑**（详见 [docs/adr/0002-s3-presigned-media-direct-transfer.md](./adr/0002-s3-presigned-media-direct-transfer.md) 与迁移 [V010__media_object_storage.sql](../backend/src/main/resources/db/migration/V010__media_object_storage.sql)）：`MediaUploadService#createUpload` 校验扩展名/MIME/体积后生成不可变对象 Key，将 `Content-Type` 与文件 `SHA-256` 绑定进 `S3Presigner`（基于 `publicEndpoint` 签发）签名头并插入意向行（`post_id IS NULL`、`uploaded_at IS NULL`）；浏览器直传 MinIO/S3 后调 `completeUpload`，服务端在数据库事务外执行 `HEAD` 大小/MIME 对账与 `Range: bytes=0-31` 前 32 字节魔数核验（含 PNG IHDR 8000 万像素上限防护），通过后写 `uploaded_at = now()`，违规对象与意向行立即幂等清除；发布/编辑时 `MediaAssetBinder` 在作品事务内要求 `post_id IS NULL AND uploaded_at IS NOT NULL` 按序绑定，与库层 `chk_media_assets_bound_uploaded` 约束一致。
 - **形态由素材推导**：`assetIds` 为空 → `TEXT`、全图片 1~9 张 → `IMAGE`、恰 1 视频 → `VIDEO`；混排与数量越界分别返回 `30109` / `30108`，`post_type` 不接受客户端声明。
 - **编辑即整体替换**：`MediaAssetBinder.replaceBinding` 先把旧素材退回 `UNBOUND` 再绑新集合，换图、换序与图文→视频互转共用一条路径；失败由事务回滚恢复旧绑定（`PostEditDeleteIT` 有专项断言）。
 - **逻辑删除**：`DELETE` 只置 `status='DELETED'`，`visibility` 与媒体绑定保留；重复删除幂等，作者在「我的作品」仍可见，公开读接口与 `PostAccessPolicy` 统一按 `30001` 隐藏。
-- **图片处理**：`MediaThumbnailer` 用 JDK `ImageIO` 生成长边 640 的 JPEG 缩略图（白底、0.82 质量、8000 万像素上限），解码或编码失败返回空并回退原图，不让缩略图故障阻断发布。
-- **视频降级**：无 FFmpeg 时视频以 `play_mode=RANGE`、`transcode_status=FALLBACK_READY` 落库，播放依赖 HTTP `206`；HLS 转码成功后才会改写 `play_mode` 与 `hls_url`。
-- **字节流与 Range**：`MediaStreamService` 按 `media_assets` 的 `raw_url` / `thumb_url` / `cover_url` 解析文件并做根目录前缀校验；`MediaRange` 是纯函数解析器，只接受单区间 `bytes=`（`start-end`、`start-`、`-suffix` 三种形式），`end` 越界按文件尾截断，非法格式、越界起点与多区间统一 `416` / `30110`。`206` 响应体是 `FileSlice`（`FileChannel` 定位 + `BoundedInputStream`），只读命中区间，不把整个视频读入内存；`200` 与 `206` 均回传 `Accept-Ranges: bytes`。流层**不校验登录态**（浏览器原生 `<video>` 无法附加 Authorization 头），可见性在详情接口下发 URL 时经 `PostAccessPolicy` 把关，素材 ID 为 UUIDv7 不可枚举。
-- **媒体读取顺序唯一来源**：`PostMediaQuery` 同时服务详情聚合与编辑草稿，统一 `ORDER BY sort_order, created_at, id`；列表页取封面、详情媒体条与编辑回显因此顺序一致，`sort_order` 不再是"只写不读"的冗余列。
-- **前端媒体链路**：`features/media/urls.ts` 用 `assetId` 拼 `/api/v1/public/media/{id}/{raw|thumb|cover}`（`media_assets.raw_url` 是磁盘相对路径，不能直接当 `src`）；`MediaUploader` 并发上传、逐张推进度、失败可重试、顺序用前移/后移按钮调整；`VideoPlayer` 在 `playMode=HLS` 且浏览器不支持原生 HLS 时动态 `import("hls.js")`（独立 chunk，hls.js 也不可用则降级为提示文案），`RANGE` 直接指向流端点由浏览器自行发 `206` 分片；`MediaGallery` 承担详情多图轮播与单视频播放，`PostDetailView` 不再持有播放逻辑。
-- **孤儿素材清理**：`MediaOrphanCleanupJob` 按 `landfall.media.cleanup-cron`（默认每小时第 17 分）触发 `MediaOrphanCleanupService`，分期删除 `post_id IS NULL AND created_at < now() - 保留期` 的素材：先 `DELETE ... RETURNING` 原子删行（语句自带 `post_id IS NULL` 谓词，与并发绑定互斥，不会误删刚绑定的素材），再删原始/缩略图/封面文件；文件删除失败只记日志、不回滚数据库行。保留期、批大小与开关分别为 `orphan-retention-hours`、`cleanup-batch-size`、`cleanup-enabled`（集成测试置 `false` 关掉调度，直接调服务方法保证断言确定性）。
+- **客户端派生图与离线直读签名**：浏览器 `features/media/derived-media.ts` 使用 `<canvas>` 在本地生成长边 `640px` 的白底 JPEG 缩略图与 MP4 首帧封面随直传写入私有桶（失败自动降级不阻断原文件）；读取链路零后端字节流代理，列表封面与详情/编辑媒体明细统一经 `MediaAssetQuery` 按 `ORDER BY sort_order, created_at, id` 查询后在内存离线签发限时 `GET` URL，视频 `RANGE` 播放由浏览器直接向对象存储预签名 URL 发 `Range` 请求获取 `206` 响应。
+- **前端媒体链路**：`features/media/direct-upload.ts` 用 Web Crypto 计算 `SHA-256` 并通过独立 `XMLHttpRequest`（原样透传签名头、不携带业务 `Bearer` 令牌或 Cookie）直传对象存储并上报进度；`MediaUploader` 支持多图并发上传按选图槽位保序、失败重试重新申请 `assetId`、缩略图裂图 `@error` 回退 `rawUrl` 及视频封面展示；`VideoPlayer` 与 `MediaGallery` 直接消费预签名 URL。
+- **孤儿素材清理**：`MediaOrphanCleanupJob` 按 `landfall.media.cleanup-cron`（默认每小时第 17 分）触发 `MediaOrphanCleanupService`，分批删除 `post_id IS NULL AND created_at < now() - 保留期` 的已完成未绑定素材与半途放弃意向行：先 `DELETE ... FOR UPDATE SKIP LOCKED ... RETURNING` 原子删行，再幂等删除 `object_key / thumbnail_key / cover_key / hls_key` 对象；对象删除失败只记日志、不回滚数据库行。
 - **前端时长预检**：`probeVideoDuration` 读本地视频元数据（5 秒超时、失败返回空），`exceedsDurationLimit` 给 1 秒容器误差容差；读不到时长时放行、由服务端兜底，不因探测器失灵阻断发布。
 - **后台治理门面**：`PostModerationService`（筛选 / 下架 / 恢复 / 软删）与 `TagModerationService`（筛选 / 改名 / 删除）是 `module.admin` 唯一允许调用的入口；`takedown` / `restore` 的 SQL 不含 `visibility`，下架不得覆盖可见性；状态机非法流转与目标不存在统一 `30001` / `30203`。
 
@@ -244,8 +239,8 @@ frontend/
 
 ## 自动化架构与质量门禁
 
-- **后端 ArchUnit**（`backend/src/test/java/com/landfall/architecture/ModuleArchitectureTest.java`）：校验 `com.landfall.module.(*)..` 跨模块与非模块禁止访问 `..internal..`（附测试夹具自证拦截生效）、业务模块与 `common` 子包无循环依赖、Controller 不依赖本仓 `*Mapper`/`*Entity`/`@TableName`、禁止字段注入及生产类非空扫描守卫。
+- **后端 ArchUnit**（`backend/src/test/java/com/landfall/architecture/ModuleArchitectureTest.java`）：校验 `com.landfall.module.(*)..` 跨模块与非模块禁止访问 `..internal..`（附测试夹具自证拦截生效）、`storage` 包纯净边界（禁依赖业务模块、Web/Servlet 与本地文件系统类型）、模块独占表 SQL 归属（含 `sys_*`、`sensitive_words`、`user_follows`、`media_assets`）、业务模块与 `common` 子包无循环依赖、Controller 不依赖本仓 `*Mapper`/`*Entity`/`@TableName`、禁止字段注入及生产类非空扫描守卫。
 - **前端静态与分层门禁**：`frontend/oxlint.config.ts` 通过 `no-restricted-imports` 机械拦截双前端手写裸 `axios`、跨 `features/*` 深层导入私有文件、`views`/`layouts`/`features` 逆向依赖、`shared`/`ui` 反向耦合与 `const enum`；`frontend/tsconfig.base.json` 启用 `strict` 与 `erasableSyntaxOnly`（编译器级禁止全部 TS `enum`）；`frontend/.oxfmtrc.json` 负责 `.ts`/`.vue`/`.css`/`.json` 统一格式化。
 - **双轨门禁串联**：
   - 快速门禁（免容器）：`Makefile` 暴露 `make check-docs`、`make check-migrations`（`scripts/check-migrations.py` 拦截对 `origin/dev` 历史 `V*.sql` 的改/删）、`make backend-style-check`、`make backend-verify`（`*Test.java`、ArchUnit、打包、Spotless、Checkstyle）、`make openapi-export`、`make check-contract`（导出 OpenAPI + 重新生成客户端并校验 `git diff --exit-code` 与未跟踪文件零漂移）、`make frontend-style-check` 与 `make frontend-verify`（`oxfmt --check`、`oxlint`、全工作区 `vue-tsc`/`tsc --noEmit`、Vitest 单测与双端 `vite build`），供本地、`.pre-commit-config.yaml` 与 `.github/workflows/ci.yml` 的 `verify` 任务复用；
-  - 真库集成门禁：`make backend-it`（`*IT.java`，由 `AbstractIntegrationTest` 动态建删临时 PostgreSQL 16 库并隔离 Redis DB `15`），供本地 `make up` 后与 CI 的 `integration-test` 任务（挂载 `postgres:16-alpine` + `redis:7-alpine` 服务容器）执行。
+  - 真库集成门禁：`make backend-it`（`*IT.java`，由 `AbstractIntegrationTest` 动态建删临时 PostgreSQL 16 库、临时 S3 测试桶并隔离 Redis DB `15`，且拒绝非本地回环地址），供本地 `make up` 后与 CI 的 `integration-test` 任务（挂载 `postgres:16-alpine` + `redis:7-alpine` + `alpine/minio` 服务容器）执行。
