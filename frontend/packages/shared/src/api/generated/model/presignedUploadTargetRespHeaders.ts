@@ -6,6 +6,7 @@
  * OpenAPI spec version: v1
  */
 
-export type UploadBody = {
-  file: Blob | File;
-};
+/**
+ * 直传时必须原样携带的签名请求头
+ */
+export type PresignedUploadTargetRespHeaders = { [key: string]: string };

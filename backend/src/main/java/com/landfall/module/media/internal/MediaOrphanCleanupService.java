@@ -1,6 +1,5 @@
 package com.landfall.module.media.internal;
 
-import com.landfall.common.api.BusinessException;
 import com.landfall.module.media.MediaProperties;
 import com.landfall.storage.StorageAdapter;
 import java.sql.ResultSet;
@@ -15,12 +14,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * 清理「先传后绑」留下的孤儿素材：上传超过保留期仍未绑定任何作品的 {@code media_assets}。
+ * 清理「先传后绑」留下的孤儿素材：上传超过保留期仍未绑定任何作品的 {@code media_assets} 行
+ * （含完成确认后未绑定的素材与半途放弃、{@code uploaded_at IS NULL} 的直传意向行）。
  *
- * <p>先按 {@code post_id IS NULL} 条件原子删除数据库行（{@code DELETE ... RETURNING}），再尽力删除磁盘文件：
+ * <p>先按 {@code post_id IS NULL} 条件原子删除数据库行（{@code DELETE ... RETURNING}），再尽力删除对象存储文件：
  * 删除语句自带 {@code post_id IS NULL} 谓词且内层用 {@code FOR UPDATE SKIP LOCKED} 跳过发帖事务尚未提交的绑定行，
  * 即使清理与发布并发，也不会误删刚被绑定的素材。
- * 文件清理失败只记日志，不回滚数据库行——记录消失后前端不会再展示，残留文件可由运维兜底。
+ * 文件清理失败只记日志，不回滚数据库行——记录消失后前端不会再展示，残留对象可由运维兜底。
  */
 @Service
 class MediaOrphanCleanupService {
@@ -40,7 +40,7 @@ class MediaOrphanCleanupService {
                     LIMIT ?
                     FOR UPDATE SKIP LOCKED
                )
-             RETURNING id, raw_url, thumb_url, cover_url, hls_url
+             RETURNING id, object_key, thumbnail_key, cover_key, hls_key
             """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -66,7 +66,7 @@ class MediaOrphanCleanupService {
             if (batch.isEmpty()) {
                 return deleted;
             }
-            batch.forEach(this::deleteFiles);
+            batch.forEach(this::deleteObjects);
             deleted += batch.size();
             if (batch.size() < mediaProperties.cleanupBatchSize()) {
                 return deleted;
@@ -82,15 +82,13 @@ class MediaOrphanCleanupService {
                 mediaProperties.cleanupBatchSize());
     }
 
-    private void deleteFiles(OrphanAsset asset) {
-        for (String url : asset.urls()) {
-            if (url == null || url.isBlank()) {
-                continue;
-            }
+    private void deleteObjects(OrphanAsset asset) {
+        for (String objectKey : asset.objectKeys()) {
             try {
-                storageAdapter.delete(url);
-            } catch (BusinessException ex) {
-                log.warn("媒体文件清理失败 assetId={} url={} reason={}", asset.id(), url, ex.getMessage());
+                storageAdapter.delete(objectKey);
+            } catch (RuntimeException ex) {
+                // 数据库行已删，对象清理失败只告警不回滚；对象存储故障不该让清理任务整体失败。
+                log.warn("媒体对象清理失败 assetId={} objectKey={} reason={}", asset.id(), objectKey, ex.getMessage());
             }
         }
     }
@@ -98,17 +96,17 @@ class MediaOrphanCleanupService {
     private static OrphanAsset map(ResultSet resultSet) throws SQLException {
         return new OrphanAsset(
                 resultSet.getObject("id", UUID.class),
-                resultSet.getString("raw_url"),
-                resultSet.getString("thumb_url"),
-                resultSet.getString("cover_url"),
-                resultSet.getString("hls_url"));
+                resultSet.getString("object_key"),
+                resultSet.getString("thumbnail_key"),
+                resultSet.getString("cover_key"),
+                resultSet.getString("hls_key"));
     }
 
-    private record OrphanAsset(UUID id, String rawUrl, String thumbUrl, String coverUrl, String hlsUrl) {
+    private record OrphanAsset(UUID id, String objectKey, String thumbnailKey, String coverKey, String hlsKey) {
 
-        List<String> urls() {
-            // cover_url / hls_url 对图片恒为 NULL，List.of 不接受 null，这里先过滤
-            return Stream.of(rawUrl, thumbUrl, coverUrl, hlsUrl)
+        List<String> objectKeys() {
+            // cover_key / hls_key 对图片恒为 NULL，List.of 不接受 null，这里先过滤
+            return Stream.of(objectKey, thumbnailKey, coverKey, hlsKey)
                     .filter(Objects::nonNull)
                     .toList();
         }

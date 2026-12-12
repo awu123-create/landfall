@@ -228,6 +228,33 @@
         ],
         "type": "object"
       },
+      "ApiResponseCreateMediaUploadResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CreateMediaUploadResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseFollowStateResp": {
         "properties": {
           "code": {
@@ -1161,6 +1188,34 @@
         ],
         "type": "object"
       },
+      "CompleteMediaUploadReq": {
+        "description": "确认媒体直传完成请求",
+        "properties": {
+          "derivedUploaded": {
+            "description": "派生缩略图或封面是否已完成直传",
+            "type": "boolean"
+          },
+          "durationSeconds": {
+            "description": "视频时长（秒，可选展示元数据）",
+            "format": "double",
+            "type": "number"
+          },
+          "height": {
+            "description": "原图或视频像素高度（可选展示元数据）",
+            "format": "int32",
+            "type": "integer"
+          },
+          "width": {
+            "description": "原图或视频像素宽度（可选展示元数据）",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "derivedUploaded"
+        ],
+        "type": "object"
+      },
       "ContentTypeStatResp": {
         "properties": {
           "contentType": {
@@ -1195,6 +1250,71 @@
         },
         "required": [
           "content"
+        ],
+        "type": "object"
+      },
+      "CreateMediaUploadReq": {
+        "description": "申请媒体直传预签名授权请求",
+        "properties": {
+          "contentType": {
+            "description": "原始文件 MIME 类型（image/jpeg、image/png、video/mp4）",
+            "minLength": 1,
+            "type": "string"
+          },
+          "derived": {
+            "$ref": "#/components/schemas/DerivedUploadSpecReq",
+            "description": "可选派生文件（图片 JPEG 缩略图或视频首帧 JPEG 封面）直传声明"
+          },
+          "fileName": {
+            "description": "原始文件名（含扩展名，如 photo.jpg、clip.mp4）",
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha256": {
+            "description": "原始文件 SHA-256 十六进制小写摘要（64 字符）",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "原始文件字节数（1 ~ 50MB）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contentType",
+          "fileName",
+          "sha256",
+          "sizeBytes"
+        ],
+        "type": "object"
+      },
+      "CreateMediaUploadResp": {
+        "description": "媒体直传预签名授权响应",
+        "properties": {
+          "assetId": {
+            "description": "媒体素材 ID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "derivedUpload": {
+            "$ref": "#/components/schemas/PresignedUploadTargetResp",
+            "description": "派生缩略图或视频封面直传请求参数；未申请时为 null"
+          },
+          "mediaType": {
+            "description": "媒体类型：IMAGE / VIDEO",
+            "type": "string"
+          },
+          "originalUpload": {
+            "$ref": "#/components/schemas/PresignedUploadTargetResp",
+            "description": "原始文件直传请求参数"
+          }
+        },
+        "required": [
+          "assetId",
+          "mediaType",
+          "originalUpload"
         ],
         "type": "object"
       },
@@ -1327,6 +1447,33 @@
         ],
         "type": "object"
       },
+      "DerivedUploadSpecReq": {
+        "description": "客户端生成的派生 JPEG 缩略图或视频首帧封面直传声明",
+        "properties": {
+          "contentType": {
+            "description": "派生文件 MIME 类型（固定 image/jpeg）",
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha256": {
+            "description": "派生文件 SHA-256 十六进制小写摘要（64 字符）",
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "派生文件字节数（1 ~ 5MB）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contentType",
+          "sha256",
+          "sizeBytes"
+        ],
+        "type": "object"
+      },
       "FollowStateResp": {
         "properties": {
           "followerCount": {
@@ -1452,6 +1599,7 @@
         "type": "object"
       },
       "MediaUploadResp": {
+        "description": "已完成直传校验的媒体素材（UNBOUND）",
         "properties": {
           "assetId": {
             "description": "媒体素材 ID，发布作品时通过 assetIds 绑定",
@@ -1459,16 +1607,16 @@
             "type": "string"
           },
           "coverUrl": {
-            "description": "视频封面相对路径；未抽帧时为 null",
+            "description": "视频封面限时预签名读取 URL；未生成时为 null",
             "type": "string"
           },
           "durationSeconds": {
-            "description": "视频时长（秒）；未探测时为 null",
+            "description": "视频时长（秒）；非视频或未知时为 null",
             "format": "double",
             "type": "number"
           },
           "height": {
-            "description": "原图高度；视频或解码失败时为 null",
+            "description": "原图或视频高度；未知时为 null",
             "format": "int32",
             "type": "integer"
           },
@@ -1481,20 +1629,20 @@
             "type": "string"
           },
           "rawUrl": {
-            "description": "原始文件相对路径",
+            "description": "原始文件限时预签名读取 URL",
             "type": "string"
           },
           "sizeBytes": {
-            "description": "文件字节数",
+            "description": "原始文件字节数",
             "format": "int64",
             "type": "integer"
           },
           "thumbUrl": {
-            "description": "缩略图相对路径；未生成时为 null",
+            "description": "图片缩略图限时预签名读取 URL；未生成时为 null",
             "type": "string"
           },
           "width": {
-            "description": "原图宽度；视频或解码失败时为 null",
+            "description": "原图或视频宽度；未知时为 null",
             "format": "int32",
             "type": "integer"
           }
@@ -2369,6 +2517,37 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "PresignedUploadTargetResp": {
+        "description": "单对象预签名直传目标",
+        "properties": {
+          "expiresAt": {
+            "description": "预签名过期时间（ISO-8601）",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "直传时必须原样携带的签名请求头",
+            "type": "object"
+          },
+          "method": {
+            "description": "HTTP 方法（固定 PUT）",
+            "type": "string"
+          },
+          "url": {
+            "description": "对象存储预签名直传 URL",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expiresAt",
+          "headers",
+          "method",
+          "url"
+        ],
         "type": "object"
       },
       "RatePostReq": {
@@ -4303,26 +4482,65 @@
         ]
       }
     },
-    "/api/v1/media/upload": {
+    "/api/v1/media/uploads": {
       "post": {
-        "operationId": "upload",
+        "operationId": "createMediaUpload",
         "requestBody": {
           "content": {
-            "multipart/form-data": {
+            "application/json": {
               "schema": {
-                "properties": {
-                  "file": {
-                    "format": "binary",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "file"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/CreateMediaUploadReq"
               }
             }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseCreateMediaUploadResp"
+                }
+              }
+            },
+            "description": "OK"
           }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "申请媒体对象存储预签名直传授权（先传后绑第一步）",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/media/uploads/{assetId}/complete": {
+      "post": {
+        "operationId": "completeMediaUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteMediaUploadReq"
+              }
+            }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -4341,7 +4559,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "上传图片或视频素材（先传后绑，返回 UNBOUND 素材 ID）",
+        "summary": "确认媒体对象存储直传完成并核验头部魔数（先传后绑第二步）",
         "tags": [
           "media"
         ]
@@ -4890,113 +5108,6 @@
         "summary": "健康检查",
         "tags": [
           "public-health"
-        ]
-      }
-    },
-    "/api/v1/public/media/{assetId}/cover": {
-      "get": {
-        "operationId": "cover",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "assetId",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "*/*": {
-                "schema": {
-                  "format": "binary",
-                  "type": "string"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "读取视频封面（未抽帧时 404）",
-        "tags": [
-          "media"
-        ]
-      }
-    },
-    "/api/v1/public/media/{assetId}/raw": {
-      "get": {
-        "operationId": "raw",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "assetId",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Range",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "*/*": {
-                "schema": {
-                  "format": "binary",
-                  "type": "string"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "读取原始字节流（图片/视频，支持 HTTP Range 206）",
-        "tags": [
-          "media"
-        ]
-      }
-    },
-    "/api/v1/public/media/{assetId}/thumb": {
-      "get": {
-        "operationId": "thumb",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "assetId",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "*/*": {
-                "schema": {
-                  "format": "binary",
-                  "type": "string"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "读取图片缩略图",
-        "tags": [
-          "media"
         ]
       }
     },
@@ -5599,6 +5710,10 @@
     {
       "description": "作品点赞与收藏",
       "name": "interaction"
+    },
+    {
+      "description": "媒体对象存储预签名直传与配置",
+      "name": "media"
     },
     {
       "description": "媒体上传、读取与播放",

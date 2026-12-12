@@ -1,12 +1,18 @@
-import { isApiError, upload, uploadConfig, type MediaUploadResp } from "@landfall/shared";
+import {
+  completeMediaUpload,
+  createMediaUpload,
+  isApiError,
+  uploadConfig,
+  type CreateMediaUploadReq,
+  type MediaUploadResp,
+} from "@landfall/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { handleUnauthorizedAuthError } from "@/features/auth";
 import { useAuthSessionStore } from "@/stores/auth-session";
+import { deriveMedia } from "./derived-media";
+import { computeSha256Hex, putPresignedObject } from "./direct-upload";
 import type { MediaAssetKind, MediaPlayMode, UploadedMedia, UploadLimits } from "./models";
 import { FALLBACK_LIMITS } from "./validation";
-
-/** 上传超时单独放宽：默认 15s 对 50MB 视频不够。 */
-const UPLOAD_TIMEOUT_MS = 120_000;
 
 export const mediaKeys = {
   all: ["media"] as const,
@@ -47,6 +53,7 @@ export function toUploadedMedia(resp: MediaUploadResp): UploadedMedia {
     assetId: resp.assetId,
     mediaType: toKind(resp.mediaType),
     rawUrl: resp.rawUrl,
+    thumbUrl: resp.thumbUrl ?? null,
     coverUrl: resp.coverUrl ?? null,
     playMode: toPlayMode(resp.playMode),
     width: resp.width ?? null,
@@ -59,24 +66,59 @@ export interface UploadMediaVariables {
   onProgress?: (percent: number) => void;
 }
 
-/** 单文件上传；进度回调来自 Axios 的 `onUploadProgress`。 */
+/** 申请授权、直传原文件与可选派生文件、确认完成，在同一个 mutation 内连续串联。 */
 export function useUploadMediaMutation() {
   const queryClient = useQueryClient();
   const authSession = useAuthSessionStore();
 
   return useMutation({
-    mutationFn: ({ file, onProgress }: UploadMediaVariables) =>
-      upload(
-        { file },
-        {
-          timeout: UPLOAD_TIMEOUT_MS,
-          onUploadProgress: (event) => {
-            if (!event.total) return;
-            // 留 1% 给服务端落库与缩略图，避免进度条先到 100 再等接口
-            onProgress?.(Math.min(99, Math.round((event.loaded / event.total) * 100)));
-          },
+    mutationFn: async ({ file, onProgress }: UploadMediaVariables) => {
+      const [metadata, sha256] = await Promise.all([deriveMedia(file), computeSha256Hex(file)]);
+      const derivedBlob = metadata.derivedBlob?.size ? metadata.derivedBlob : null;
+      let derived: CreateMediaUploadReq["derived"];
+      if (derivedBlob) {
+        derived = {
+          contentType: "image/jpeg",
+          sizeBytes: derivedBlob.size,
+          sha256: await computeSha256Hex(derivedBlob),
+        };
+      }
+
+      const auth = await createMediaUpload({
+        fileName: file.name,
+        contentType: file.type,
+        sizeBytes: file.size,
+        sha256,
+        derived,
+      });
+
+      await putPresignedObject(auth.originalUpload, file, {
+        onProgress: (loaded, total) => {
+          if (total <= 0) return;
+          onProgress?.(Math.min(95, Math.round((loaded / total) * 95)));
         },
-      ),
+      });
+
+      let derivedUploaded = false;
+      if (auth.derivedUpload && derivedBlob) {
+        try {
+          await putPresignedObject(auth.derivedUpload, derivedBlob);
+          derivedUploaded = true;
+        } catch {
+          // 派生文件失败按契约降级，由读方回退原图或无封面播放。
+          derivedUploaded = false;
+        }
+      }
+
+      const resp = await completeMediaUpload(auth.assetId, {
+        width: metadata.width ?? undefined,
+        height: metadata.height ?? undefined,
+        durationSeconds: metadata.durationSeconds ?? undefined,
+        derivedUploaded,
+      });
+      onProgress?.(100);
+      return resp;
+    },
     onError: (error) => {
       if (
         isApiError(error) &&

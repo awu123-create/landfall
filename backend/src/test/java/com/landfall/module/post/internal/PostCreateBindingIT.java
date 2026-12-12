@@ -160,6 +160,24 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void createPost_rejectsIncompleteUploadAssetAndRollsBack() throws Exception {
+        UUID author = registerUser("bind_incomplete_");
+        String token = login(accountOf(author));
+        UUID incomplete = insertIncompleteAsset(author, "IMAGE");
+        UUID complete = insertAsset(author, "IMAGE");
+
+        // 未完成直传确认（uploaded_at IS NULL）的素材必须被 30112 拒绝，且整体回滚不落任何作品
+        createPostExpectingFailure(
+                token, postBody("未传完", "未传完正文", List.of(incomplete.toString(), complete.toString())), 30112, 400);
+
+        assertEquals(0, countPostsOf(author));
+        assertUnbound(incomplete);
+        assertUnbound(complete);
+        // 素材行本身保留，等待客户端重传或孤儿清理
+        assertEquals(1, countAssets(incomplete));
+    }
+
+    @Test
     void createPost_rejectsTooManyTags() throws Exception {
         UUID author = registerUser("bind_tag_");
         String token = login(accountOf(author));
@@ -225,16 +243,36 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
         boolean isImage = "IMAGE".equals(mediaType);
         jdbcTemplate.update(
                 """
-                INSERT INTO media_assets (id, uploader_id, media_type, raw_url, play_mode, transcode_status, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb)
+                INSERT INTO media_assets (id, uploader_id, media_type, object_key, play_mode,
+                                           transcode_status, uploaded_at, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, now(), '{}'::jsonb)
                 """,
                 assetId,
                 uploaderId,
                 mediaType,
-                "/images/" + assetId + (isImage ? ".jpg" : ".mp4"),
+                "media/" + assetId + (isImage ? "/original.jpg" : "/original.mp4"),
                 isImage ? "IMAGE" : "RANGE",
-                isImage ? "READY" : "FALLBACK_READY",
-                "{}");
+                isImage ? "READY" : "FALLBACK_READY");
+        createdAssetIds.add(assetId);
+        return assetId;
+    }
+
+    /** 直传未完成确认（uploaded_at IS NULL）的意向行：发帖必须拒绝且事务回滚。 */
+    private UUID insertIncompleteAsset(UUID uploaderId, String mediaType) {
+        UUID assetId = UuidV7Generator.generate();
+        boolean isImage = "IMAGE".equals(mediaType);
+        jdbcTemplate.update(
+                """
+                INSERT INTO media_assets (id, uploader_id, media_type, object_key, play_mode,
+                                           transcode_status, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, '{}'::jsonb)
+                """,
+                assetId,
+                uploaderId,
+                mediaType,
+                "media/" + assetId + (isImage ? "/original.jpg" : "/original.mp4"),
+                isImage ? "IMAGE" : "RANGE",
+                isImage ? "READY" : "FALLBACK_READY");
         createdAssetIds.add(assetId);
         return assetId;
     }
@@ -257,6 +295,12 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
     private int countPostsOf(UUID authorId) {
         Integer rows =
                 jdbcTemplate.queryForObject("SELECT COUNT(*) FROM posts WHERE author_id = ?", Integer.class, authorId);
+        return rows == null ? 0 : rows;
+    }
+
+    private int countAssets(UUID assetId) {
+        Integer rows =
+                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM media_assets WHERE id = ?", Integer.class, assetId);
         return rows == null ? 0 : rows;
     }
 

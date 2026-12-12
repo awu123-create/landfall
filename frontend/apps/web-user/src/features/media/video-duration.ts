@@ -1,7 +1,7 @@
 /** 容器元数据与真实时长常有 1 秒内误差，判定上限时留一点容差。 */
 export const DURATION_TOLERANCE_SECONDS = 1;
 
-const PROBE_TIMEOUT_MS = 5000;
+export const PROBE_TIMEOUT_MS = 5000;
 
 export function exceedsDurationLimit(durationSeconds: number, limitSeconds: number): boolean {
   if (!Number.isFinite(durationSeconds)) return false;

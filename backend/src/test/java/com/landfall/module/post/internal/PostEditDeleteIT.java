@@ -217,12 +217,12 @@ class PostEditDeleteIT extends AbstractIntegrationTest {
         jdbcTemplate.update(
                 """
                 INSERT INTO media_assets
-                    (id, uploader_id, media_type, raw_url, play_mode, transcode_status, metadata)
-                VALUES (?::uuid, ?::uuid, 'IMAGE', ?, 'IMAGE', 'READY', '{}'::jsonb)
+                    (id, uploader_id, media_type, object_key, play_mode, transcode_status, uploaded_at, metadata)
+                VALUES (?::uuid, ?::uuid, 'IMAGE', ?, 'IMAGE', 'READY', now(), '{}'::jsonb)
                 """,
                 assetId.toString(),
                 uploaderId.toString(),
-                "/images/" + assetId + ".jpg");
+                "media/" + assetId + "/original.jpg");
         return assetId;
     }
 

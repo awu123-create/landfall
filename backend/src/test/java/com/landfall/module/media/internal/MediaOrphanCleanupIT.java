@@ -1,23 +1,24 @@
 package com.landfall.module.media.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
-import com.landfall.storage.StorageProperties;
+import com.landfall.storage.S3StorageAdapter;
 import com.landfall.support.AbstractIntegrationTest;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -26,7 +27,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,12 +34,15 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+/**
+ * 孤儿清理真库 + 真 MinIO 集成测试：同时覆盖「已完成但超期未绑定」与「半途放弃（uploaded_at IS NULL）」两类残留，
+ * 以及清理与发帖绑定事务并发时的 {@code FOR UPDATE SKIP LOCKED} 隔离。
+ */
 @AutoConfigureMockMvc
 class MediaOrphanCleanupIT extends AbstractIntegrationTest {
 
@@ -47,8 +50,10 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
     private final MediaOrphanCleanupService cleanupService;
-    private final StorageProperties storageProperties;
+    private final S3StorageAdapter storageAdapter;
     private final TransactionTemplate transactionTemplate;
+    private final HttpClient httpClient =
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final List<UUID> createdUserIds = new ArrayList<>();
 
     @Autowired
@@ -57,13 +62,13 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
             ObjectMapper objectMapper,
             JdbcTemplate jdbcTemplate,
             MediaOrphanCleanupService cleanupService,
-            StorageProperties storageProperties,
+            S3StorageAdapter storageAdapter,
             PlatformTransactionManager transactionManager) {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.cleanupService = cleanupService;
-        this.storageProperties = storageProperties;
+        this.storageAdapter = storageAdapter;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -78,26 +83,22 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void cleanup_deletesExpiredUnboundAssetsWithTheirFilesButKeepsBoundOnes() throws Exception {
+    void cleanup_deletesExpiredUnboundAssetsWithTheirObjectsButKeepsBoundOnes() throws Exception {
         UUID author = registerUser("cleanup_bound_");
         String token = login(accountOf(author));
-
-        UploadedAsset orphan = upload(token, "orphan.jpg");
-        UploadedAsset bound = upload(token, "bound.jpg");
+        CompletedAsset orphan = completedAsset(token, "orphan.jpg");
+        CompletedAsset bound = completedAsset(token, "bound.jpg");
         createPost(token, List.of(bound.assetId()));
 
-        // 两张素材都超过保留期：只有未绑定的那张应被清理
+        // 两个素材都超过保留期：只有未绑定的那个应被清理
         ageAsset(orphan.assetId(), 25);
         ageAsset(bound.assetId(), 25);
 
-        int deleted = cleanupService.cleanupExpiredOrphans();
-
-        assertEquals(1, deleted);
+        assertEquals(1, cleanupService.cleanupExpiredOrphans());
         assertEquals(0, countAsset(orphan.assetId()));
         assertEquals(1, countAsset(bound.assetId()));
-        assertFalse(Files.exists(fileOf(orphan.rawUrl())), "孤儿素材原图应被删除");
-        assertFalse(Files.exists(fileOf(orphan.thumbUrl())), "孤儿素材缩略图应被删除");
-        assertTrue(Files.exists(fileOf(bound.rawUrl())), "已绑定素材的文件不能被清理");
+        assertTrue(storageAdapter.inspect(orphan.objectKey()).isEmpty(), "孤儿素材对象应被删除");
+        assertTrue(storageAdapter.inspect(bound.objectKey()).isPresent(), "已绑定素材的对象不能被清理");
     }
 
     @Test
@@ -105,19 +106,34 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
         UUID author = registerUser("cleanup_fresh_");
         String token = login(accountOf(author));
 
-        UploadedAsset fresh = upload(token, "fresh.jpg");
+        CompletedAsset fresh = completedAsset(token, "fresh.jpg");
         ageAsset(fresh.assetId(), 1);
 
         assertEquals(0, cleanupService.cleanupExpiredOrphans());
         assertEquals(1, countAsset(fresh.assetId()));
-        assertTrue(Files.exists(fileOf(fresh.rawUrl())));
+        assertTrue(storageAdapter.inspect(fresh.objectKey()).isPresent());
+    }
+
+    @Test
+    void cleanup_deletesAbandonedIncompleteIntentRows() throws Exception {
+        UUID author = registerUser("cleanup_intent_");
+        String token = login(accountOf(author));
+        // 只申请授权、从未直传确认的意向行：超期后与已完成孤儿一视同仁被清理
+        byte[] content = jpegBytes(64);
+        JsonNode created = createUpload(token, "abandoned.jpg", "image/jpeg", content.length, sha256Hex(content));
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        assertNull(rowUploadedAt(assetId));
+        ageAsset(assetId, 25);
+
+        assertEquals(1, cleanupService.cleanupExpiredOrphans());
+        assertEquals(0, countAsset(assetId));
     }
 
     @Test
     void cleanup_skipsAssetBeingBoundInsideUncommittedPostTransaction() throws Exception {
         UUID author = registerUser("cleanup_race_");
         String token = login(accountOf(author));
-        UploadedAsset aged = upload(token, "race.jpg");
+        CompletedAsset aged = completedAsset(token, "race.jpg");
         UUID postId = createTextPost(token);
         ageAsset(aged.assetId(), 25);
 
@@ -154,29 +170,62 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
             assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
         }
 
-        // 发帖事务提交后：已绑定素材的数据库行与磁盘文件均完好保留
+        // 发帖事务提交后：已绑定素材的数据库行与对象均完好保留
         assertEquals(1, countAsset(aged.assetId()));
         UUID boundPostId = jdbcTemplate.queryForObject(
                 "SELECT post_id FROM media_assets WHERE id = ?::uuid",
                 UUID.class,
                 aged.assetId().toString());
         assertEquals(postId, boundPostId);
-        assertTrue(Files.exists(fileOf(aged.rawUrl())), "被绑定素材的原图不能被清理");
-        assertTrue(Files.exists(fileOf(aged.thumbUrl())), "被绑定素材的缩略图不能被清理");
+        assertTrue(storageAdapter.inspect(aged.objectKey()).isPresent(), "被绑定素材的对象不能被清理");
     }
 
-    private UploadedAsset upload(String token, String fileName) throws Exception {
-        MockMultipartFile file = new MockMultipartFile("file", fileName, "image/jpeg", jpegBytes());
-        MvcResult result = mockMvc.perform(
-                        multipart("/api/v1/media/upload").file(file).header(HttpHeaders.AUTHORIZATION, bearer(token)))
+    /** 走完整两步直传：申请授权 → 真实 HTTP PUT → 完成确认，返回素材 ID 与对象 Key。 */
+    private CompletedAsset completedAsset(String token, String fileName) throws Exception {
+        byte[] content = jpegBytes(96);
+        JsonNode created = createUpload(token, fileName, "image/jpeg", content.length, sha256Hex(content));
+        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        created.at("/originalUpload")
+                .at("/headers")
+                .fields()
+                .forEachRemaining(
+                        entry -> headers.put(entry.getKey(), entry.getValue().asText()));
+        HttpRequest.Builder builder = HttpRequest.newBuilder(
+                        URI.create(created.at("/originalUpload").at("/url").asText()))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(content));
+        headers.forEach(builder::header);
+        int status = httpClient
+                .send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+                .statusCode();
+        assertEquals(200, status, "预签名 PUT 应成功: " + fileName);
+
+        mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", assetId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .content(objectMapper.writeValueAsString(Map.of("derivedUploaded", false))))
+                .andExpect(status().isOk());
+        String objectKey = jdbcTemplate.queryForObject(
+                "SELECT object_key FROM media_assets WHERE id = ?::uuid", String.class, assetId.toString());
+        assertNotNull(objectKey);
+        return new CompletedAsset(assetId, objectKey);
+    }
+
+    private JsonNode createUpload(String token, String fileName, String contentType, long sizeBytes, String sha256)
+            throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("fileName", fileName);
+        body.put("contentType", contentType);
+        body.put("sizeBytes", sizeBytes);
+        body.put("sha256", sha256);
+        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                        .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode data =
-                objectMapper.readTree(result.getResponse().getContentAsString()).at("/data");
-        return new UploadedAsset(
-                UUID.fromString(data.at("/assetId").asText()),
-                data.at("/rawUrl").asText(),
-                data.at("/thumbUrl").asText());
+        return objectMapper.readTree(result.getResponse().getContentAsString()).at("/data");
     }
 
     private void createPost(String token, List<UUID> assetIds) throws Exception {
@@ -219,14 +268,12 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
         return rows == null ? 0 : rows;
     }
 
-    private Path fileOf(String url) {
-        assertNotNull(url, "素材 URL 不应为空");
-        return storageProperties
-                .localPath()
-                .toAbsolutePath()
-                .normalize()
-                .resolve(url.replaceFirst("^/", ""))
-                .normalize();
+    private Object rowUploadedAt(UUID assetId) {
+        List<Object> values = jdbcTemplate.query(
+                "SELECT uploaded_at FROM media_assets WHERE id = ?::uuid",
+                (resultSet, rowNum) -> resultSet.getObject("uploaded_at"),
+                assetId.toString());
+        return values.isEmpty() ? null : values.get(0);
     }
 
     private UUID registerUser(String usernamePrefix) throws Exception {
@@ -262,13 +309,6 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
         return jdbcTemplate.queryForObject("SELECT username FROM sys_user WHERE id = ?", String.class, userId);
     }
 
-    private static byte[] jpegBytes() throws Exception {
-        BufferedImage image = new BufferedImage(64, 48, BufferedImage.TYPE_INT_RGB);
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        ImageIO.write(image, "jpg", buffer);
-        return buffer.toByteArray();
-    }
-
     private static String bearer(String token) {
         return "Bearer " + token;
     }
@@ -277,5 +317,14 @@ class MediaOrphanCleanupIT extends AbstractIntegrationTest {
         return UuidV7Generator.generate().toString().replace("-", "").substring(24);
     }
 
-    private record UploadedAsset(UUID assetId, String rawUrl, String thumbUrl) {}
+    private static byte[] jpegBytes(int length) {
+        byte[] content = new byte[length];
+        new java.util.Random(length).nextBytes(content);
+        content[0] = (byte) 0xFF;
+        content[1] = (byte) 0xD8;
+        content[2] = (byte) 0xFF;
+        return content;
+    }
+
+    private record CompletedAsset(UUID assetId, String objectKey) {}
 }

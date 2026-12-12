@@ -6,14 +6,15 @@ import com.landfall.module.auth.AuthContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.http.MediaType;
+import jakarta.validation.Valid;
+import java.util.UUID;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 
-@Tag(name = "media", description = "媒体上传、读取与播放")
+@Tag(name = "media", description = "媒体对象存储预签名直传与配置")
 @RestController
 @RequestMapping("/api/v1/media")
 class MediaUploadController {
@@ -26,10 +27,18 @@ class MediaUploadController {
         this.authContext = authContext;
     }
 
-    @Operation(summary = "上传图片或视频素材（先传后绑，返回 UNBOUND 素材 ID）")
+    @Operation(summary = "申请媒体对象存储预签名直传授权（先传后绑第一步）")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
-    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    ApiResponse<MediaUploadResp> upload(@RequestPart("file") MultipartFile file) {
-        return ApiResponse.ok(mediaUploadService.upload(authContext.requireUserId(), file));
+    @PostMapping("/uploads")
+    ApiResponse<CreateMediaUploadResp> createMediaUpload(@Valid @RequestBody CreateMediaUploadReq req) {
+        return ApiResponse.ok(mediaUploadService.createUpload(authContext.requireUserId(), req));
+    }
+
+    @Operation(summary = "确认媒体对象存储直传完成并核验头部魔数（先传后绑第二步）")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
+    @PostMapping("/uploads/{assetId}/complete")
+    ApiResponse<MediaUploadResp> completeMediaUpload(
+            @PathVariable("assetId") UUID assetId, @Valid @RequestBody CompleteMediaUploadReq req) {
+        return ApiResponse.ok(mediaUploadService.completeUpload(authContext.requireUserId(), assetId, req));
     }
 }

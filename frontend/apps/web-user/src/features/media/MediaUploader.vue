@@ -3,7 +3,6 @@ import { ChevronLeft, ChevronRight, Play, Plus, Trash2, X } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { MediaUploadTask, UploadedMedia, UploadLimits } from "./models";
 import { toUploadedMedia, useUploadMediaMutation } from "./queries";
-import { mediaStreamUrl } from "./urls";
 import { formatBytes, validateFiles } from "./validation";
 import { exceedsDurationLimit, formatDuration, probeVideoDuration } from "./video-duration";
 
@@ -26,6 +25,10 @@ const uploadMutation = useUploadMediaMutation();
 /** 本地副本：并发上传完成时不能依赖 props 的下一帧更新，否则后完成的会覆盖先完成的。 */
 const assets = ref<UploadedMedia[]>([...props.modelValue]);
 const pendingFiles = new Map<string, File>();
+let nextPickOrder = 0;
+const taskOrders = new Map<string, number>();
+const assetOrders = new Map<string, number>();
+const imageFallbackAssetIds = ref<Set<string>>(new Set());
 
 watch(
   () => props.modelValue,
@@ -50,6 +53,18 @@ function commit(next: UploadedMedia[]): void {
 
 function syncBusy(): void {
   emit("update:busy", isBusy.value);
+}
+
+function imagePreviewUrl(asset: UploadedMedia): string {
+  if (imageFallbackAssetIds.value.has(asset.assetId)) return asset.rawUrl;
+  return asset.thumbUrl ?? asset.coverUrl ?? asset.rawUrl;
+}
+
+function fallbackToRawImage(assetId: string): void {
+  if (imageFallbackAssetIds.value.has(assetId)) return;
+  const next = new Set(imageFallbackAssetIds.value);
+  next.add(assetId);
+  imageFallbackAssetIds.value = next;
 }
 
 function openPicker(): void {
@@ -89,6 +104,7 @@ async function onFilesPicked(event: Event): Promise<void> {
       progress: 0,
       error: null,
     };
+    taskOrders.set(task.localId, ++nextPickOrder);
     tasks.value = [...tasks.value, task];
     pendingFiles.set(task.localId, file);
     void startUpload(task, file);
@@ -104,7 +120,24 @@ async function startUpload(task: MediaUploadTask, file: File): Promise<void> {
         patchTask(task.localId, { progress: percent });
       },
     });
-    commit([...assets.value, toUploadedMedia(resp)]);
+    const uploaded = toUploadedMedia(resp);
+    const order = taskOrders.get(task.localId);
+    const next = [...assets.value];
+    if (order !== undefined) {
+      assetOrders.set(uploaded.assetId, order);
+      const insertAt = next.findIndex((item) => {
+        const existingOrder = assetOrders.get(item.assetId);
+        return existingOrder !== undefined && existingOrder > order;
+      });
+      if (insertAt >= 0) {
+        next.splice(insertAt, 0, uploaded);
+      } else {
+        next.push(uploaded);
+      }
+    } else {
+      next.push(uploaded);
+    }
+    commit(next);
     discardTask(task);
   } catch (error) {
     patchTask(task.localId, {
@@ -125,6 +158,7 @@ function patchTask(localId: string, patch: Partial<MediaUploadTask>): void {
 function discardTask(task: MediaUploadTask): void {
   URL.revokeObjectURL(task.previewUrl);
   pendingFiles.delete(task.localId);
+  taskOrders.delete(task.localId);
   tasks.value = tasks.value.filter((item) => item.localId !== task.localId);
   syncBusy();
 }
@@ -153,6 +187,12 @@ function moveAsset(index: number, delta: number): void {
   const current = next[index];
   const swapped = next[target];
   if (!current || !swapped) return;
+  const currentOrder = assetOrders.get(current.assetId);
+  const swappedOrder = assetOrders.get(swapped.assetId);
+  if (currentOrder !== undefined && swappedOrder !== undefined) {
+    assetOrders.set(current.assetId, swappedOrder);
+    assetOrders.set(swapped.assetId, currentOrder);
+  }
   next[index] = swapped;
   next[target] = current;
   commit(next);
@@ -176,12 +216,20 @@ function moveAsset(index: number, delta: number): void {
       >
         <img
           v-if="asset.mediaType === 'IMAGE'"
-          :src="mediaStreamUrl(asset.assetId, 'thumb')"
+          :src="imagePreviewUrl(asset)"
           :alt="`第 ${index + 1} 张图片`"
           class="size-full object-cover"
+          @error="fallbackToRawImage(asset.assetId)"
         />
-        <div v-else class="grid size-full place-items-center bg-black text-white/80">
-          <Play class="size-6" aria-hidden="true" />
+        <div v-else class="relative grid size-full place-items-center bg-black text-white/80">
+          <img
+            v-if="asset.coverUrl && !imageFallbackAssetIds.has(asset.assetId)"
+            :src="asset.coverUrl"
+            :alt="`第 ${index + 1} 个视频封面`"
+            class="absolute inset-0 size-full object-cover"
+            @error="fallbackToRawImage(asset.assetId)"
+          />
+          <Play class="relative size-6" aria-hidden="true" />
         </div>
 
         <span

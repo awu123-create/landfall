@@ -6,25 +6,28 @@
  * OpenAPI spec version: v1
  */
 
+/**
+ * 已完成直传校验的媒体素材（UNBOUND）
+ */
 export interface MediaUploadResp {
   /** 媒体素材 ID，发布作品时通过 assetIds 绑定 */
   assetId: string;
-  /** 视频封面相对路径；未抽帧时为 null */
+  /** 视频封面限时预签名读取 URL；未生成时为 null */
   coverUrl?: string;
-  /** 视频时长（秒）；未探测时为 null */
+  /** 视频时长（秒）；非视频或未知时为 null */
   durationSeconds?: number;
-  /** 原图高度；视频或解码失败时为 null */
+  /** 原图或视频高度；未知时为 null */
   height?: number;
   /** 媒体类型：IMAGE / VIDEO */
   mediaType: string;
   /** 播放模式：IMAGE / RANGE / HLS */
   playMode: string;
-  /** 原始文件相对路径 */
+  /** 原始文件限时预签名读取 URL */
   rawUrl: string;
-  /** 文件字节数 */
+  /** 原始文件字节数 */
   sizeBytes: number;
-  /** 缩略图相对路径；未生成时为 null */
+  /** 图片缩略图限时预签名读取 URL；未生成时为 null */
   thumbUrl?: string;
-  /** 原图宽度；视频或解码失败时为 null */
+  /** 原图或视频宽度；未知时为 null */
   width?: number;
 }

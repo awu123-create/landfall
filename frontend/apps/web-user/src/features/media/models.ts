@@ -2,18 +2,19 @@
 export type MediaAssetKind = "IMAGE" | "VIDEO";
 export type MediaPlayMode = "IMAGE" | "RANGE" | "HLS";
 
-/** 上传成功（UNBOUND）的素材；发布/编辑时以 assetId 绑定到作品。 */
+/** 上传完成（UNBOUND）或编辑回显的媒体素材；所有 URL 均为对象存储限时预签名读取地址。 */
 export interface UploadedMedia {
   assetId: string;
   mediaType: MediaAssetKind;
   rawUrl: string;
+  thumbUrl: string | null;
   coverUrl: string | null;
   playMode: MediaPlayMode;
   width: number | null;
   height: number | null;
 }
 
-/** 播放/展示所需的最小媒体视图，结构上兼容详情接口的 `PostMediaItem`。 */
+/** 播放/展示所需的最小媒体视图，结构上兼容详情接口的 `PostMediaResp`。 */
 export interface PlayableMedia {
   assetId: string;
   mediaType: MediaAssetKind;
@@ -33,7 +34,7 @@ export interface UploadLimits {
   maxVideoDurationSeconds: number;
 }
 
-/** 单个文件的上传任务：先本地预览，成功后由父表单收进 `UploadedMedia[]`。 */
+/** 单个文件的上传任务：先本地预览与直传对象存储，完成后收进 `UploadedMedia[]`。 */
 export interface MediaUploadTask {
   localId: string;
   fileName: string;
@@ -43,6 +44,7 @@ export interface MediaUploadTask {
   progress: number;
   error: string | null;
 }
+
 /** hls.js 的最小可用形状；组件通过 `hlsLoader` 注入，单测可替换为替身。 */
 export interface HlsInstance {
   attachMedia: (element: HTMLVideoElement) => void;

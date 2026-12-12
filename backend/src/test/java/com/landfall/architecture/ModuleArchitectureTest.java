@@ -49,7 +49,8 @@ class ModuleArchitectureTest {
             "sys_user_role", "auth",
             "sys_role_permission", "auth",
             "sensitive_words", "moderation",
-            "user_follows", "social");
+            "user_follows", "social",
+            "media_assets", "media");
 
     private static final JavaClasses PRODUCTION_CLASSES = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
@@ -174,6 +175,28 @@ class ModuleArchitectureTest {
                 .dependOnClassesThat(resideInAPackage(modulePackages).and(resideInAPackage("..internal..")))
                 .allowEmptyShould(true);
         return of(crossModuleRule).and(nonModuleRule);
+    }
+
+    @Test
+    void storagePackage_staysPureObjectStoragePortWithoutWebOrLocalFilesystemTypes() {
+        // 对象存储端口是全仓底座：不得反向依赖业务模块，也不得沾染 Web / Servlet / 本地文件系统类型
+        noClasses()
+                .that()
+                .resideInAPackage(PRODUCTION_ROOT + ".storage..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage(PRODUCTION_ROOT + ".module..")
+                .check(PRODUCTION_CLASSES);
+        noClasses()
+                .that()
+                .resideInAPackage(PRODUCTION_ROOT + ".storage..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("org.springframework.web..", "jakarta.servlet..", "java.nio.file..")
+                .orShould()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName("java.io.File")
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test

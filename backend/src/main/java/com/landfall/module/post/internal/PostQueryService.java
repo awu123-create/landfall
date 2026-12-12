@@ -4,6 +4,7 @@ import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
+import com.landfall.module.media.MediaAssetQuery;
 import com.landfall.module.post.PostAccessPolicy;
 import com.landfall.module.recommendation.PostRecommendationRanker;
 import com.landfall.module.recommendation.RecommendationCandidate;
@@ -69,17 +70,9 @@ public class PostQueryService {
             """
             SELECT p.id, p.author_id, p.title, p.post_type, p.created_at,
                    p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg,
-                   u.nickname, u.avatar_url,
-                   media.cover_url, media.thumb_url, media.raw_url
+                   u.nickname, u.avatar_url
               FROM posts p
               JOIN sys_user u ON u.id = p.author_id
-              LEFT JOIN LATERAL (
-                   SELECT m.cover_url, m.thumb_url, m.raw_url
-                     FROM media_assets m
-                    WHERE m.post_id = p.id
-                    ORDER BY m.sort_order, m.created_at, m.id
-                    LIMIT 1
-              ) media ON TRUE
              WHERE %s
              ORDER BY %s
              LIMIT ? OFFSET ?
@@ -95,17 +88,9 @@ public class PostQueryService {
             """
             SELECT p.id, p.author_id, p.title, p.post_type, p.created_at, p.visibility, p.status,
                    p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg,
-                   u.nickname, u.avatar_url,
-                   media.cover_url, media.thumb_url, media.raw_url
+                   u.nickname, u.avatar_url
               FROM posts p
               JOIN sys_user u ON u.id = p.author_id
-              LEFT JOIN LATERAL (
-                   SELECT m.cover_url, m.thumb_url, m.raw_url
-                     FROM media_assets m
-                    WHERE m.post_id = p.id
-                    ORDER BY m.sort_order, m.created_at, m.id
-                    LIMIT 1
-              ) media ON TRUE
              WHERE %s
              ORDER BY p.created_at DESC, p.id DESC
              LIMIT ? OFFSET ?
@@ -138,16 +123,19 @@ public class PostQueryService {
     private final PostAccessPolicy postAccessPolicy;
     private final MutualFollowDirectory mutualFollowDirectory;
     private final PostRecommendationRanker postRecommendationRanker;
+    private final MediaAssetQuery mediaAssetQuery;
 
     PostQueryService(
             JdbcTemplate jdbcTemplate,
             PostAccessPolicy postAccessPolicy,
             MutualFollowDirectory mutualFollowDirectory,
-            PostRecommendationRanker postRecommendationRanker) {
+            PostRecommendationRanker postRecommendationRanker,
+            MediaAssetQuery mediaAssetQuery) {
         this.jdbcTemplate = jdbcTemplate;
         this.postAccessPolicy = postAccessPolicy;
         this.mutualFollowDirectory = mutualFollowDirectory;
         this.postRecommendationRanker = postRecommendationRanker;
+        this.mediaAssetQuery = mediaAssetQuery;
     }
 
     /** 发现流分页；{@code authorId} 非空时只出该作者的作品（个人主页作品区用）。 */
@@ -251,7 +239,9 @@ public class PostQueryService {
         }
 
         List<PostTagResp> tags = loadTags(List.of(row.postId())).getOrDefault(row.postId(), List.of());
-        List<PostMediaResp> media = PostMediaQuery.findByPost(jdbcTemplate, postId);
+        List<PostMediaResp> media = mediaAssetQuery.findByPostId(postId).stream()
+                .map(PostMediaResp::from)
+                .toList();
 
         boolean followingAuthor = viewerId != null && mutualFollowDirectory.isFollowing(viewerId, row.authorId());
 
@@ -259,11 +249,7 @@ public class PostQueryService {
                 row.postId(),
                 row.title(),
                 row.content(),
-                resolveCover(
-                        row.postType(),
-                        null,
-                        null,
-                        media.isEmpty() ? null : media.get(0).coverUrl()),
+                coverOf(row.postType(), media),
                 row.postType(),
                 row.author(),
                 tags,
@@ -290,8 +276,11 @@ public class PostQueryService {
 
         Map<UUID, List<PostTagResp>> tagsByPost =
                 loadTags(rows.stream().map(MyRow::postId).toList());
+        Map<UUID, String> coversByPost = mediaAssetQuery.findCoverUrlsByPostIds(
+                rows.stream().map(MyRow::postId).toList());
         List<MyPostSummaryResp> items = rows.stream()
-                .map(row -> row.toResp(tagsByPost.getOrDefault(row.postId(), List.of())))
+                .map(row ->
+                        row.toResp(tagsByPost.getOrDefault(row.postId(), List.of()), coversByPost.get(row.postId())))
                 .toList();
         return PageResult.of(items, pageQuery, total);
     }
@@ -345,8 +334,12 @@ public class PostQueryService {
 
         Map<UUID, List<PostTagResp>> tagsByPost =
                 loadTags(rows.stream().map(FeedRow::postId).toList());
+        // 只对当前页切片出的作品批量查封面，不对全表候选集签名
+        Map<UUID, String> coversByPost = mediaAssetQuery.findCoverUrlsByPostIds(
+                rows.stream().map(FeedRow::postId).toList());
         List<PostSummaryResp> items = rows.stream()
-                .map(row -> row.toSummary(tagsByPost.getOrDefault(row.postId(), List.of())))
+                .map(row ->
+                        row.toSummary(tagsByPost.getOrDefault(row.postId(), List.of()), coversByPost.get(row.postId())))
                 .toList();
 
         return PageResult.of(items, pageQuery, total);
@@ -408,8 +401,12 @@ public class PostQueryService {
             return PageResult.of(List.of(), pageQuery, total);
         }
         int toIndex = Math.min(fromIndex + pageQuery.pageSize(), rankedIds.size());
-        List<PostSummaryResp> items = rankedIds.subList(fromIndex, toIndex).stream()
-                .map(postId -> rowsById.get(postId).toSummary(tagsByPost.getOrDefault(postId, List.of())))
+        List<UUID> pagePostIds = rankedIds.subList(fromIndex, toIndex);
+        // 只对最终分页切片出的当前页查封面，不对全部 500 个候选查封面
+        Map<UUID, String> coversByPost = mediaAssetQuery.findCoverUrlsByPostIds(pagePostIds);
+        List<PostSummaryResp> items = pagePostIds.stream()
+                .map(postId -> rowsById.get(postId)
+                        .toSummary(tagsByPost.getOrDefault(postId, List.of()), coversByPost.get(postId)))
                 .toList();
 
         return PageResult.of(items, pageQuery, total);
@@ -442,13 +439,10 @@ public class PostQueryService {
 
     private FeedRow mapFeedRow(ResultSet rs) throws SQLException {
         String postType = rs.getString("post_type");
-        String cover =
-                resolveCover(postType, rs.getString("cover_url"), rs.getString("thumb_url"), rs.getString("raw_url"));
         OffsetDateTime createdAt = rs.getObject("created_at", OffsetDateTime.class);
         return new FeedRow(
                 rs.getObject("id", UUID.class),
                 rs.getString("title"),
-                cover,
                 postType,
                 new PostAuthorResp(
                         rs.getObject("author_id", UUID.class), rs.getString("nickname"), rs.getString("avatar_url")),
@@ -486,13 +480,10 @@ public class PostQueryService {
 
     private MyRow mapMyRow(ResultSet rs) throws SQLException {
         String postType = rs.getString("post_type");
-        String cover =
-                resolveCover(postType, rs.getString("cover_url"), rs.getString("thumb_url"), rs.getString("raw_url"));
         UUID authorId = rs.getObject("author_id", UUID.class);
         return new MyRow(
                 rs.getObject("id", UUID.class),
                 rs.getString("title"),
-                cover,
                 postType,
                 new PostAuthorResp(authorId, rs.getString("nickname"), rs.getString("avatar_url")),
                 new PostStatsResp(
@@ -514,35 +505,16 @@ public class PostQueryService {
         return date.atStartOfDay(ASIA_SHANGHAI).toOffsetDateTime();
     }
 
-    /** 纯文本作品没有封面；图文优先缩略图，视频优先封面，逐级回退到原始地址。 */
-    private static String resolveCover(String postType, String coverUrl, String thumbUrl, String rawUrl) {
-        if ("TEXT".equals(postType)) {
+    /** 详情顶层封面：纯文本无封面；视频取首条封面；图文优先缩略图、无缩略图回退原图。 */
+    private static String coverOf(String postType, List<PostMediaResp> media) {
+        if ("TEXT".equals(postType) || media.isEmpty()) {
             return null;
         }
+        PostMediaResp first = media.get(0);
         if ("VIDEO".equals(postType)) {
-            return firstNonNull(coverUrl, thumbUrl, rawUrl);
+            return first.coverUrl();
         }
-        return firstNonNull(thumbUrl, rawUrl, coverUrl);
-    }
-
-    private static String firstNonNull(String... candidates) {
-        for (String candidate : candidates) {
-            if (candidate != null && !candidate.isBlank()) {
-                return candidate;
-            }
-        }
-        return null;
-    }
-
-    private static Integer parseInteger(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        try {
-            return Integer.valueOf(raw);
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        return first.coverUrl() != null ? first.coverUrl() : first.rawUrl();
     }
 
     private static String formatTimestamp(OffsetDateTime value) {
@@ -553,7 +525,6 @@ public class PostQueryService {
     private record MyRow(
             UUID postId,
             String title,
-            String coverUrl,
             String contentType,
             PostAuthorResp author,
             PostStatsResp stats,
@@ -561,7 +532,7 @@ public class PostQueryService {
             String visibility,
             String status) {
 
-        MyPostSummaryResp toResp(List<PostTagResp> tags) {
+        MyPostSummaryResp toResp(List<PostTagResp> tags, String coverUrl) {
             return new MyPostSummaryResp(
                     postId, title, coverUrl, contentType, author, tags, stats, createdAt, visibility, status);
         }
@@ -570,14 +541,13 @@ public class PostQueryService {
     private record FeedRow(
             UUID postId,
             String title,
-            String coverUrl,
             String contentType,
             PostAuthorResp author,
             PostStatsResp stats,
             String createdAt,
             Instant createdAtInstant) {
 
-        PostSummaryResp toSummary(List<PostTagResp> tags) {
+        PostSummaryResp toSummary(List<PostTagResp> tags, String coverUrl) {
             return new PostSummaryResp(postId, title, coverUrl, contentType, author, tags, stats, createdAt);
         }
     }
