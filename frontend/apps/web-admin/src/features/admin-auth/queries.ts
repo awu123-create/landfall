@@ -14,6 +14,7 @@ export function useAdminLoginMutation() {
   return useMutation({
     mutationFn: (req: LoginReq) => login(req),
     onSuccess: (resp: LoginResp) => {
+      queryClient.clear();
       session.applySession(resp.token, resp.user);
       queryClient.setQueryData(adminAuthKeys.me(), resp.user);
     },
@@ -32,7 +33,7 @@ export function useAdminLogoutMutation() {
     mutationFn: () => logout(),
     onSettled: () => {
       session.clearSession();
-      queryClient.removeQueries({ queryKey: adminAuthKeys.all });
+      queryClient.clear();
     },
   });
 }

@@ -23,6 +23,7 @@ export function useSensitiveWordsQuery(filters: Ref<SensitiveWordFilters>) {
     queryKey: computed(() => wordKeys.list(filters.value)),
     queryFn: ({ signal }) =>
       listSensitiveWords(toListSensitiveWordsParams(filters.value), { signal }),
+    placeholderData: (previous) => previous,
   });
 }
 

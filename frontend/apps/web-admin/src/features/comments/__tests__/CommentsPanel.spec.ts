@@ -1,0 +1,149 @@
+import {
+  ApiError,
+  type CommentAdminSummary,
+  type PageResultCommentAdminSummary,
+} from "@landfall/shared";
+import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
+import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMemoryHistory, createRouter } from "vue-router";
+import CommentsPanel from "../CommentsPanel.vue";
+
+const listCommentsMock = vi.fn<() => Promise<PageResultCommentAdminSummary>>();
+const takedownCommentMock = vi.fn<() => Promise<void>>();
+const restoreCommentMock = vi.fn<() => Promise<void>>();
+
+vi.mock("@landfall/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@landfall/shared")>();
+  return {
+    ...actual,
+    listComments1: (...args: unknown[]) => listCommentsMock(...(args as [])),
+    takedownComment: (...args: unknown[]) => takedownCommentMock(...(args as [])),
+    restoreComment: (...args: unknown[]) => restoreCommentMock(...(args as [])),
+  };
+});
+
+function createComment(overrides: Partial<CommentAdminSummary> = {}): CommentAdminSummary {
+  return {
+    commentId: "comment-normal",
+    content: "这段海岸徒步路线很实用",
+    createdAt: "2026-12-08T06:00:00Z",
+    nickname: "潮汐记录员",
+    postId: "019ac0d6-d400-7000-8000-000000000101",
+    status: "NORMAL",
+    userId: "019ac0d6-d400-7000-8000-000000000201",
+    ...overrides,
+  };
+}
+
+function createPage(
+  items: CommentAdminSummary[],
+  overrides: Partial<PageResultCommentAdminSummary> = {},
+): PageResultCommentAdminSummary {
+  return {
+    items,
+    page: 1,
+    pageSize: 10,
+    total: items.length,
+    hasMore: false,
+    ...overrides,
+  };
+}
+
+async function renderPanel(initialPath = "/comments") {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/comments", component: CommentsPanel }],
+  });
+  await router.push(initialPath);
+  await router.isReady();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const result = render(CommentsPanel, {
+    global: { plugins: [[VueQueryPlugin, { queryClient }], router] },
+  });
+  return { ...result, router };
+}
+
+describe("CommentsPanel", () => {
+  afterEach(cleanup);
+
+  beforeEach(() => {
+    listCommentsMock.mockReset();
+    takedownCommentMock.mockReset();
+    restoreCommentMock.mockReset();
+  });
+
+  it("按四种评论状态展示对应治理动作与二级回复提示", async () => {
+    listCommentsMock.mockResolvedValueOnce(
+      createPage([
+        createComment(),
+        createComment({
+          commentId: "comment-shadow",
+          content: "这条回复等待复审",
+          status: "SHADOW_HIDDEN",
+          rootId: "comment-normal",
+        }),
+        createComment({ commentId: "comment-takedown", status: "TAKEDOWN" }),
+        createComment({ commentId: "comment-deleted", status: "DELETED" }),
+      ]),
+    );
+
+    const { findByRole, findByText, getByRole, queryByRole } = await renderPanel();
+
+    expect(await findByRole("button", { name: "下架评论 comment-normal" })).toBeTruthy();
+    expect(getByRole("button", { name: "审核通过评论 comment-shadow" })).toBeTruthy();
+    expect(getByRole("button", { name: "下架评论 comment-shadow" })).toBeTruthy();
+    expect(getByRole("button", { name: "恢复评论 comment-takedown" })).toBeTruthy();
+    expect(await findByText("用户已删")).toBeTruthy();
+    expect(queryByRole("button", { name: "下架评论 comment-deleted" })).toBeNull();
+    expect(queryByRole("button", { name: "恢复评论 comment-deleted" })).toBeNull();
+    expect(await findByText("二级回复")).toBeTruthy();
+    expect(await findByText("二级回复的公开展示同时受所属一级评论状态支配")).toBeTruthy();
+  });
+
+  it("非法作品 UUID 在客户端告警且不发列表请求", async () => {
+    const { findByRole } = await renderPanel("/comments?postId=not-a-uuid");
+
+    expect((await findByRole("alert")).textContent).toContain("请输入合法的作品 UUID");
+    expect(listCommentsMock).not.toHaveBeenCalled();
+  });
+
+  it("下架失败时确认弹窗保持打开并在弹窗内展示错误", async () => {
+    listCommentsMock.mockResolvedValueOnce(createPage([createComment()]));
+    takedownCommentMock.mockRejectedValueOnce(
+      new ApiError({
+        code: 40900,
+        message: "评论状态已变化",
+        httpStatus: 409,
+        traceId: "trace-comment-takedown",
+      }),
+    );
+
+    const { findByRole, getByRole } = await renderPanel();
+    await fireEvent.click(await findByRole("button", { name: "下架评论 comment-normal" }));
+    const dialog = await findByRole("dialog");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "确认下架" }));
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("trace-comment-takedown");
+    expect(getByRole("dialog")).toBe(dialog);
+    expect(takedownCommentMock).toHaveBeenCalledWith("comment-normal");
+  });
+
+  it("筛空或删空末页后自动回退到最后有效页", async () => {
+    listCommentsMock
+      .mockResolvedValueOnce(createPage([], { page: 3, total: 11 }))
+      .mockResolvedValueOnce(createPage([createComment()], { page: 2, total: 11 }));
+
+    const { router } = await renderPanel("/comments?page=3");
+
+    await waitFor(() => {
+      expect(router.currentRoute.value.query.page).toBe("2");
+    });
+    await waitFor(() => {
+      expect(listCommentsMock).toHaveBeenCalledTimes(2);
+    });
+  });
+});

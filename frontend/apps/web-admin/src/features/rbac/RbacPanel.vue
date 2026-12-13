@@ -47,6 +47,7 @@ const permissionsMutation = useReplaceRolePermissionsMutation();
 const selectedRoleId = ref<string | null>(null);
 const selectedPermissions = ref<Set<string>>(new Set());
 const actionError = ref<string | null>(null);
+const modalError = ref<string | null>(null);
 
 const roles = computed<AdminRoleResp[]>(() => rolesQuery.data.value ?? []);
 const treeRows = computed(() => flattenPermissionTree(treeQuery.data.value ?? []));
@@ -102,7 +103,7 @@ function togglePermission(row: (typeof treeRows.value)[number], checked: boolean
 }
 
 function openCreateRole(): void {
-  actionError.value = null;
+  modalError.value = null;
   roleForm.open = true;
   roleForm.mode = "create";
   roleForm.code = "";
@@ -111,7 +112,7 @@ function openCreateRole(): void {
 }
 
 function openEditRole(role: AdminRoleResp): void {
-  actionError.value = null;
+  modalError.value = null;
   roleForm.open = true;
   roleForm.mode = "edit";
   roleForm.code = role.code;
@@ -120,7 +121,7 @@ function openEditRole(role: AdminRoleResp): void {
 }
 
 async function submitRoleForm(): Promise<void> {
-  actionError.value = null;
+  modalError.value = null;
   try {
     if (roleForm.mode === "create") {
       const created = await createMutation.mutateAsync({
@@ -137,11 +138,19 @@ async function submitRoleForm(): Promise<void> {
     }
     roleForm.open = false;
   } catch (error) {
-    actionError.value = describeAdminApiError(error).detail;
+    modalError.value = describeAdminApiError(error).detail;
+  }
+}
+
+function setRoleFormOpen(open: boolean): void {
+  roleForm.open = open;
+  if (!open) {
+    modalError.value = null;
   }
 }
 
 function askDeleteRole(role: AdminRoleResp): void {
+  modalError.value = null;
   deleteConfirmation.value = { open: true, role };
 }
 
@@ -150,13 +159,19 @@ async function confirmDeleteRole(): Promise<void> {
   if (!role) {
     return;
   }
-  actionError.value = null;
+  modalError.value = null;
   try {
     await deleteMutation.mutateAsync(role.roleId);
     deleteConfirmation.value = { open: false, role: null };
   } catch (error) {
-    actionError.value = describeAdminApiError(error).detail;
-    deleteConfirmation.value = { open: false, role: null };
+    modalError.value = describeAdminApiError(error).detail;
+  }
+}
+
+function setDeleteDialogOpen(open: boolean): void {
+  deleteConfirmation.value = { ...deleteConfirmation.value, open };
+  if (!open) {
+    modalError.value = null;
   }
 }
 
@@ -360,7 +375,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
       </Card>
     </div>
 
-    <Dialog v-model:open="roleForm.open">
+    <Dialog :open="roleForm.open" @update:open="setRoleFormOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>
           <DialogTitle>{{ roleForm.mode === "create" ? "新建角色" : "重命名角色" }}</DialogTitle>
@@ -372,6 +387,13 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
             }}
           </DialogDescription>
         </DialogHeader>
+        <div
+          v-if="modalError"
+          role="alert"
+          class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          {{ modalError }}
+        </div>
         <form class="space-y-3" @submit.prevent="submitRoleForm">
           <div v-if="roleForm.mode === 'create'" class="space-y-1.5">
             <Label for="role-form-code">角色编码</Label>
@@ -395,7 +417,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
             />
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" @click="roleForm.open = false">取消</Button>
+            <Button type="button" variant="outline" @click="setRoleFormOpen(false)"> 取消 </Button>
             <Button type="submit" :disabled="isRoleFormSubmitting">
               {{ isRoleFormSubmitting ? "保存中…" : "保存" }}
             </Button>
@@ -404,10 +426,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
       </DialogContent>
     </Dialog>
 
-    <Dialog
-      :open="deleteConfirmation.open"
-      @update:open="(open: boolean) => (deleteConfirmation = { ...deleteConfirmation, open })"
-    >
+    <Dialog :open="deleteConfirmation.open" @update:open="setDeleteDialogOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>
           <DialogTitle>删除角色</DialogTitle>
@@ -415,13 +434,17 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
             删除「{{ deleteConfirmation.role?.name }}」后，绑定该角色的用户将失去对应权限。
           </DialogDescription>
         </DialogHeader>
+        <div
+          v-if="modalError"
+          role="alert"
+          class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          {{ modalError }}
+        </div>
         <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            @click="deleteConfirmation = { open: false, role: null }"
-            >取消</Button
-          >
+          <Button type="button" variant="outline" @click="setDeleteDialogOpen(false)">
+            取消
+          </Button>
           <Button type="button" variant="destructive" @click="confirmDeleteRole">确认删除</Button>
         </DialogFooter>
       </DialogContent>

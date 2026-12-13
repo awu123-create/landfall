@@ -77,6 +77,22 @@ const totalPages = computed(() => {
   return Math.max(1, Math.ceil(pageData.value.total / pageData.value.pageSize));
 });
 
+watch(
+  () =>
+    [
+      pageData.value,
+      wordsQuery.isFetching.value,
+      wordsQuery.isPlaceholderData.value,
+      filters.value.page,
+    ] as const,
+  ([data, isFetching, isPlaceholderData, page]) => {
+    if (data && !isFetching && !isPlaceholderData && page > totalPages.value) {
+      applyFilters({ page: totalPages.value });
+    }
+  },
+  { immediate: true },
+);
+
 const isDialogOpen = ref(false);
 const editingWord = ref<SensitiveWordResp | null>(null);
 const actionError = ref<string | null>(null);

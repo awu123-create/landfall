@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { LoginForm } from "@/features/admin-auth";
-import { resolveSafeAdminRedirect } from "@/router/guard";
+import { resolvePostLoginRedirect } from "@/router/guard";
+import { useAdminSessionStore } from "@/stores/admin-session";
 import { useRoute, useRouter } from "vue-router";
 
 const route = useRoute();
 const router = useRouter();
+const session = useAdminSessionStore();
 
 async function handleAuthenticated(): Promise<void> {
-  await router.replace(resolveSafeAdminRedirect(route.query.redirect));
+  await router.replace(resolvePostLoginRedirect(route.query.redirect, session.permissions));
 }
 </script>
 

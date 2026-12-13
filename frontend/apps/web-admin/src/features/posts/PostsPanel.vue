@@ -18,9 +18,12 @@ import {
   Label,
   Skeleton,
 } from "@landfall/ui";
-import { RefreshCw, RotateCcw, Search, ShieldBan, Trash2 } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { MessageSquare, RefreshCw, RotateCcw, Search, ShieldBan, Trash2 } from "@lucide/vue";
+import { computed, ref, watch } from "vue";
+import { useRoute, useRouter, type LocationQuery, type LocationQueryRaw } from "vue-router";
+import { ADMIN_PERMISSIONS } from "@/auth/permissions";
 import { describeAdminApiError } from "@/lib/admin-api-error";
+import { useAdminSessionStore } from "@/stores/admin-session";
 import {
   useAdminPostsQuery,
   useDeleteAdminPostMutation,
@@ -30,17 +33,65 @@ import {
 
 const PAGE_SIZE = 10;
 
-const keywordDraft = ref("");
-const keyword = ref("");
-const statusFilter = ref<"" | "PUBLISHED" | "TAKEDOWN" | "DELETED">("");
-const typeFilter = ref<"" | "TEXT" | "IMAGE" | "VIDEO">("");
-const page = ref(1);
+type PostStatusFilter = "" | "PUBLISHED" | "TAKEDOWN" | "DELETED";
+type PostTypeFilter = "" | "TEXT" | "IMAGE" | "VIDEO";
+
+const route = useRoute();
+const router = useRouter();
+const session = useAdminSessionStore();
+
+function readQuery(value: LocationQuery[string]): string {
+  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
+const filters = computed(() => {
+  const rawStatus = readQuery(route.query.status);
+  const status: PostStatusFilter =
+    rawStatus === "PUBLISHED" || rawStatus === "TAKEDOWN" || rawStatus === "DELETED"
+      ? rawStatus
+      : "";
+  const rawType = readQuery(route.query.type);
+  const type: PostTypeFilter =
+    rawType === "TEXT" || rawType === "IMAGE" || rawType === "VIDEO" ? rawType : "";
+  const parsedPage = Number(readQuery(route.query.page));
+  return {
+    keyword: readQuery(route.query.keyword).trim(),
+    status,
+    type,
+    page: Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1,
+  };
+});
+const keywordDraft = ref(filters.value.keyword);
+watch(
+  () => filters.value.keyword,
+  (keyword) => {
+    keywordDraft.value = keyword;
+  },
+);
+
+function applyFilters(patch: Partial<typeof filters.value>): void {
+  const next = { ...filters.value, ...patch };
+  const query: LocationQueryRaw = {};
+  if (next.keyword) {
+    query.keyword = next.keyword;
+  }
+  if (next.status) {
+    query.status = next.status;
+  }
+  if (next.type) {
+    query.type = next.type;
+  }
+  if (next.page > 1) {
+    query.page = String(next.page);
+  }
+  void router.replace({ query });
+}
 
 const params = computed<ListPostsParams>(() => ({
-  keyword: keyword.value || undefined,
-  status: statusFilter.value || undefined,
-  postType: typeFilter.value || undefined,
-  page: page.value,
+  keyword: filters.value.keyword || undefined,
+  status: filters.value.status || undefined,
+  postType: filters.value.type || undefined,
+  page: filters.value.page,
   pageSize: PAGE_SIZE,
 }));
 
@@ -60,6 +111,7 @@ const listError = computed(() =>
   postsQuery.isError.value ? describeAdminApiError(postsQuery.error.value) : null,
 );
 const actionError = ref<string | null>(null);
+const modalError = ref<string | null>(null);
 const confirmation = ref<{
   open: boolean;
   title: string;
@@ -86,33 +138,52 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 function applyKeyword(): void {
-  keyword.value = keywordDraft.value.trim();
-  page.value = 1;
+  applyFilters({ keyword: keywordDraft.value.trim(), page: 1 });
 }
 
 function resetFilters(): void {
   keywordDraft.value = "";
-  keyword.value = "";
-  statusFilter.value = "";
-  typeFilter.value = "";
-  page.value = 1;
+  applyFilters({ keyword: "", status: "", type: "", page: 1 });
 }
 
 function changeStatus(event: Event): void {
-  statusFilter.value = (event.target as HTMLSelectElement).value as typeof statusFilter.value;
-  page.value = 1;
+  const status = (event.target as HTMLSelectElement).value as PostStatusFilter;
+  applyFilters({ status, page: 1 });
 }
 
 function changeType(event: Event): void {
-  typeFilter.value = (event.target as HTMLSelectElement).value as typeof typeFilter.value;
-  page.value = 1;
+  const type = (event.target as HTMLSelectElement).value as PostTypeFilter;
+  applyFilters({ type, page: 1 });
 }
 
 function goToPage(next: number): void {
-  page.value = Math.min(Math.max(1, next), totalPages.value);
+  applyFilters({ page: Math.min(Math.max(1, next), totalPages.value) });
+}
+
+watch(
+  () =>
+    [
+      pageData.value,
+      postsQuery.isFetching.value,
+      postsQuery.isPlaceholderData.value,
+      filters.value.page,
+    ] as const,
+  ([data, isFetching, isPlaceholderData, page]) => {
+    if (data && !isFetching && !isPlaceholderData && page > totalPages.value) {
+      applyFilters({ page: totalPages.value });
+    }
+  },
+  { immediate: true },
+);
+
+const canViewComments = computed(() => session.has(ADMIN_PERMISSIONS.comment));
+
+function viewComments(post: PostAdminSummary): void {
+  void router.push({ name: "admin-comments", query: { postId: post.postId } });
 }
 
 function askTakedown(post: PostAdminSummary): void {
+  modalError.value = null;
   confirmation.value = {
     open: true,
     title: "下架作品",
@@ -124,6 +195,7 @@ function askTakedown(post: PostAdminSummary): void {
 }
 
 function askDelete(post: PostAdminSummary): void {
+  modalError.value = null;
   confirmation.value = {
     open: true,
     title: "逻辑删除作品",
@@ -148,13 +220,19 @@ async function runConfirmation(): Promise<void> {
   if (!run) {
     return;
   }
-  actionError.value = null;
+  modalError.value = null;
   try {
     await run();
-  } catch (error) {
-    actionError.value = describeAdminApiError(error).detail;
-  } finally {
     confirmation.value = { ...confirmation.value, open: false };
+  } catch (error) {
+    modalError.value = describeAdminApiError(error).detail;
+  }
+}
+
+function setConfirmationOpen(open: boolean): void {
+  confirmation.value = { ...confirmation.value, open };
+  if (!open) {
+    modalError.value = null;
   }
 }
 
@@ -216,7 +294,7 @@ function formatTime(iso?: string): string {
             <Label for="posts-filter-status">作品状态</Label>
             <select
               id="posts-filter-status"
-              :value="statusFilter"
+              :value="filters.status"
               class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               @change="changeStatus"
             >
@@ -230,7 +308,7 @@ function formatTime(iso?: string): string {
             <Label for="posts-filter-type">作品形态</Label>
             <select
               id="posts-filter-type"
-              :value="typeFilter"
+              :value="filters.type"
               class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               @change="changeType"
             >
@@ -332,6 +410,17 @@ function formatTime(iso?: string): string {
                   <td class="px-4 py-2.5 text-right">
                     <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
                       <Button
+                        v-if="canViewComments"
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        :aria-label="`查看作品 ${post.title} 的评论`"
+                        @click="viewComments(post)"
+                      >
+                        <MessageSquare class="size-3.5" aria-hidden="true" />
+                        查看评论
+                      </Button>
+                      <Button
                         v-if="post.status === 'PUBLISHED'"
                         type="button"
                         variant="outline"
@@ -402,22 +491,23 @@ function formatTime(iso?: string): string {
       </CardContent>
     </Card>
 
-    <Dialog
-      :open="confirmation.open"
-      @update:open="(open: boolean) => (confirmation = { ...confirmation, open })"
-    >
+    <Dialog :open="confirmation.open" @update:open="setConfirmationOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>
           <DialogTitle>{{ confirmation.title }}</DialogTitle>
           <DialogDescription>{{ confirmation.description }}</DialogDescription>
         </DialogHeader>
+        <div
+          v-if="modalError"
+          role="alert"
+          class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          {{ modalError }}
+        </div>
         <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            @click="confirmation = { ...confirmation, open: false }"
-            >取消</Button
-          >
+          <Button type="button" variant="outline" @click="setConfirmationOpen(false)">
+            取消
+          </Button>
           <Button
             type="button"
             variant="destructive"

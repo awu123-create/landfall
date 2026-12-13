@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useAdminLogoutMutation } from "@/features/admin-auth";
+import { resolveFirstPermittedAdminRoute } from "@/router/guard";
 import {
   Badge,
   Button,
@@ -25,6 +26,7 @@ const accountLabel = computed(() =>
 );
 
 const roleLabel = computed(() => session.currentUser?.roles.join("、") || "无角色");
+const permittedRoute = computed(() => resolveFirstPermittedAdminRoute(session.permissions));
 
 const missingPermission = computed(() =>
   typeof route.query.perm === "string" && route.query.perm.length > 0
@@ -38,6 +40,12 @@ function handleRelogin(): void {
       void router.replace({ name: "admin-login" });
     },
   });
+}
+
+function handleOpenPermittedRoute(): void {
+  if (permittedRoute.value) {
+    void router.replace(permittedRoute.value.path);
+  }
 }
 </script>
 
@@ -64,14 +72,25 @@ function handleRelogin(): void {
           如果你刚刚被授予管理员角色，请退出后重新登录以刷新权限集合。
         </p>
 
-        <Button
-          type="button"
-          class="w-full sm:w-auto"
-          :disabled="logoutMutation.isPending.value"
-          @click="handleRelogin"
-        >
-          {{ logoutMutation.isPending.value ? "正在退出…" : "退出并重新登录" }}
-        </Button>
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <Button
+            v-if="permittedRoute"
+            type="button"
+            class="w-full sm:w-auto"
+            @click="handleOpenPermittedRoute"
+          >
+            前往可访问页面
+          </Button>
+          <Button
+            type="button"
+            :variant="permittedRoute ? 'outline' : 'default'"
+            class="w-full sm:w-auto"
+            :disabled="logoutMutation.isPending.value"
+            @click="handleRelogin"
+          >
+            {{ logoutMutation.isPending.value ? "正在退出…" : "退出并重新登录" }}
+          </Button>
+        </div>
       </CardContent>
     </Card>
   </main>
