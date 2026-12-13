@@ -118,11 +118,16 @@ class PostRatingCommentIT extends AbstractIntegrationTest {
                 .readTree(rootResult.getResponse().getContentAsString())
                 .at("/data/commentId")
                 .asText());
+        String rootNickname = objectMapper
+                .readTree(rootResult.getResponse().getContentAsString())
+                .at("/data/nickname")
+                .asText();
 
-        comment(token, postId, rootId, "回复第一条")
+        String authorToken = login(accountOf(authorId));
+        comment(authorToken, postId, rootId, "跨用户回复第一条")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.rootId").value(rootId.toString()))
-                .andExpect(jsonPath("$.data.replyToNickname").isNotEmpty());
+                .andExpect(jsonPath("$.data.replyToNickname").value(rootNickname));
 
         // 一级评论分页带回复数，展开后能拿到回复
         mockMvc.perform(get("/api/v1/public/posts/{postId}/comments", postId))
@@ -143,7 +148,8 @@ class PostRatingCommentIT extends AbstractIntegrationTest {
 
         mockMvc.perform(delete("/api/v1/comments/{commentId}", rootId).header(HttpHeaders.AUTHORIZATION, bearer(token)))
                 .andExpect(status().isOk());
-        assertEquals(1, count("SELECT comment_count FROM posts WHERE id = ?", postId));
+        // 根评论转 DELETED 后自身退出公开计数，其子回复因根不可见也一并退出：2 -> 0 而非旧 bug 的 1
+        assertEquals(0, count("SELECT comment_count FROM posts WHERE id = ?", postId));
     }
 
     @Test

@@ -5,36 +5,63 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.common.api.PaginationProperties;
+import com.landfall.common.persistence.SqlPatterns;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 管理后台（包 6）的标签治理门面：按关键词分页、改名与删除。
+ * 管理后台（包 6）的标签治理门面：按关键词分页与删除（不提供篡改用户原帖表达的后台标签重命名）。
  *
- * <p>标签名在写入前统一归一化（去首尾空白、去前导 #、转小写），与发帖时的归一化口径一致；
- * 重名由 {@code uk_tags_name} 唯一索引兜底并翻译为 {@code 30204}。删除标签会通过
- * {@code post_tags} 的级联外键解除关联，作品本身不受影响。
+ * <p>严格执行 {@code PRIVATE} 私密作品隔离：{@code post_count} 仅统计未删除且非私密的关联作品，
+ * 仅被私密作品使用而无任何非私密活跃关联的私人标签不在后台标签列表暴露。
  */
 @Service
 public class TagModerationService {
 
-    private static final int MAX_TAG_NAME_LENGTH = 50;
-    private static final String SELECT_COLUMNS =
+    private static final String NON_PRIVATE_ACTIVE_COUNT_SQL =
             """
-            SELECT t.id, t.name, t.created_at,
-                   (SELECT COUNT(*) FROM post_tags pt WHERE pt.tag_id = t.id) AS post_count
-            FROM tags t
+            (SELECT COUNT(*)
+               FROM post_tags pt
+               JOIN posts p ON p.id = pt.post_id
+              WHERE pt.tag_id = t.id
+                AND p.status <> 'DELETED'
+                AND p.visibility <> 'PRIVATE')
             """;
+
+    private static final String EXCLUDE_PURE_PRIVATE_TAG_PREDICATE =
+            """
+            NOT (
+                EXISTS (
+                    SELECT 1
+                      FROM post_tags pt_priv
+                      JOIN posts p_priv ON p_priv.id = pt_priv.post_id
+                     WHERE pt_priv.tag_id = t.id
+                       AND p_priv.visibility = 'PRIVATE'
+                )
+                AND NOT EXISTS (
+                    SELECT 1
+                      FROM post_tags pt_pub
+                      JOIN posts p_pub ON p_pub.id = pt_pub.post_id
+                     WHERE pt_pub.tag_id = t.id
+                       AND p_pub.status <> 'DELETED'
+                       AND p_pub.visibility <> 'PRIVATE'
+                )
+            )
+            """;
+
+    private static final String SELECT_COLUMNS =
+            "SELECT t.id, t.name, t.created_at, " + NON_PRIVATE_ACTIVE_COUNT_SQL + " AS post_count FROM tags t";
+
     private static final RowMapper<TagSummary> ROW_MAPPER = (rs, rowNum) -> new TagSummary(
             rs.getObject("id", UUID.class),
             rs.getString("name"),
@@ -45,24 +72,26 @@ public class TagModerationService {
     private final PaginationProperties paginationProperties;
 
     public TagModerationService(JdbcTemplate jdbcTemplate, PaginationProperties paginationProperties) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.paginationProperties = paginationProperties;
+        this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate must not be null");
+        this.paginationProperties =
+                Objects.requireNonNull(paginationProperties, "paginationProperties must not be null");
     }
 
+    @Transactional(readOnly = true)
     public PageResult<TagSummary> search(TagAdminQuery query) {
-        String keyword = query.keyword() == null ? null : query.keyword().strip();
-        boolean hasKeyword = keyword != null && !keyword.isEmpty();
-
+        String keywordPattern = SqlPatterns.containsIlike(query.keyword());
         PageQuery pageQuery = paginationProperties.resolve(query.page(), query.pageSize());
-        String where = hasKeyword ? " WHERE position(lower(?) in lower(t.name)) > 0" : "";
+
+        StringBuilder where = new StringBuilder(" WHERE ").append(EXCLUDE_PURE_PRIVATE_TAG_PREDICATE);
         List<Object> params = new ArrayList<>();
-        if (hasKeyword) {
-            params.add(keyword);
+        if (keywordPattern != null) {
+            where.append(" AND t.name ILIKE ? ESCAPE '\\'");
+            params.add(keywordPattern);
         }
 
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tags t" + where, Long.class, params.toArray());
         long totalCount = total == null ? 0L : total;
-        if (totalCount == 0) {
+        if (totalCount == 0L) {
             return PageResult.of(List.of(), pageQuery, 0L);
         }
 
@@ -76,37 +105,14 @@ public class TagModerationService {
         return PageResult.of(items, pageQuery, totalCount);
     }
 
-    public void rename(UUID tagId, String newName) {
-        String normalized = normalize(newName);
-        try {
-            int rows = jdbcTemplate.update("UPDATE tags SET name = ? WHERE id = ?::uuid", normalized, tagId.toString());
-            if (rows == 0) {
-                throw new BusinessException(ErrorCode.TAG_NOT_FOUND);
-            }
-        } catch (DuplicateKeyException ex) {
-            throw new BusinessException(ErrorCode.TAG_NAME_DUPLICATED);
-        }
-    }
-
+    @Transactional(rollbackFor = Exception.class)
     public void delete(UUID tagId) {
-        int rows = jdbcTemplate.update("DELETE FROM tags WHERE id = ?::uuid", tagId.toString());
+        Objects.requireNonNull(tagId, "tagId must not be null");
+        int rows = jdbcTemplate.update(
+                "DELETE FROM tags t WHERE t.id = ?::uuid AND " + EXCLUDE_PURE_PRIVATE_TAG_PREDICATE, tagId.toString());
         if (rows == 0) {
             throw new BusinessException(ErrorCode.TAG_NOT_FOUND);
         }
-    }
-
-    private static String normalize(String name) {
-        if (name == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "标签名不能为空");
-        }
-        String normalized = name.strip().replaceFirst("^#+", "").strip().toLowerCase(Locale.ROOT);
-        if (normalized.isEmpty()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "标签名不能为空");
-        }
-        if (normalized.length() > MAX_TAG_NAME_LENGTH) {
-            throw new BusinessException(ErrorCode.TAG_TOO_LONG);
-        }
-        return normalized;
     }
 
     private static Instant readInstant(ResultSet rs, String column) throws SQLException {

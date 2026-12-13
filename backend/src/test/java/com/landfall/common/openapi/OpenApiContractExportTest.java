@@ -109,10 +109,26 @@ class OpenApiContractExportTest {
         assertFalse(parsed.at("/paths").isEmpty(), "expected production controllers in OpenAPI paths");
         assertTrue(parsed.at("/paths").has("/api/v1/public/health"));
         assertTrue(parsed.at("/paths").has("/api/v1/auth/login"));
+        assertTrue(parsed.at("/paths").has("/api/v1/admin/comments"), "应包含新增的后台评论治理路由");
+        JsonNode adminTagsPath = parsed.get("paths").get("/api/v1/admin/tags/{tagId}");
+        assertTrue(adminTagsPath != null && adminTagsPath.has("delete"), "后台标签删除路由仍在");
+        assertFalse(adminTagsPath != null && adminTagsPath.has("put"), "后台标签改名接口已下线，不应再暴露 PUT 路由");
         assertEquals(
                 "#/components/schemas/PermissionTreeNodeResp",
                 parsed.at("/components/schemas/PermissionTreeNodeResp/properties/children/items/$ref")
                         .asText());
+
+        // 同一 Tag name 的 description 全局唯一：springdoc 聚合后 tags 数组内不允许任何重复名称。
+        JsonNode tagsNode = parsed.get("tags");
+        assertTrue(tagsNode instanceof ArrayNode, "OpenAPI 顶层应声明 tags 数组");
+        List<String> tagNames = new ArrayList<>();
+        tagsNode.forEach(tag -> tagNames.add(tag.path("name").asText()));
+        List<String> duplicatedNames = tagNames.stream()
+                .distinct()
+                .filter(name -> tagNames.stream().filter(name::equals).count() > 1)
+                .toList();
+        assertEquals(List.of(), duplicatedNames, "tags 数组内 Tag 名必须全局唯一");
+        assertTrue(tagNames.contains("admin-comments"), "应注册后台评论治理 Tag: " + tagNames);
 
         String outputPath = System.getProperty(OUTPUT_PROPERTY);
         if (outputPath != null && !outputPath.isBlank()) {

@@ -161,8 +161,8 @@ class PostEditDeleteIT extends AbstractIntegrationTest {
         assertEquals("DELETED", statusOf(postId));
         // 逻辑删除只改 status，可见性保持原值
         assertEquals("PUBLIC", visibilityOf(postId));
-        // 媒体绑定不被删除动作破坏
-        assertEquals(postId.toString(), boundPostIdOf(asset));
+        // 删除同步解绑媒体：素材退回未绑定态，供孤儿清理任务回收 S3 对象
+        assertNull(boundPostIdOf(asset));
     }
 
     @Test

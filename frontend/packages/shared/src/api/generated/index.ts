@@ -1,3 +1,4 @@
+export * from "./admin-comments/admin-comments.ts";
 export * from "./admin-posts/admin-posts.ts";
 export * from "./admin-rbac/admin-rbac.ts";
 export * from "./admin-tags/admin-tags.ts";

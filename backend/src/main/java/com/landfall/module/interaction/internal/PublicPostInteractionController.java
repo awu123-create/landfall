@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 公开互动状态读取：游客可读（liked / collected 恒为 false），登录时叠加当前访问者状态。
  */
-@Tag(name = "interaction", description = "作品点赞与收藏")
+@Tag(name = "interaction", description = "作品互动（点赞、收藏、评分与评论）")
 @RestController
 @RequestMapping("/api/v1/public/posts")
 class PublicPostInteractionController {

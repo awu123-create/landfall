@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "interaction", description = "我的收藏")
+@Tag(name = "interaction", description = "作品互动（点赞、收藏、评分与评论）")
 @RestController
 @RequestMapping("/api/v1/me")
 class MyCollectionController {

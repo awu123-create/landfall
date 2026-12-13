@@ -216,6 +216,11 @@ class StatOverviewIT extends AbstractIntegrationTest {
         UUID unratedTextPostId = insertPost(authorId, "无评分草稿笔记", "TEXT", "PUBLISHED", BigDecimal.ZERO, 0, 20);
         UUID takedownVideoPostId = insertPost(authorId, "已下架高分视频", "VIDEO", "TAKEDOWN", new BigDecimal("5.00"), 99, 50);
         insertPost(authorId, "已删除高分图文", "IMAGE", "DELETED", new BigDecimal("5.00"), 50, 40);
+        // PRIVATE 与 FRIENDS 作品即使处于 PUBLISHED 也不计入统计看板任何口径
+        UUID privateRatedPostId =
+                insertPost(authorId, "私密高分手记", "TEXT", "PUBLISHED", new BigDecimal("5.00"), 99, 99, "PRIVATE");
+        UUID friendsRatedPostId =
+                insertPost(authorId, "好友高分图集", "IMAGE", "PUBLISHED", new BigDecimal("4.99"), 50, 50, "FRIENDS");
 
         bindPostTag(textRatedPostId, tagAlphaId);
         bindPostTag(textRatedPostId, tagBetaId);
@@ -224,10 +229,12 @@ class StatOverviewIT extends AbstractIntegrationTest {
         bindPostTag(videoRatedPostId, tagGammaId);
         bindPostTag(unratedTextPostId, tagBetaId);
         bindPostTag(takedownVideoPostId, tagGammaId);
+        bindPostTag(privateRatedPostId, tagAlphaId);
+        bindPostTag(friendsRatedPostId, tagBetaId);
 
         OverviewSnapshot actual = fetchOverview(adminToken);
 
-        // 1. 仅统计 PUBLISHED 作品（排除 TAKEDOWN 与 DELETED）
+        // 1. 仅统计 PUBLISHED 且 PUBLIC 的作品（排除 TAKEDOWN、DELETED、PRIVATE 与 FRIENDS）
         assertEquals(baseline.totalPosts() + 4, actual.totalPosts());
 
         // 2. 内容类型占比固定按 TEXT / IMAGE / VIDEO 返回并精确递增
@@ -269,8 +276,10 @@ class StatOverviewIT extends AbstractIntegrationTest {
                                 textRatedPostId, "岛屿手记", authorNickname, "TEXT", new BigDecimal("4.80"), 5, 10)),
                 ourTopRated);
         assertFalse(actual.topRatedPosts().stream()
-                .anyMatch(item ->
-                        item.postId().equals(unratedTextPostId) || item.postId().equals(takedownVideoPostId)));
+                .anyMatch(item -> item.postId().equals(unratedTextPostId)
+                        || item.postId().equals(takedownVideoPostId)
+                        || item.postId().equals(privateRatedPostId)
+                        || item.postId().equals(friendsRatedPostId)));
     }
 
     private OverviewSnapshot fetchOverview(String token) throws Exception {
@@ -338,6 +347,18 @@ class StatOverviewIT extends AbstractIntegrationTest {
             BigDecimal ratingAvg,
             int ratingCount,
             int likeCount) {
+        return insertPost(authorId, title, postType, status, ratingAvg, ratingCount, likeCount, "PUBLIC");
+    }
+
+    private UUID insertPost(
+            UUID authorId,
+            String title,
+            String postType,
+            String status,
+            BigDecimal ratingAvg,
+            int ratingCount,
+            int likeCount,
+            String visibility) {
         UUID postId = UuidV7Generator.generate();
         String content = "TEXT".equals(postType) ? "测试正文内容：" + title : null;
         int ratingSum = ratingCount == 0
@@ -348,13 +369,14 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 INSERT INTO posts (
                     id, author_id, title, content, post_type, visibility, status,
                     like_count, rating_sum, rating_count, rating_avg
-                ) VALUES (?, ?, ?, ?, ?, 'PUBLIC', ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 postId,
                 authorId,
                 title,
                 content,
                 postType,
+                visibility,
                 status,
                 likeCount,
                 ratingSum,

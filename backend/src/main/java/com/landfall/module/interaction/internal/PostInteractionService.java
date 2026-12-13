@@ -5,130 +5,165 @@ import com.landfall.common.activity.ActivityAction;
 import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import com.landfall.common.id.UuidV7Generator;
+import com.landfall.module.auth.UserWriteGuard;
+import com.landfall.module.post.PostCounterView;
+import com.landfall.module.post.PostInteractionSupport;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 作品点赞与收藏：幂等写入，同时维护 {@code posts} 的互动计数冗余列。
+ * 作品点赞与收藏：幂等写入 + 可见性鉴权统一收口 {@link PostInteractionSupport}。
  *
- * <p>并发重复点击由 {@code (post_id, user_id)} 联合唯一约束拦截，捕获唯一冲突后按幂等成功返回；
- * 目标作品不存在时外键约束拒绝写入，对外映射为 {@code 404 / 30001}（作品不存在或无权查看）。
+ * <p>写事务先锁活操作者再锁作品行（{@code FOR NO KEY UPDATE}），在行锁保护下执行
+ * {@code ON CONFLICT DO NOTHING} 幂等写入，并发重复点击不依赖唯一约束异常回滚；
+ * 不可见或不可互动的作品统一抛 {@code 30001}，防借响应计数探测私密帖。
  */
 @Service
 class PostInteractionService {
 
     private final PostLikeMapper postLikeMapper;
     private final PostCollectMapper postCollectMapper;
-    private final PostCounterMapper postCounterMapper;
-    private final PostInteractionCountMapper postInteractionCountMapper;
+    private final UserWriteGuard userWriteGuard;
+    private final PostInteractionSupport postInteractionSupport;
     private final ActivityLogRecorder activityLogRecorder;
+    private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
 
     PostInteractionService(
             PostLikeMapper postLikeMapper,
             PostCollectMapper postCollectMapper,
-            PostCounterMapper postCounterMapper,
-            PostInteractionCountMapper postInteractionCountMapper,
+            UserWriteGuard userWriteGuard,
+            PostInteractionSupport postInteractionSupport,
             ActivityLogRecorder activityLogRecorder,
+            JdbcTemplate jdbcTemplate,
             TransactionTemplate transactionTemplate) {
         this.postLikeMapper = postLikeMapper;
         this.postCollectMapper = postCollectMapper;
-        this.postCounterMapper = postCounterMapper;
-        this.postInteractionCountMapper = postInteractionCountMapper;
+        this.userWriteGuard = userWriteGuard;
+        this.postInteractionSupport = postInteractionSupport;
         this.activityLogRecorder = activityLogRecorder;
+        this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
     }
 
     PostInteractionStateResp like(UUID userId, UUID postId) {
-        insertIgnoringDuplicate(userId, postId, ActivityAction.POST_LIKE, true);
+        insertIgnoringDuplicate(userId, postId, "post_likes", true);
+        return state(userId, postId);
+    }
+
+    PostInteractionStateResp collect(UUID userId, UUID postId) {
+        insertIgnoringDuplicate(userId, postId, "post_collects", false);
         return state(userId, postId);
     }
 
     PostInteractionStateResp unlike(UUID userId, UUID postId) {
         transactionTemplate.executeWithoutResult(status -> {
+            userWriteGuard.lockActiveActor(userId);
+            // 不可互动作品（下架/已删/私密/非互关好友帖）统一 30001，防借响应计数探测。
+            postInteractionSupport.lockInteractablePost(userId, postId);
             int removed = postLikeMapper.delete(Wrappers.<PostLikeEntity>lambdaQuery()
                     .eq(PostLikeEntity::getPostId, postId)
                     .eq(PostLikeEntity::getUserId, userId));
             if (removed > 0) {
-                postCounterMapper.addLikeCount(postId, -1);
+                postInteractionSupport.addLikeCount(postId, -1);
             }
         });
         return state(userId, postId);
     }
 
-    PostInteractionStateResp collect(UUID userId, UUID postId) {
-        insertIgnoringDuplicate(userId, postId, ActivityAction.POST_COLLECT, false);
-        return state(userId, postId);
-    }
-
+    /**
+     * 取消收藏（已决方案 A）：允许本人清理已失效收藏且零隐私泄漏。
+     *
+     * <p>作品仍可互动时返回真实状态；作品已转私密/下架/删除时，本人有收藏行则返回脱敏零值，
+     * 外人盲打一律 {@code 30001}，不泄漏作品真实计数。
+     */
     PostInteractionStateResp uncollect(UUID userId, UUID postId) {
+        boolean[] interactable = new boolean[1];
         transactionTemplate.executeWithoutResult(status -> {
+            userWriteGuard.lockActiveActor(userId);
+            interactable[0] = postInteractionSupport.lockPostForCollectRemoval(userId, postId);
             int removed = postCollectMapper.delete(Wrappers.<PostCollectEntity>lambdaQuery()
                     .eq(PostCollectEntity::getPostId, postId)
                     .eq(PostCollectEntity::getUserId, userId));
             if (removed > 0) {
-                postCounterMapper.addCollectCount(postId, -1);
+                postInteractionSupport.addCollectCount(postId, -1);
+            } else if (!interactable[0]) {
+                // 外人盲打无收藏行且作品不可见：与不可见作品同响应，不泄漏存在性。
+                throw new BusinessException(ErrorCode.POST_NOT_FOUND);
             }
         });
+        if (!interactable[0]) {
+            // 本人清理已失效收藏：返回脱敏零值，不回查作品真实计数。
+            return new PostInteractionStateResp(false, 0L, false, 0L);
+        }
         return state(userId, postId);
     }
 
-    /** 游客可读：未登录时 liked / collected 恒为 false，仅返回公开计数。 */
+    /** 游客可读的互动状态：不可见作品统一 {@code 30001}。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     PostInteractionStateResp state(UUID viewerId, UUID postId) {
+        PostCounterView counts = postInteractionSupport.requireViewableCounts(viewerId, postId);
         boolean liked = viewerId != null && postLikeMapper.existsLike(postId, viewerId);
         boolean collected = viewerId != null && postCollectMapper.existsCollect(postId, viewerId);
-        return new PostInteractionStateResp(
-                liked, postLikeMapper.countByPost(postId), collected, postCollectMapper.countByPost(postId));
+        return new PostInteractionStateResp(liked, counts.likeCount(), collected, counts.collectCount());
     }
 
     /**
-     * 批量互动状态：列表页/卡片页一次拿多作品赞藏状态。
-     *
-     * <p>三条 IN 查询（点赞子集、收藏子集、计数快照）拼装，互动记录缺失的作品按 0/false 返回。
+     * 批量互动状态：只返回当前访问者可见的作品项，不可见作品静默过滤。
      */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     List<BatchInteractionStateResp> batchStates(UUID viewerId, List<UUID> postIds) {
         if (postIds.isEmpty()) {
             return List.of();
         }
-        java.util.Set<UUID> liked =
-                viewerId == null ? java.util.Set.of() : postLikeMapper.likedAmong(viewerId, postIds);
-        java.util.Set<UUID> collected =
-                viewerId == null ? java.util.Set.of() : postCollectMapper.collectedAmong(viewerId, postIds);
-        return postInteractionCountMapper.selectCounts(postIds).stream()
-                .map(row -> new BatchInteractionStateResp(
-                        row.postId(),
-                        liked.contains(row.postId()),
-                        row.likeCount(),
-                        collected.contains(row.postId()),
-                        row.collectCount()))
-                .toList();
+        Map<UUID, PostCounterView> viewable = postInteractionSupport.findViewableCounts(viewerId, postIds);
+        if (viewable.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> liked = viewerId == null ? Set.of() : postLikeMapper.likedAmong(viewerId, viewable.keySet());
+        Set<UUID> collected =
+                viewerId == null ? Set.of() : postCollectMapper.collectedAmong(viewerId, viewable.keySet());
+        List<BatchInteractionStateResp> items = new ArrayList<>(viewable.size());
+        for (Map.Entry<UUID, PostCounterView> entry : viewable.entrySet()) {
+            PostCounterView counts = entry.getValue();
+            items.add(new BatchInteractionStateResp(
+                    entry.getKey(),
+                    liked.contains(entry.getKey()),
+                    counts.likeCount(),
+                    collected.contains(entry.getKey()),
+                    counts.collectCount()));
+        }
+        return items;
     }
 
-    private void insertIgnoringDuplicate(UUID userId, UUID postId, ActivityAction action, boolean like) {
-        try {
-            transactionTemplate.executeWithoutResult(status -> {
-                int rows = like
-                        ? postLikeMapper.insert(PostLikeEntity.of(postId, userId))
-                        : postCollectMapper.insert(PostCollectEntity.of(postId, userId));
-                if (rows > 0) {
-                    if (like) {
-                        postCounterMapper.addLikeCount(postId, 1);
-                    } else {
-                        postCounterMapper.addCollectCount(postId, 1);
-                    }
-                    // 只在真实新增时记录活跃流水；幂等重复点击不重复计数。
-                    activityLogRecorder.record(userId, action, postId);
+    private void insertIgnoringDuplicate(UUID userId, UUID postId, String table, boolean like) {
+        transactionTemplate.executeWithoutResult(status -> {
+            userWriteGuard.lockActiveActor(userId);
+            postInteractionSupport.lockInteractablePost(userId, postId);
+            int rows = jdbcTemplate.update(
+                    "INSERT INTO " + table + " (id, post_id, user_id) VALUES (?::uuid, ?::uuid, ?::uuid) "
+                            + "ON CONFLICT (post_id, user_id) DO NOTHING",
+                    UuidV7Generator.generate().toString(),
+                    postId.toString(),
+                    userId.toString());
+            if (rows == 1) {
+                if (like) {
+                    postInteractionSupport.addLikeCount(postId, 1);
+                    activityLogRecorder.record(userId, ActivityAction.POST_LIKE, postId);
+                } else {
+                    postInteractionSupport.addCollectCount(postId, 1);
+                    activityLogRecorder.record(userId, ActivityAction.POST_COLLECT, postId);
                 }
-            });
-        } catch (DuplicateKeyException ex) {
-            // 已点赞/已收藏与本次写入等价，按幂等成功处理。
-        } catch (DataIntegrityViolationException ex) {
-            // 外键失败 = 目标作品不存在（作品可见性校验由包 2 PostAccessPolicy 负责）。
-            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
-        }
+            }
+        });
     }
 }

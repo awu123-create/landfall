@@ -11,20 +11,16 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 管理后台标签治理入口：分页筛选、改名与删除委托 {@link TagModerationService}，
- * 标签名归一化与重名冲突（{@code 30204}）由门面统一裁决。
+ * 管理后台标签治理入口：分页筛选与删除委托 {@link TagModerationService}（不提供后台篡改用户标签名）。
  */
 @Tag(name = "admin-tags", description = "管理后台标签治理")
 @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
@@ -46,13 +42,6 @@ class AdminTagController {
             @Parameter(description = "页码，从 1 起算") @RequestParam(required = false) Integer page,
             @Parameter(description = "每页条数") @RequestParam(required = false) Integer pageSize) {
         return ApiResponse.ok(tagModerationService.search(new TagAdminQuery(keyword, page, pageSize)));
-    }
-
-    @Operation(summary = "重命名标签")
-    @PutMapping("/{tagId}")
-    ApiResponse<Void> renameTag(@PathVariable UUID tagId, @Valid @RequestBody UpdateAdminTagReq req) {
-        tagModerationService.rename(tagId, req.name());
-        return ApiResponse.ok();
     }
 
     @Operation(summary = "删除标签（解除与作品的关联）")

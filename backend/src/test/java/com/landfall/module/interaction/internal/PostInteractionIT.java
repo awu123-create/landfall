@@ -83,8 +83,9 @@ class PostInteractionIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void guestCanReadInteractionStateAsZeroCounts() throws Exception {
-        UUID postId = UuidV7Generator.generate();
+    void guestCanReadInteractionStateOfViewablePost() throws Exception {
+        UUID authorId = registerUser("guest_author_");
+        UUID postId = createTextPost(authorId);
         mockMvc.perform(get("/api/v1/public/posts/{postId}/interaction", postId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
@@ -92,6 +93,11 @@ class PostInteractionIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.collected").value(false))
                 .andExpect(jsonPath("$.data.likeCount").value(0))
                 .andExpect(jsonPath("$.data.collectCount").value(0));
+
+        // 不可见或不存在作品统一 30001，防借响应计数探测私密帖
+        mockMvc.perform(get("/api/v1/public/posts/{postId}/interaction", UuidV7Generator.generate()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30001));
     }
 
     @Test

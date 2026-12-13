@@ -58,7 +58,7 @@ class PostController {
         return ApiResponse.ok();
     }
 
-    @Operation(summary = "逻辑删除作品", description = "仅作者可删除；只置 status=DELETED，保留可见性与媒体绑定，重复删除幂等")
+    @Operation(summary = "逻辑删除作品", description = "仅作者可删除；置终态 status=DELETED 并解绑关联媒体素材，保留可见性字段，重复删除幂等")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
     @DeleteMapping("/{postId}")
     ApiResponse<Void> deletePost(@PathVariable UUID postId) {

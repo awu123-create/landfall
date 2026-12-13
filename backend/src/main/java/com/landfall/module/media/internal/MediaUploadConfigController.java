@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "media", description = "媒体上传、读取与播放")
+@Tag(name = "media", description = "媒体对象存储预签名直传与配置")
 @RestController
 @RequestMapping("/api/v1/public/config")
 class MediaUploadConfigController {
