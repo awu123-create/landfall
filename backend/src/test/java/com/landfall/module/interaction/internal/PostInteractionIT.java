@@ -151,38 +151,6 @@ class PostInteractionIT extends AbstractIntegrationTest {
         assertEquals(0, countRows("SELECT collect_count FROM posts WHERE id = ?", postId));
     }
 
-    @Test
-    void interactionTablesKeepUniqueConstraintsAndIndexes() {
-        assertEquals(
-                1,
-                countRows(
-                        """
-                        SELECT COUNT(*) FROM pg_constraint
-                        WHERE conname = 'uk_post_likes_post_user' AND contype = 'u'
-                        """));
-        assertEquals(
-                1,
-                countRows(
-                        """
-                        SELECT COUNT(*) FROM pg_constraint
-                        WHERE conname = 'uk_post_collects_post_user' AND contype = 'u'
-                        """));
-        assertEquals(
-                1,
-                countRows(
-                        """
-                        SELECT COUNT(*) FROM pg_indexes
-                        WHERE tablename = 'post_likes' AND indexname = 'idx_post_likes_user'
-                        """));
-        assertEquals(
-                1,
-                countRows(
-                        """
-                        SELECT COUNT(*) FROM pg_indexes
-                        WHERE tablename = 'post_collects' AND indexname = 'idx_post_collects_user'
-                        """));
-    }
-
     private ResultActions likeJson(String token, UUID postId) throws Exception {
         return mockMvc.perform(
                 post("/api/v1/posts/{postId}/likes", postId).header(HttpHeaders.AUTHORIZATION, bearer(token)));

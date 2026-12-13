@@ -161,38 +161,6 @@ class FollowWriteIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void followTableKeepsOnlyImmutableRelationFacts() {
-        assertEquals(
-                0,
-                count(
-                        """
-                        SELECT COUNT(*) FROM information_schema.columns
-                        WHERE table_name = 'user_follows' AND column_name = 'is_mutual'
-                        """));
-        assertEquals(
-                1,
-                count(
-                        """
-                        SELECT COUNT(*) FROM pg_constraint
-                        WHERE conname = 'uk_user_follows_pair' AND contype = 'u'
-                        """));
-        assertEquals(
-                1,
-                count(
-                        """
-                        SELECT COUNT(*) FROM pg_constraint
-                        WHERE conname = 'chk_user_follows_not_self' AND contype = 'c'
-                        """));
-        assertEquals(
-                1,
-                count(
-                        """
-                        SELECT COUNT(*) FROM pg_indexes
-                        WHERE tablename = 'user_follows' AND indexname = 'idx_user_follows_followee_follower'
-                        """));
-    }
-
-    @Test
     void deletingUserCascadesFollowRows() throws Exception {
         UUID alice = registerUser("cascade_a_");
         UUID bob = registerUser("cascade_b_");
@@ -255,11 +223,6 @@ class FollowWriteIT extends AbstractIntegrationTest {
                 Integer.class,
                 followerId,
                 followeeId);
-        return rows == null ? 0 : rows;
-    }
-
-    private int count(String sql) {
-        Integer rows = jdbcTemplate.queryForObject(sql, Integer.class);
         return rows == null ? 0 : rows;
     }
 

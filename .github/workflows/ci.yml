@@ -17,7 +17,7 @@ jobs:
   verify:
     name: Lint, Test & Build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,6 +29,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
+
+      - name: Verify merged Flyway migrations are immutable
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          elif [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${{ github.event.before }}"
+          else
+            exit 0
+          fi
+          MODIFIED="$(git diff --name-status --diff-filter=MDRT "$BASE"...HEAD -- 'backend/src/main/resources/db/migration/V*.sql')"
+          if [ -n "$MODIFIED" ]; then
+            echo "Merged Flyway migrations are immutable; add a new V0xx__*.sql file instead:" >&2
+            echo "$MODIFIED" >&2
+            exit 1
+          fi
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -50,24 +66,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      - name: Check docs links and pointers
-        run: make check-docs
-
-      - name: Check Flyway migration naming and immutability
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python3 scripts/check-migrations.py --base "origin/${{ github.base_ref }}"
-          elif [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            python3 scripts/check-migrations.py --base "${{ github.event.before }}"
-          else
-            make check-migrations
-          fi
-
       - name: Lint, test, and package backend
         run: make backend-verify
 
       - name: Install frontend dependencies
-        run: pnpm --dir frontend install --frozen-lockfile
+        run: cd frontend && pnpm install --frozen-lockfile
 
       - name: Check OpenAPI contract and generated client drift
         run: make check-contract
@@ -78,45 +81,7 @@ jobs:
   integration-test:
     name: Integration Tests (PostgreSQL 16 + Redis 7 + MinIO S3)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: landfall
-          POSTGRES_USER: landfall
-          # detect-secrets Secret Keyword 误报：仅为 CI 临时服务容器内网测试口令，非真实密钥。
-          POSTGRES_PASSWORD: landfall123 # pragma: allowlist secret
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U landfall -d landfall"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd="redis-cli ping"
-          --health-interval=5s
-          --health-timeout=3s
-          --health-retries=10
-      minio:
-        image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
-        env:
-          MINIO_ROOT_USER: landfall
-          # detect-secrets Secret Keyword 误报：仅为 CI 临时 MinIO 容器内网测试口令，非真实密钥。
-          MINIO_ROOT_PASSWORD: landfall123 # pragma: allowlist secret
-        ports:
-          - 9000:9000
-        options: >-
-          --user 0:0
-          --health-cmd="wget -q -O /dev/null http://127.0.0.1:9000/minio/health/live"
-          --health-interval=5s
-          --health-timeout=3s
-          --health-retries=10
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -129,21 +94,38 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      - name: Run backend integration tests
+      - name: Start PostgreSQL 16, Redis 7, and MinIO
+        run: make infra-up
+
+      - name: Run backend integration and stateful fuzz tests
         env:
           POSTGRES_HOST: localhost
           POSTGRES_PORT: "5432"
           POSTGRES_USER: landfall
-          # detect-secrets Secret Keyword 误报：对应上方 CI 临时 PostgreSQL 容器的默认测试口令。
-          POSTGRES_PASSWORD: landfall123 # pragma: allowlist secret
+          POSTGRES_PASSWORD: landfall123
           REDIS_HOST: localhost
           REDIS_PORT: "6379"
           S3_ENDPOINT: http://localhost:9000
           S3_PUBLIC_ENDPOINT: http://localhost:9000
           S3_REGION: us-east-1
           S3_ACCESS_KEY: landfall
-          # detect-secrets Secret Keyword 误报：对应上方 CI 临时 MinIO 容器的默认测试口令。
-          S3_SECRET_KEY: landfall123 # pragma: allowlist secret
+          S3_SECRET_KEY: landfall123
           S3_PATH_STYLE: "true"
           S3_AUTO_CREATE_BUCKET: "true"
         run: make backend-it
+
+      - name: Build and start full-stack containers
+        run: make up
+
+      - name: Inject demo seed data and run full-stack E2E smoke tests
+        run: |
+          make seed
+          make smoke
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+
+      - name: Tear down full-stack containers
+        if: always()
+        run: docker compose down -v

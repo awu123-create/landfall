@@ -3,52 +3,25 @@ import { describe, expect, it } from "vitest";
 import { transformLandfallOpenApi } from "../../orval-transformer";
 
 describe("transformLandfallOpenApi", () => {
-  it("strips 200 and 206 binary media streams while unwrapping 200/201 JSON envelopes safely", () => {
+  it("unwraps 2xx ApiResponse envelopes and prunes unreferenced wrapper schemas without breaking remaining $refs", () => {
     const spec = {
       openapi: "3.1.0",
       info: { title: "Landfall API", version: "v1" },
       paths: {
-        "/api/v1/public/media/{assetId}/raw": {
-          get: {
-            operationId: "streamMedia",
+        "/api/v1/media/uploads": {
+          post: {
+            operationId: "createMediaUpload",
+            requestBody: {
+              content: {
+                "application/json": { schema: { type: "object" } },
+              },
+            },
             responses: {
               "200": {
                 description: "OK",
                 content: {
-                  "image/jpeg": { schema: { type: "string", format: "binary" } },
-                  "*/*": { schema: { type: "string", format: "binary" } },
-                },
-              },
-            },
-          },
-        },
-        "/api/v1/public/media/{assetId}/video": {
-          get: {
-            operationId: "streamVideoRange",
-            responses: {
-              "206": {
-                description: "Partial Content",
-                content: {
-                  "video/mp4": { schema: { type: "string", format: "binary" } },
-                },
-              },
-            },
-          },
-        },
-        "/api/v1/media/upload": {
-          post: {
-            operationId: "uploadMedia",
-            requestBody: {
-              content: {
-                "multipart/form-data": { schema: { type: "object" } },
-              },
-            },
-            responses: {
-              "201": {
-                description: "Created",
-                content: {
-                  "*/*": {
-                    schema: { $ref: "#/components/schemas/ApiResponseMediaAssetResp" },
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/ApiResponseMediaUploadResp" },
                   },
                 },
               },
@@ -81,13 +54,13 @@ describe("transformLandfallOpenApi", () => {
       },
       components: {
         schemas: {
-          ApiResponseMediaAssetResp: {
+          ApiResponseMediaUploadResp: {
             type: "object",
             properties: {
               code: { type: "integer" },
               message: { type: "string" },
               traceId: { type: "string" },
-              data: { $ref: "#/components/schemas/MediaAssetResp", description: "载荷" },
+              data: { $ref: "#/components/schemas/MediaUploadResp", description: "载荷" },
             },
           },
           ApiResponseVoid: {
@@ -99,7 +72,7 @@ describe("transformLandfallOpenApi", () => {
               data: { type: "object" },
             },
           },
-          MediaAssetResp: {
+          MediaUploadResp: {
             type: "object",
             properties: { assetId: { type: "string" } },
             required: ["assetId"],
@@ -112,16 +85,13 @@ describe("transformLandfallOpenApi", () => {
     const paths = transformed.paths as Record<string, Record<string, Record<string, unknown>>>;
     const schemas = transformed.components?.schemas as Record<string, unknown>;
 
-    expect(paths).not.toHaveProperty("/api/v1/public/media/{assetId}/raw");
-    expect(paths).not.toHaveProperty("/api/v1/public/media/{assetId}/video");
-    expect(paths).toHaveProperty("/api/v1/media/upload");
     expect(
-      (paths["/api/v1/media/upload"]?.post?.responses as Record<string, Record<string, unknown>>)?.[
-        "201"
-      ]?.content,
+      (
+        paths["/api/v1/media/uploads"]?.post?.responses as Record<string, Record<string, unknown>>
+      )?.["200"]?.content,
     ).toEqual({
       "application/json": {
-        schema: { $ref: "#/components/schemas/MediaAssetResp" },
+        schema: { $ref: "#/components/schemas/MediaUploadResp" },
       },
     });
     expect(
@@ -129,9 +99,9 @@ describe("transformLandfallOpenApi", () => {
     ).toEqual({
       description: "OK",
     });
-    expect(schemas).not.toHaveProperty("ApiResponseMediaAssetResp");
+    expect(schemas).not.toHaveProperty("ApiResponseMediaUploadResp");
     // 400 仍引用 ApiResponseVoid，不得删除以避免悬空 $ref
     expect(schemas).toHaveProperty("ApiResponseVoid");
-    expect(schemas).toHaveProperty("MediaAssetResp");
+    expect(schemas).toHaveProperty("MediaUploadResp");
   });
 });

@@ -10,37 +10,59 @@ else
 	PYTHON := python3
 endif
 
-.PHONY: help setup-hooks up down backend-run backend-fmt backend-style-check backend-test backend-verify backend-it openapi-export frontend-install frontend-api frontend-fmt frontend-style-check frontend-verify check-contract check-docs check-migrations check
+.PHONY: help setup-hooks up infra-up down reset seed smoke verify backend-run backend-fmt backend-style-check backend-test backend-verify backend-it openapi-export frontend-install frontend-api frontend-fmt frontend-style-check frontend-verify check-contract check
 
 help:
-	@echo "Landfall common commands:"
+	@echo "Landfall commands:"
 	@echo "  make setup-hooks          Install pre-commit git hooks"
-	@echo "  make up / down            Start or stop local PostgreSQL 16 + Redis 7 + MinIO"
-	@echo "  make backend-run          Start Spring Boot backend locally"
+	@echo "  make up                   Build and start full stack (PG + Redis + MinIO + backend + web-user + web-admin)"
+	@echo "  make infra-up             Start only PostgreSQL 16 + Redis 7 + MinIO for local IDE / integration tests"
+	@echo "  make down                 Stop Docker Compose services"
+	@echo "  make seed                 Inject deterministic demo data via real HTTP APIs + presigned uploads"
+	@echo "  make smoke                Run full-stack black-box E2E smoke verification"
+	@echo "  make verify               Bring up full stack, inject seed data, and run E2E smoke tests"
+	@echo "  make reset                Wipe volumes, rebuild full stack, and inject fresh demo seed data"
+	@echo "  make backend-run          Start Spring Boot backend on host"
 	@echo "  make backend-fmt          Apply Spotless Java formatting"
-	@echo "  make backend-style-check  Run Spotless check + Checkstyle in one JVM"
+	@echo "  make backend-style-check  Run Spotless check + Checkstyle"
 	@echo "  make backend-test         Run container-free unit, WebMvc & ArchUnit tests"
 	@echo "  make backend-verify       Full fast backend gate (unit test, package, spotless, checkstyle)"
-	@echo "  make backend-it           Run real PostgreSQL 16 + Redis 7 + MinIO integration tests (*IT)"
+	@echo "  make backend-it           Run real PostgreSQL 16 + Redis 7 + MinIO integration & stateful fuzz tests (*IT)"
 	@echo "  make openapi-export       Export canonical OpenAPI 3.1 contract without Docker"
 	@echo "  make frontend-install     Install frontend pnpm workspace dependencies"
 	@echo "  make frontend-api         Regenerate @landfall/shared Orval client from openapi.json"
 	@echo "  make frontend-fmt         Apply oxfmt formatting across frontend workspace"
 	@echo "  make frontend-style-check Run oxfmt check + oxlint across frontend workspace"
 	@echo "  make frontend-verify      Full frontend gate (oxfmt, oxlint, vue-tsc, vitest, vite build)"
-	@echo "  make check-contract       Export OpenAPI + regenerate client and fail on git drift"
-	@echo "  make check-docs           Verify Markdown links and doc path pointers"
-	@echo "  make check-migrations     Verify Flyway naming and block baseline migration edits"
-	@echo "  make check                Run check-docs + check-migrations + backend-verify + frontend-verify"
+	@echo "  make check-contract       Export OpenAPI + regenerate client and fail on working-tree or untracked drift"
+	@echo "  make check                Run backend-verify + check-contract + frontend-verify"
 
 setup-hooks:
 	pre-commit install --install-hooks
 
 up:
-	docker compose up -d --wait
+	docker compose up -d --build --wait
+
+infra-up:
+	docker compose up -d --wait postgres redis minio
 
 down:
 	docker compose down
+
+seed:
+	$(PYTHON) scripts/seed.py
+
+smoke:
+	$(PYTHON) tests/smoke/smoke.py
+
+verify: up
+	$(PYTHON) scripts/seed.py
+	$(PYTHON) tests/smoke/smoke.py
+
+reset:
+	docker compose down -v
+	docker compose up -d --build --wait
+	$(PYTHON) scripts/seed.py
 
 backend-run:
 	cd backend && $(MVNW) spring-boot:run
@@ -64,28 +86,25 @@ openapi-export:
 	cd backend && $(MVNW) -B test -Dtest=OpenApiContractExportTest -Dlandfall.openapi.output=../frontend/packages/shared/openapi.json
 
 frontend-install:
-	pnpm --dir frontend install
+	cd frontend && pnpm install
 
 frontend-api:
-	pnpm --dir frontend api:generate
+	cd frontend && pnpm api:generate
 
 frontend-fmt:
-	pnpm --dir frontend format
+	cd frontend && pnpm format
 
 frontend-style-check:
-	pnpm --dir frontend format:check && pnpm --dir frontend lint
+	cd frontend && pnpm format:check && pnpm lint
 
 frontend-verify:
-	pnpm --dir frontend verify
+	cd frontend && pnpm verify
 
 check-contract: openapi-export frontend-api
 	git diff --exit-code -- frontend/packages/shared/openapi.json frontend/packages/shared/src/api/generated
-	test -z "$$(git status --porcelain -- frontend/packages/shared/openapi.json frontend/packages/shared/src/api/generated)"
+	$(PYTHON) -c "import subprocess, sys; out = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '--', 'frontend/packages/shared/openapi.json', 'frontend/packages/shared/src/api/generated'], text=True).strip(); (print('Untracked generated contract files:\n' + out, file=sys.stderr), sys.exit(1)) if out else None"
 
-check-docs:
-	$(PYTHON) scripts/check-docs.py
-
-check-migrations:
-	$(PYTHON) scripts/check-migrations.py
-
-check: check-docs check-migrations backend-verify frontend-verify
+check:
+	$(MAKE) backend-verify
+	$(MAKE) check-contract
+	$(MAKE) frontend-verify

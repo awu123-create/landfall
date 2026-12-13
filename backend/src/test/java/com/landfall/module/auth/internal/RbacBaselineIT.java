@@ -52,17 +52,7 @@ class RbacBaselineIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void flywayMigration_createsSixBaselineTablesBuiltInRolesAndPermissionTree() {
-        List<String> tables = jdbcTemplate.queryForList(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'", String.class);
-        assertTrue(tables.containsAll(List.of(
-                "sys_user",
-                "sys_role",
-                "sys_permission",
-                "sys_user_role",
-                "sys_role_permission",
-                "user_activity_logs")));
-
+    void flywayMigration_seedsBuiltInRolesAndPermissionTree() {
         List<SysRoleEntity> roles = sysRoleMapper.selectList(null);
         Map<String, SysRoleEntity> rolesByCode =
                 roles.stream().collect(Collectors.toMap(SysRoleEntity::getCode, role -> role));

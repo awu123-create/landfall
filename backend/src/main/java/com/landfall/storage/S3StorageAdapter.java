@@ -45,7 +45,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
  *
  * <p>控制面（HEAD / Range / Delete）走 {@code endpoint}；浏览器预签名 URL 一律用 {@code publicEndpoint}
  * 计算 {@code Host} 签名，避免容器内网地址与浏览器可达地址不一致导致 SigV4 验签失败。
- * 所有出站调用遵循 CODING_STANDARDS：硬超时 + 单次尝试，重试归上层任务决定。
+ * 所有出站调用设置硬超时并禁用底层隐式重试，重试策略由上层任务决定。
  */
 @Component
 public class S3StorageAdapter implements StorageAdapter, AutoCloseable {

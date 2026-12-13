@@ -135,15 +135,15 @@ describe("CommentsPanel", () => {
   it("筛空或删空末页后自动回退到最后有效页", async () => {
     listCommentsMock
       .mockResolvedValueOnce(createPage([], { page: 3, total: 11 }))
-      .mockResolvedValueOnce(createPage([createComment()], { page: 2, total: 11 }));
+      .mockResolvedValueOnce(
+        createPage([createComment({ content: "第 2 页有效评论" })], { page: 2, total: 11 }),
+      );
 
-    const { router } = await renderPanel("/comments?page=3");
+    const { router, findByText } = await renderPanel("/comments?page=3");
 
     await waitFor(() => {
       expect(router.currentRoute.value.query.page).toBe("2");
     });
-    await waitFor(() => {
-      expect(listCommentsMock).toHaveBeenCalledTimes(2);
-    });
+    expect(await findByText("第 2 页有效评论")).toBeTruthy();
   });
 });

@@ -4,7 +4,7 @@ import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 
 /**
- * 发现流排序档位。契约见 {@code docs/standards/api-contract.md} 的「作品读接口」。
+ * 发现流排序档位。
  *
  * <p>{@link #RECOMMEND} 由包 7 的 {@code PostRecommendationRanker} 融合互动热度、时间衰减与用户近期标签偏好计算；
  * 游客、冷启动用户自动退化为纯互动热度 + 时间衰减，超出候选池深分页时退化为 {@link #LATEST}。

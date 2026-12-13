@@ -24,7 +24,7 @@ public record PaginationProperties(
         if (resolvedSize < 1) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "pageSize 必须大于等于 1");
         }
-        // 按 docs/standards/api-contract.md 分页契约，超过可配置 maxSize 时静默钳位至 maxSize。
+        // 超过可配置 maxSize 时静默钳位至 maxSize，并在 PageResult.pageSize 回传实际生效值。
         return new PageQuery(resolvedPage, Math.min(resolvedSize, maxSize));
     }
 }
