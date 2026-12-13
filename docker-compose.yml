@@ -1,11 +1,12 @@
+name: landfall
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-landfall}
       POSTGRES_USER: ${POSTGRES_USER:-landfall}
-      # detect-secrets Secret Keyword 误报：仅本地开发容器默认口令，可通过 .env 覆盖。
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-landfall123} # pragma: allowlist secret
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-landfall123}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -14,7 +15,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-landfall} -d ${POSTGRES_DB:-landfall}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
       start_period: 5s
 
   redis:
@@ -28,7 +29,7 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 12
       start_period: 3s
 
   minio:
@@ -36,8 +37,7 @@ services:
     user: "0:0"
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-landfall}
-      # detect-secrets Secret Keyword 误报：仅本地开发 MinIO 容器默认口令，可通过 .env 覆盖。
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-landfall123} # pragma: allowlist secret
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-landfall123}
       MINIO_API_CORS_ALLOW_ORIGIN: ${S3_CORS_ALLOW_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174}
     ports:
       - "${S3_PORT:-9000}:9000"
@@ -48,7 +48,81 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 12
+      start_period: 3s
+
+  backend:
+    build:
+      context: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: "8080"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-landfall}
+      POSTGRES_USER: ${POSTGRES_USER:-landfall}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-landfall123}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${S3_PORT:-9000}}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-landfall-media}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-landfall}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-landfall123}
+      S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
+      S3_AUTO_CREATE_BUCKET: ${S3_AUTO_CREATE_BUCKET:-true}
+      BOOTSTRAP_ADMIN_ENABLED: ${BOOTSTRAP_ADMIN_ENABLED:-true}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@landfall.local}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Admin123456}
+      BOOTSTRAP_ADMIN_NICKNAME: ${BOOTSTRAP_ADMIN_NICKNAME:-系统管理员}
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/public/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 15s
+
+  web-user:
+    build:
+      context: ./frontend
+      target: web-user
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_USER_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 3s
+
+  web-admin:
+    build:
+      context: ./frontend
+      target: web-admin
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_ADMIN_PORT:-5174}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
       start_period: 3s
 
 volumes:

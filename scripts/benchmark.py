@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Repeatable Release hot-path benchmark for Slice 3 (Issue #116).
+Repeatable Release hot-path benchmark for Landfall APIs.
 
 Uses only Python 3 standard library and restricts target URLs strictly to loopback
 (127.0.0.1 / localhost) so it cannot be pointed at external services.
