@@ -25,7 +25,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springdoc.core.configuration.SpringDocConfiguration;
 import org.springdoc.core.configuration.SpringDocSpecPropertiesConfiguration;
@@ -141,6 +143,73 @@ class OpenApiContractExportTest {
             String formatted = CANONICAL_MAPPER.writer(LF_PRETTY_PRINTER).writeValueAsString(canonicalTree) + "\n";
             Files.writeString(target, formatted, StandardCharsets.UTF_8);
         }
+    }
+
+    /** 全量结构不变量扫描：不写死易变路由总数，遍历 /paths 下每个路径与 HTTP 方法逐一校验。 */
+    @Test
+    void openApiContract_holdsStructuralInvariantsAcrossEveryPathAndMethod() throws Exception {
+        String rawJson = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        JsonNode parsed = CANONICAL_MAPPER.readTree(rawJson);
+
+        Set<String> seenOperationIds = new HashSet<>();
+        Set<String> httpMethods = Set.of("get", "put", "post", "delete", "patch", "options", "head");
+        parsed.at("/paths")
+                .fields()
+                .forEachRemaining(pathEntry -> assertPathInvariants(
+                        pathEntry.getKey(), pathEntry.getValue(), seenOperationIds, httpMethods, parsed));
+
+        // 分页 Schema 定长契约：所有 PageResult* 必须完整暴露五个分页字段。
+        parsed.at("/components/schemas").fields().forEachRemaining(schemaEntry -> {
+            if (!schemaEntry.getKey().startsWith("PageResult")) {
+                return;
+            }
+            Set<String> propertyNames = new HashSet<>();
+            schemaEntry.getValue().path("properties").fieldNames().forEachRemaining(propertyNames::add);
+            assertTrue(
+                    propertyNames.containsAll(List.of("items", "page", "pageSize", "total", "hasMore")),
+                    "分页 Schema " + schemaEntry.getKey() + " 缺少分页字段: " + propertyNames);
+        });
+    }
+
+    private static void assertPathInvariants(
+            String path, JsonNode pathItem, Set<String> seenOperationIds, Set<String> httpMethods, JsonNode root) {
+        assertTrue(path.startsWith("/api/v1/"), "路径必须挂在 /api/v1/ 前缀下: " + path);
+        for (String method : httpMethods) {
+            JsonNode operation = pathItem.get(method);
+            if (operation == null) {
+                continue;
+            }
+            String operationId = operation.path("operationId").asText("");
+            assertFalse(operationId.isBlank(), path + " " + method + " 缺少 operationId");
+            assertTrue(seenOperationIds.add(operationId), "operationId 全局唯一性被破坏: " + operationId);
+
+            JsonNode okResponse = operation.path("responses").path("200");
+            assertTrue(okResponse.isObject(), path + " " + method + " 必须声明 200 响应");
+            JsonNode content = okResponse.path("content");
+            assertTrue(content.isObject() && !content.isEmpty(), path + " " + method + " 的 200 响应缺少内容声明");
+            content.fields().forEachRemaining(mediaEntry -> {
+                String schemaRef =
+                        mediaEntry.getValue().path("schema").path("$ref").asText("");
+                assertTrue(
+                        schemaRef.startsWith("#/components/schemas/ApiResponse"),
+                        path + " " + method + " 的 200 响应必须 $ref ApiResponse 包装 Schema: " + schemaRef);
+                assertApiResponseEnvelope(root, schemaRef, path + " " + method);
+            });
+        }
+    }
+
+    private static void assertApiResponseEnvelope(JsonNode root, String schemaRef, String where) {
+        JsonNode schema = root.at(schemaRef.substring(1));
+        assertTrue(schema.isObject(), where + " 引用的响应 Schema 不存在: " + schemaRef);
+        Set<String> propertyNames = new HashSet<>();
+        schema.path("properties").fieldNames().forEachRemaining(propertyNames::add);
+        assertTrue(
+                propertyNames.containsAll(List.of("code", "message", "traceId")),
+                where + " 的 ApiResponse Schema 缺少统一信封字段: " + propertyNames);
     }
 
     private static void sortTagsByName(ObjectNode root) {

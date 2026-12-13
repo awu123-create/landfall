@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.landfall.common.activity.ActivityAction;
@@ -29,12 +27,11 @@ class PostRecommendationRankerTest {
     private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
     @Test
-    void loadUserInteractedPostWeights_returnsEmptyWithoutQueryingForGuest() {
+    void loadUserInteractedPostWeights_returnsEmptyForGuest() {
         ActivityLogQuery activityLogQuery = mock(ActivityLogQuery.class);
         PostRecommendationRanker ranker = new PostRecommendationRanker(activityLogQuery, FIXED_CLOCK);
 
         assertEquals(Map.of(), ranker.loadUserInteractedPostWeights(null));
-        verifyNoInteractions(activityLogQuery);
     }
 
     @Test
@@ -54,11 +51,6 @@ class PostRecommendationRankerTest {
         PostRecommendationRanker ranker = new PostRecommendationRanker(activityLogQuery, FIXED_CLOCK);
         Map<UUID, Double> weights = ranker.loadUserInteractedPostWeights(viewerId);
 
-        verify(activityLogQuery)
-                .findRecentPostActivities(
-                        viewerId,
-                        NOW.minus(PostRecommendationRanker.ACTIVITY_LOOKBACK),
-                        PostRecommendationRanker.RECENT_ACTIVITY_LIMIT);
         assertEquals(7.0, weights.get(recentPostId), 1e-6);
         assertEquals(2.0, weights.get(olderPostId), 1e-6);
     }

@@ -23,6 +23,48 @@ const TREE: PermissionTreeNodeResp[] = [
   ]),
 ];
 
+function createMulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function collectSubtreeIds(target: PermissionTreeNodeResp): string[] {
+  const ids = [target.permissionId];
+  for (const child of target.children ?? []) {
+    ids.push(...collectSubtreeIds(child));
+  }
+  return ids;
+}
+
+function buildRandomForest(rng: () => number, maxNodes: number): PermissionTreeNodeResp[] {
+  let nextId = 1;
+  function buildChildren(depth: number): PermissionTreeNodeResp[] {
+    if (depth >= 4 || nextId > maxNodes) {
+      return [];
+    }
+    const count = depth === 0 ? 1 + Math.floor(rng() * 3) : Math.floor(rng() * 4);
+    const items: PermissionTreeNodeResp[] = [];
+    for (let i = 0; i < count && nextId <= maxNodes; i += 1) {
+      const id = `perm-${String(nextId).padStart(3, "0")}`;
+      nextId += 1;
+      items.push({
+        permissionId: id,
+        code: `code:${id}`,
+        name: id,
+        sortOrder: i,
+        children: rng() < 0.65 ? buildChildren(depth + 1) : [],
+      });
+    }
+    return items;
+  }
+  return buildChildren(0);
+}
+
 describe("flattenPermissionTree", () => {
   it("按深度优先展开并记录祖先链", () => {
     const rows = flattenPermissionTree(TREE);
@@ -102,5 +144,62 @@ describe("permission selection state", () => {
 
   it("序列化结果按字典序稳定输出", () => {
     expect(serializePermissionIds(new Set(["b", "a", "c"]))).toEqual(["a", "b", "c"]);
+  });
+
+  it("在确定性随机多根树与随机勾选序列下始终满足祖先/子树级联与全选半选不变量", () => {
+    const rng = createMulberry32(0x5eed72ee);
+
+    for (let treeIdx = 0; treeIdx < 120; treeIdx += 1) {
+      const forest = buildRandomForest(rng, 24);
+      const rows = flattenPermissionTree(forest);
+      expect(rows.length).toBeGreaterThan(0);
+
+      let selected = new Set<string>();
+      for (let step = 0; step < 35; step += 1) {
+        const row = rows[Math.floor(rng() * rows.length)];
+        if (!row) {
+          continue;
+        }
+        const nextChecked = rng() < 0.55;
+        const updated = setPermissionChecked(selected, row, nextChecked);
+        const subtreeIds = collectSubtreeIds(row.node);
+
+        // 1. 幂等性：重复执行同一操作集合不变
+        expect(serializePermissionIds(setPermissionChecked(updated, row, nextChecked))).toEqual(
+          serializePermissionIds(updated),
+        );
+
+        if (nextChecked) {
+          // 2. 勾选任意节点后，其整棵子树与全部祖先均处于已选集合
+          for (const id of subtreeIds) {
+            expect(updated.has(id)).toBe(true);
+          }
+          for (const ancestorId of row.parentIds) {
+            expect(updated.has(ancestorId)).toBe(true);
+          }
+        } else {
+          // 3. 取消勾选任意节点后，其整棵子树均不在已选集合
+          for (const id of subtreeIds) {
+            expect(updated.has(id)).toBe(false);
+          }
+        }
+
+        // 4. 全树每个节点的 checked / indeterminate 判定与朴素定义严格等价且互斥
+        for (const candidate of rows) {
+          const candidateSubtree = collectSubtreeIds(candidate.node);
+          const allSelected = candidateSubtree.every((id) => updated.has(id));
+          const anySelected = candidateSubtree.some((id) => updated.has(id));
+
+          const checked = isPermissionChecked(updated, candidate.node);
+          const indeterminate = isPermissionIndeterminate(updated, candidate.node);
+
+          expect(checked).toBe(allSelected);
+          expect(indeterminate).toBe(!allSelected && anySelected);
+          expect(checked && indeterminate).toBe(false);
+        }
+
+        selected = updated;
+      }
+    }
   });
 });

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
     "@lucide/vue": "^1.84.0",
