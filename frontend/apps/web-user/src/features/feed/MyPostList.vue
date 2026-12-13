@@ -2,6 +2,7 @@
 import { Pencil, Trash2 } from "@lucide/vue";
 import { Button, Skeleton } from "@landfall/ui";
 import { computed } from "vue";
+import { RouterLink } from "vue-router";
 import type { MyPostItem, PostStatus, PostVisibility } from "./models";
 
 const props = withDefaults(
@@ -9,8 +10,17 @@ const props = withDefaults(
     posts: MyPostItem[];
     isLoading?: boolean;
     isError?: boolean;
+    hasMore?: boolean;
+    isFetchingMore?: boolean;
+    isLoadMoreError?: boolean;
   }>(),
-  { isLoading: false, isError: false },
+  {
+    isLoading: false,
+    isError: false,
+    hasMore: false,
+    isFetchingMore: false,
+    isLoadMoreError: false,
+  },
 );
 
 const emit = defineEmits<{
@@ -18,6 +28,7 @@ const emit = defineEmits<{
   retry: [];
   edit: [postId: string];
   delete: [postId: string];
+  loadMore: [];
 }>();
 
 const STATUS_LABEL: Record<PostStatus, string> = {
@@ -43,6 +54,12 @@ function statusClass(status: PostStatus): string {
 function formatDate(iso: string): string {
   return iso.slice(0, 10);
 }
+
+function loadMore(): void {
+  if (props.hasMore && !props.isFetchingMore) {
+    emit("loadMore");
+  }
+}
 </script>
 
 <template>
@@ -52,7 +69,7 @@ function formatDate(iso: string): string {
     </div>
 
     <div
-      v-else-if="isError"
+      v-else-if="isError && rows.length === 0"
       class="flex flex-col items-center gap-3 rounded-card bg-card py-16 shadow-card"
       data-testid="my-posts-error"
       role="alert"
@@ -63,12 +80,14 @@ function formatDate(iso: string): string {
 
     <div
       v-else-if="rows.length === 0"
-      class="flex flex-col items-center gap-2 rounded-card bg-card py-16 shadow-card"
+      class="flex flex-col items-center gap-3 rounded-card bg-card py-16 shadow-card"
       data-testid="my-posts-empty"
       role="status"
     >
       <p class="text-sm font-medium text-foreground">你还没有发布作品</p>
-      <p class="text-xs text-muted-foreground">发布入口待接入（包 2）</p>
+      <Button as-child type="button" variant="outline">
+        <RouterLink to="/publish">去发布作品</RouterLink>
+      </Button>
     </div>
 
     <ul v-else class="flex flex-col gap-2" data-testid="my-posts-list">
@@ -131,5 +150,21 @@ function formatDate(iso: string): string {
         </div>
       </li>
     </ul>
+
+    <div v-if="rows.length > 0" class="flex justify-center py-6 text-xs text-muted-foreground">
+      <span v-if="isFetchingMore">加载中…</span>
+      <div
+        v-else-if="isLoadMoreError && hasMore"
+        class="flex flex-col items-center gap-2"
+        role="alert"
+      >
+        <p>加载更多失败</p>
+        <Button type="button" variant="outline" size="sm" @click="loadMore">重试加载更多</Button>
+      </div>
+      <Button v-else-if="hasMore" type="button" variant="outline" size="sm" @click="loadMore">
+        加载更多
+      </Button>
+      <span v-else>没有更多了</span>
+    </div>
   </div>
 </template>

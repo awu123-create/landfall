@@ -2,15 +2,27 @@
 import { Button } from "@landfall/ui";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
-import { WaterfallGrid, useFollowingFeedQuery } from "@/features/feed";
+import {
+  WaterfallGrid,
+  flattenPostPages,
+  useFollowingFeedQuery,
+  useOpenAuthorProfile,
+} from "@/features/feed";
 import { AppShell } from "@/layouts";
 import { useAuthSessionStore } from "@/stores/auth-session";
 
 const router = useRouter();
 const authSession = useAuthSessionStore();
+const openAuthorProfile = useOpenAuthorProfile();
 const isLoggedIn = computed(() => Boolean(authSession.token));
 const feedQuery = useFollowingFeedQuery();
-const posts = computed(() => feedQuery.data.value ?? []);
+const posts = computed(() => flattenPostPages(feedQuery.data.value?.pages ?? []));
+
+function loadMore(): void {
+  if (feedQuery.hasNextPage.value && !feedQuery.isFetchingNextPage.value) {
+    void feedQuery.fetchNextPage();
+  }
+}
 
 function openPost(postId: string): void {
   void router.push({ name: "post-detail", params: { postId } });
@@ -41,9 +53,14 @@ function openLogin(): void {
         v-else
         :posts="posts"
         :is-loading="feedQuery.isPending.value"
-        :is-error="feedQuery.isError.value"
+        :is-error="feedQuery.isError.value && posts.length === 0"
+        :has-more="feedQuery.hasNextPage.value"
+        :is-fetching-more="feedQuery.isFetchingNextPage.value"
+        :is-load-more-error="feedQuery.isFetchNextPageError.value"
         empty-title="还没有关注任何人，去发现页逛逛吧"
         @select="openPost"
+        @author="openAuthorProfile"
+        @load-more="loadMore"
         @retry="feedQuery.refetch()"
       />
     </div>

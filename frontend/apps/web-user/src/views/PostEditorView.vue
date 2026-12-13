@@ -5,8 +5,11 @@ import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { PostEditorForm, useEditDraftQuery } from "@/features/post-editor";
 import { AppShell } from "@/layouts";
+import { useAuthSessionStore } from "@/stores/auth-session";
 
 const route = useRoute();
+const authSession = useAuthSessionStore();
+const isLoggedIn = computed(() => Boolean(authSession.token));
 const router = useRouter();
 const postId = computed(() => String(route.params.postId ?? ""));
 const draftQuery = useEditDraftQuery(postId);
@@ -22,7 +25,20 @@ const isForbidden = computed(() => {
     <div class="mx-auto max-w-2xl px-3 py-4 lg:px-6 lg:py-6">
       <h1 class="mb-4 text-base font-semibold text-foreground">编辑作品</h1>
 
-      <div v-if="draftQuery.isPending.value" class="space-y-3 rounded-card bg-card p-5 shadow-card">
+      <div
+        v-if="!isLoggedIn"
+        class="flex flex-col items-center gap-3 rounded-card bg-card py-16 text-center shadow-card"
+      >
+        <p class="text-sm text-muted-foreground">登录后才能编辑作品</p>
+        <Button type="button" @click="authSession.openAuthDialog('login', '登录后即可编辑作品')">
+          登录 / 注册
+        </Button>
+      </div>
+
+      <div
+        v-else-if="draftQuery.isPending.value"
+        class="space-y-3 rounded-card bg-card p-5 shadow-card"
+      >
         <Skeleton class="h-24 w-full" />
         <Skeleton class="h-10 w-full" />
         <Skeleton class="h-32 w-full" />

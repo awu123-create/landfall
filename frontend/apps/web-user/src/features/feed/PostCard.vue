@@ -44,6 +44,7 @@ function formatCount(value: number): string {
     <button
       type="button"
       class="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      :aria-label="`查看${post.contentType === 'VIDEO' ? '视频' : ''}作品：${post.title}`"
       @click="emit('select', post.postId)"
     >
       <div v-if="hasCover" class="relative w-full overflow-hidden bg-muted" :style="coverStyle">

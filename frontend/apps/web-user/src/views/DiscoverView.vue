@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   WaterfallGrid,
+  flattenPostPages,
   useDiscoverQuery,
   useOpenAuthorProfile,
   type PostCardItem,
@@ -29,9 +30,7 @@ const sort = computed<PostSortKey>(() => {
 
 const feedQuery = useDiscoverQuery(sort);
 /** 多页结果摊平成一张列表，交给瀑布流做触底加载。 */
-const posts = computed<PostCardItem[]>(
-  () => feedQuery.data.value?.pages.flatMap((page) => page.items) ?? [],
-);
+const posts = computed<PostCardItem[]>(() => flattenPostPages(feedQuery.data.value?.pages ?? []));
 const hasMore = computed(() => Boolean(feedQuery.hasNextPage.value));
 
 function loadMore(): void {
@@ -81,6 +80,7 @@ function openPost(postId: string): void {
         :is-error="feedQuery.isError.value"
         :has-more="hasMore"
         :is-fetching-more="feedQuery.isFetchingNextPage.value"
+        :is-load-more-error="feedQuery.isFetchNextPageError.value"
         empty-title="还没有作品"
         @select="openPost"
         @author="openAuthorProfile"

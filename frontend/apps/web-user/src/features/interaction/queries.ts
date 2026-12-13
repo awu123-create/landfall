@@ -19,9 +19,16 @@ import {
   type PostInteractionStateResp,
   type PostRatingStateResp,
 } from "@landfall/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { feedKeys, isMockFeedEnabled } from "@/features/feed";
+import { useAuthSessionStore } from "@/stores/auth-session";
 import {
   mockComments,
   mockCreateComment,
@@ -44,7 +51,8 @@ export const interactionKeys = {
   replies: (postId: string, rootId: string) =>
     [...interactionKeys.comments(postId), "replies", rootId] as const,
   batch: (postIds: string) => [...interactionKeys.all, "batch", postIds] as const,
-  collections: (page: number) => [...interactionKeys.all, "collections", page] as const,
+  collectionsAll: () => [...interactionKeys.all, "collections"] as const,
+  collections: () => [...interactionKeys.collectionsAll(), "infinite"] as const,
 };
 
 /** 作品互动状态：公开读接口，游客同样可读（liked / collected 恒为 false）。 */
@@ -88,10 +96,13 @@ export function useInteractionMutation(
           return uncollectPost(id);
       }
     },
-    onSuccess: (state) => {
+    onSuccess: (state, action) => {
       queryClient.setQueryData(interactionKeys.state(toValue(postId)), state);
       if (!isMockFeedEnabled()) {
         void queryClient.invalidateQueries({ queryKey: feedKeys.detail(toValue(postId)) });
+      }
+      if (action === "collect" || action === "uncollect") {
+        void queryClient.invalidateQueries({ queryKey: interactionKeys.collectionsAll() });
       }
     },
   });
@@ -126,39 +137,47 @@ export function useRateMutation(postId: MaybeRefOrGetter<string>) {
   });
 }
 
-/** 一级评论分页（含前两条回复预览）。 */
-export function useCommentsQuery(postId: MaybeRefOrGetter<string>, page: MaybeRefOrGetter<number>) {
-  return useQuery({
-    queryKey: computed(
-      () => [...interactionKeys.rootComments(toValue(postId)), toValue(page)] as const,
-    ),
-    queryFn: (): Promise<PageResultCommentItemResp> => {
+/** 一级评论无限分页（含前两条回复预览）。 */
+export function useCommentsQuery(postId: MaybeRefOrGetter<string>) {
+  return useInfiniteQuery({
+    queryKey: computed(() => interactionKeys.rootComments(toValue(postId))),
+    initialPageParam: 1,
+    queryFn: ({ pageParam }): Promise<PageResultCommentItemResp> => {
       const id = toValue(postId);
-      const current = { page: toValue(page) };
       if (isMockFeedEnabled()) {
-        return Promise.resolve(mockComments(id, current));
+        return Promise.resolve(mockComments(id, { page: pageParam }));
       }
-      return listComments(id, current) as unknown as Promise<PageResultCommentItemResp>;
+      return listComments(id, {
+        page: pageParam,
+        pageSize: 20,
+      }) as unknown as Promise<PageResultCommentItemResp>;
     },
+    getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length + 1 : undefined),
+    enabled: computed(() => Boolean(toValue(postId))),
   });
 }
 
-/** 展开某个一级评论下的回复。 */
+/** 展开某个一级评论下的回复；未展开时 rootId 为空，严禁发请求。 */
 export function useRepliesQuery(
   postId: MaybeRefOrGetter<string>,
   rootId: MaybeRefOrGetter<string>,
 ) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: computed(() => interactionKeys.replies(toValue(postId), toValue(rootId))),
-    queryFn: (): Promise<PageResultCommentItemResp> => {
+    initialPageParam: 1,
+    queryFn: ({ pageParam }): Promise<PageResultCommentItemResp> => {
       const id = toValue(postId);
       if (isMockFeedEnabled()) {
-        return Promise.resolve(mockComments(id, { rootId: toValue(rootId) }));
+        return Promise.resolve(mockComments(id, { rootId: toValue(rootId), page: pageParam }));
       }
       return listComments(id, {
         rootId: toValue(rootId),
+        page: pageParam,
+        pageSize: 20,
       }) as unknown as Promise<PageResultCommentItemResp>;
     },
+    getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length + 1 : undefined),
+    enabled: computed(() => Boolean(toValue(postId)) && Boolean(toValue(rootId))),
   });
 }
 
@@ -220,22 +239,60 @@ export function useInteractionStatesQuery(postIds: MaybeRefOrGetter<string[]>) {
   });
 }
 
-/** 「我的收藏」作品分页（仅本人）。 */
-export function useMyCollectionsQuery(page: MaybeRefOrGetter<number>) {
-  return useQuery({
-    queryKey: computed(() => interactionKeys.collections(toValue(page))),
-    queryFn: (): Promise<PageResultMyCollectedPostRow> => {
-      const current = toValue(page);
+/** 「我的收藏」无限分页（仅本人）。 */
+export function useMyCollectionsQuery() {
+  const authSession = useAuthSessionStore();
+
+  return useInfiniteQuery({
+    queryKey: interactionKeys.collections(),
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }): Promise<PageResultMyCollectedPostRow> => {
       if (isMockFeedEnabled()) {
         return Promise.resolve({
           items: [],
-          page: current,
+          page: pageParam,
           pageSize: 20,
           total: 0,
           hasMore: false,
         });
       }
-      return myCollections({ page: current });
+      return myCollections({ page: pageParam, pageSize: 20 }, { signal });
+    },
+    getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length + 1 : undefined),
+    enabled: computed(() => Boolean(authSession.token)),
+    meta: { requiresAuth: true },
+  });
+}
+
+/** 收藏页取消后就地摘除，避免 OFFSET 后续页条目前移造成漏看。 */
+export function useCollectionRemovalMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (postId: string): Promise<PostInteractionStateResp> => {
+      if (isMockFeedEnabled()) {
+        return Promise.resolve(toggleMockInteraction(postId, "uncollect"));
+      }
+      return uncollectPost(postId);
+    },
+    onSuccess: (state, postId) => {
+      queryClient.setQueryData(interactionKeys.state(postId), state);
+      queryClient.setQueryData<InfiniteData<PageResultMyCollectedPostRow>>(
+        interactionKeys.collections(),
+        (current) => {
+          if (!current) return current;
+          return {
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              items: page.items.filter((item) => item.postId !== postId),
+              total: Math.max(0, page.total - 1),
+            })),
+          };
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: interactionKeys.state(postId) });
+      void queryClient.invalidateQueries({ queryKey: feedKeys.detail(postId) });
     },
   });
 }

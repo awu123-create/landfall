@@ -3,7 +3,12 @@ import { isApiError } from "@landfall/shared";
 import { Button, Skeleton } from "@landfall/ui";
 import { computed, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
-import { useAuthorPostsQuery, WaterfallGrid } from "@/features/feed";
+import {
+  flattenPostPages,
+  useAuthorPostsQuery,
+  useOpenAuthorProfile,
+  WaterfallGrid,
+} from "@/features/feed";
 import { useProfileQuery } from "./queries";
 import ProfileCard from "./ProfileCard.vue";
 import ProfileEditDialog from "./ProfileEditDialog.vue";
@@ -12,12 +17,19 @@ const props = defineProps<{ userId: string }>();
 const emit = defineEmits<{ openFollowers: []; openFollowing: [] }>();
 
 const router = useRouter();
+const openAuthorProfile = useOpenAuthorProfile();
 const profileQuery = useProfileQuery(() => props.userId);
 const worksQuery = useAuthorPostsQuery(() => props.userId);
 
 const profile = computed(() => profileQuery.data.value ?? null);
 const isEditOpen = ref(false);
-const works = computed(() => worksQuery.data.value ?? []);
+const works = computed(() => flattenPostPages(worksQuery.data.value?.pages ?? []));
+
+function loadMoreWorks(): void {
+  if (worksQuery.hasNextPage.value && !worksQuery.isFetchingNextPage.value) {
+    void worksQuery.fetchNextPage();
+  }
+}
 
 const errorMessage = computed(() => {
   const error = profileQuery.error.value;
@@ -85,9 +97,14 @@ function openPost(postId: string): void {
         <WaterfallGrid
           :posts="works"
           :is-loading="worksQuery.isPending.value"
-          :is-error="worksQuery.isError.value"
+          :is-error="worksQuery.isError.value && works.length === 0"
+          :has-more="worksQuery.hasNextPage.value"
+          :is-fetching-more="worksQuery.isFetchingNextPage.value"
+          :is-load-more-error="worksQuery.isFetchNextPageError.value"
           empty-title="还没有作品"
           @select="openPost"
+          @author="openAuthorProfile"
+          @load-more="loadMoreWorks"
           @retry="worksQuery.refetch()"
         />
       </section>

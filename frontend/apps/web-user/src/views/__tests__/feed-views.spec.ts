@@ -4,12 +4,14 @@ import { createPinia } from "pinia";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import DiscoverView from "../DiscoverView.vue";
+import FollowingView from "../FollowingView.vue";
 import MyPostsView from "../MyPostsView.vue";
 import PostDetailView from "../PostDetailView.vue";
+import PostEditorView from "../PostEditorView.vue";
 import SearchView from "../SearchView.vue";
 
-// 导航壳里的登录菜单会打真实请求，页面测试只关心内容区，这里替换掉。
 vi.mock("@/features/auth", () => ({
   useCurrentUserQuery: () => ({ data: { value: null } }),
   AuthAccountMenu: defineComponent({ name: "AuthAccountMenu", template: "<div />" }),
@@ -22,10 +24,11 @@ vi.mock("@/features/social", () => ({
   }),
 }));
 
-// 页面已切到真实接口，测试用桩替换生成的请求函数，避免 happy-dom 发包。
 const {
   listFeedMock,
+  listFollowingFeedMock,
   getDetailMock,
+  getEditDraftMock,
   searchMock,
   listMineMock,
   interactionStateMock,
@@ -33,10 +36,11 @@ const {
   listCommentsMock,
 } = vi.hoisted(() => ({
   listFeedMock: vi.fn(),
+  listFollowingFeedMock: vi.fn(),
   getDetailMock: vi.fn(),
+  getEditDraftMock: vi.fn(),
   searchMock: vi.fn(),
   listMineMock: vi.fn(),
-  // 详情页内嵌包 4 的互动区（点赞收藏 / 评分 / 评论）会读接口，这里一并打桩避免真实发包。
   interactionStateMock: vi.fn(),
   ratingStateMock: vi.fn(),
   listCommentsMock: vi.fn(),
@@ -47,7 +51,9 @@ vi.mock("@landfall/shared", async (importOriginal) => {
   return {
     ...actual,
     listFeed: listFeedMock,
+    listFollowingFeed: listFollowingFeedMock,
     getDetail: getDetailMock,
+    getEditDraft: getEditDraftMock,
     search: searchMock,
     listMine: listMineMock,
     interactionState: interactionStateMock,
@@ -57,16 +63,14 @@ vi.mock("@landfall/shared", async (importOriginal) => {
 });
 
 beforeAll(() => {
-  if (typeof globalThis.IntersectionObserver === "undefined") {
-    globalThis.IntersectionObserver = class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-      takeRecords(): [] {
-        return [];
-      }
-    } as unknown as typeof IntersectionObserver;
-  }
+  globalThis.IntersectionObserver = class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+    takeRecords(): [] {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
 });
 
 function apiSummary(index: number) {
@@ -82,18 +86,18 @@ function apiSummary(index: number) {
   };
 }
 
-function apiPage(count: number) {
+function apiPage(count: number, hasMore = false, page = 1) {
   return {
     items: Array.from({ length: count }, (_, index) => apiSummary(index)),
-    page: 1,
+    page,
     pageSize: 24,
     total: count,
-    hasMore: false,
+    hasMore,
   };
 }
 
 beforeEach(() => {
-  // 页面测试走真接口分支（用桩替换请求函数），关掉演示数据开关。
+  window.localStorage.clear();
   vi.stubEnv("VITE_USE_MOCK_FEED", "false");
   interactionStateMock.mockResolvedValue({
     liked: false,
@@ -110,6 +114,7 @@ beforeEach(() => {
     hasMore: false,
   });
   listFeedMock.mockResolvedValue(apiPage(10));
+  listFollowingFeedMock.mockResolvedValue(apiPage(0));
   searchMock.mockResolvedValue(apiPage(1));
   getDetailMock.mockResolvedValue({
     ...apiSummary(0),
@@ -135,48 +140,58 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
+  window.localStorage.clear();
 });
 
-async function renderPage(path: string, component: unknown) {
+async function renderPage(
+  path: string,
+  component: unknown,
+  options: { authenticated?: boolean; from?: string } = {},
+) {
+  if (options.authenticated) {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-page-test");
+  }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: "/", name: "discover", component: DiscoverView },
+      { path: "/following", name: "following", component: FollowingView },
       { path: "/posts/:postId", name: "post-detail", component: PostDetailView },
+      { path: "/posts/:postId/edit", name: "post-edit", component: PostEditorView },
       { path: "/my-posts", name: "my-posts", component: MyPostsView },
       { path: "/search", name: "search", component: SearchView },
+      { path: "/collections", name: "collections", component: { template: "<div />" } },
+      { path: "/publish", name: "publish", component: { template: "<div />" } },
+      { path: "/me", name: "me", component: { template: "<div />" } },
+      { path: "/u/:userId", name: "profile", component: { template: "<div />" } },
     ],
   });
+  if (options.from) await router.push(options.from);
   await router.push(path);
   await router.isReady();
 
+  const pinia = createPinia();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const utils = render(component as never, {
-    global: { plugins: [createPinia(), router, [VueQueryPlugin, { queryClient }] as never] },
+    global: { plugins: [pinia, router, [VueQueryPlugin, { queryClient }] as never] },
   });
-  return { ...utils, router };
+  return { ...utils, router, pinia, queryClient };
 }
 
 describe("DiscoverView", () => {
   it("加载完成后渲染瀑布流卡片", async () => {
     const { findAllByTestId } = await renderPage("/", DiscoverView);
 
-    await waitFor(async () => {
-      expect(await findAllByTestId("post-card")).toHaveLength(10);
-    });
+    await waitFor(async () => expect(await findAllByTestId("post-card")).toHaveLength(10));
   });
 
   it("点击卡片跳转到作品详情路由", async () => {
-    const { findAllByTestId, router } = await renderPage("/", DiscoverView);
-    const cards = await findAllByTestId("post-card");
-    const firstCard = cards.at(0);
-    if (!firstCard) throw new Error("发现页没有渲染出卡片");
+    const { findByRole, router } = await renderPage("/", DiscoverView);
 
-    await fireEvent.click(firstCard.querySelector("button") as HTMLElement);
+    await fireEvent.click(await findByRole("button", { name: "查看作品：作品 0" }));
 
-    await waitFor(() => {
-      expect(router.currentRoute.value.name).toBe("post-detail");
-    });
+    await waitFor(() => expect(router.currentRoute.value.name).toBe("post-detail"));
   });
 });
 
@@ -198,15 +213,57 @@ describe("PostDetailView", () => {
 
     expect(await findByTestId("post-not-found")).toBeTruthy();
   });
+
+  it("有站内历史时返回来源路由", async () => {
+    const { findByRole, router } = await renderPage("/posts/p-0", PostDetailView, { from: "/" });
+
+    await fireEvent.click(await findByRole("button", { name: "返回" }));
+
+    await waitFor(() => expect(router.currentRoute.value.name).toBe("discover"));
+  });
+
+  it("外链直开没有站内历史时回退发现页", async () => {
+    const { findByRole, router } = await renderPage("/posts/p-0", PostDetailView);
+
+    await fireEvent.click(await findByRole("button", { name: "返回" }));
+
+    await waitFor(() => expect(router.currentRoute.value.name).toBe("discover"));
+  });
 });
 
-describe("MyPostsView", () => {
-  it("按列表展示我的作品，并标出下架与可见范围", async () => {
-    const { findByTestId, findAllByText } = await renderPage("/my-posts", MyPostsView);
+describe("restricted feed views", () => {
+  it("登录后按列表展示我的作品，并标出下架与可见范围", async () => {
+    const { findByTestId, findAllByText } = await renderPage("/my-posts", MyPostsView, {
+      authenticated: true,
+    });
 
     expect(await findByTestId("my-posts-list")).toBeTruthy();
     expect((await findAllByText("已下架")).length).toBeGreaterThan(0);
     expect((await findAllByText("仅自己可见")).length).toBeGreaterThan(0);
+  });
+
+  it("游客访问关注页不发请求、不弹登录框", async () => {
+    const { findByRole, pinia } = await renderPage("/following", FollowingView);
+
+    expect(await findByRole("button", { name: "登录 / 注册" })).toBeTruthy();
+    expect(listFollowingFeedMock).not.toHaveBeenCalled();
+    expect(useAuthSessionStore(pinia).isAuthDialogOpen).toBe(false);
+  });
+
+  it("游客访问我的作品不发请求、不弹登录框", async () => {
+    const { findByRole, pinia } = await renderPage("/my-posts", MyPostsView);
+
+    expect(await findByRole("button", { name: "登录 / 注册" })).toBeTruthy();
+    expect(listMineMock).not.toHaveBeenCalled();
+    expect(useAuthSessionStore(pinia).isAuthDialogOpen).toBe(false);
+  });
+
+  it("游客访问编辑页不读取草稿、不弹登录框", async () => {
+    const { findByRole, pinia } = await renderPage("/posts/p-0/edit", PostEditorView);
+
+    expect(await findByRole("button", { name: "登录 / 注册" })).toBeTruthy();
+    expect(getEditDraftMock).not.toHaveBeenCalled();
+    expect(useAuthSessionStore(pinia).isAuthDialogOpen).toBe(false);
   });
 });
 
@@ -215,13 +272,67 @@ describe("SearchView", () => {
     const { findByTestId } = await renderPage("/search", SearchView);
 
     expect(await findByTestId("search-hint")).toBeTruthy();
+    expect(searchMock).not.toHaveBeenCalled();
+  });
+
+  it("空条件页输入关键词提交后响应式发起检索", async () => {
+    const { getByLabelText, getByRole, findAllByTestId } = await renderPage("/search", SearchView);
+
+    await fireEvent.update(getByLabelText("搜索关键词"), "  海景  ");
+    await fireEvent.click(getByRole("button", { name: "搜索" }));
+
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenCalledWith(
+        expect.objectContaining({ keyword: "海景", page: 1 }),
+      ),
+    );
+    expect(await findAllByTestId("post-card")).toHaveLength(1);
   });
 
   it("带关键词时渲染匹配的作品卡片", async () => {
     const { findAllByTestId } = await renderPage("/search?keyword=海景", SearchView);
 
-    await waitFor(async () => {
-      expect((await findAllByTestId("post-card")).length).toBeGreaterThan(0);
+    await waitFor(async () =>
+      expect((await findAllByTestId("post-card")).length).toBeGreaterThan(0),
+    );
+  });
+
+  it("日期倒挂展示拦截提示且不发请求", async () => {
+    const { findByRole, getByLabelText } = await renderPage(
+      "/search?from=2026-12-03&to=2026-12-01",
+      SearchView,
+    );
+
+    expect((await findByRole("alert")).textContent).toContain("起始日期不能晚于结束日期");
+    expect(getByLabelText("发布日起点").getAttribute("max")).toBe("2026-12-01");
+    expect(getByLabelText("发布日终点").getAttribute("min")).toBe("2026-12-03");
+    expect(searchMock).not.toHaveBeenCalled();
+  });
+
+  it("加载第二页并对跨页重复 postId 保序去重", async () => {
+    searchMock.mockImplementation(({ page }: { page: number }) => {
+      if (page === 1) {
+        return Promise.resolve({ ...apiPage(1, true, 1), total: 2 });
+      }
+      return Promise.resolve({
+        items: [apiSummary(0), apiSummary(1)],
+        page: 2,
+        pageSize: 24,
+        total: 2,
+        hasMore: false,
+      });
     });
+    const { findByRole, getAllByTestId, getByText } = await renderPage(
+      "/search?keyword=海景",
+      SearchView,
+    );
+
+    await fireEvent.click(await findByRole("button", { name: "加载更多" }));
+
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })),
+    );
+    await waitFor(() => expect(getAllByTestId("post-card")).toHaveLength(2));
+    expect(getByText("作品 1")).toBeTruthy();
   });
 });
