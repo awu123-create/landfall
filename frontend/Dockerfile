@@ -16,14 +16,16 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 
 COPY packages packages
 COPY apps apps
-RUN pnpm build
+RUN pnpm typecheck && pnpm build
 
 FROM nginx:1.27-alpine AS web-user
+RUN rm -rf /usr/share/nginx/html/*
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /workspace/frontend/apps/web-user/dist /usr/share/nginx/html
 EXPOSE 80
 
 FROM nginx:1.27-alpine AS web-admin
+RUN rm -rf /usr/share/nginx/html/*
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /workspace/frontend/apps/web-admin/dist /usr/share/nginx/html
 EXPOSE 80

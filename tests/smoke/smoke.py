@@ -15,6 +15,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -218,35 +219,110 @@ class SmokeRunner:
             base_clean = base.rstrip("/")
             status_root, headers_root, body_root = self.request_raw("GET", f"{base_clean}/")
             ct_root = headers_root.get("content-type", "")
+            cc_root = headers_root.get("cache-control", "")
             self.check(
-                f"{label}首页 HTML",
-                status_root == 200 and "text/html" in ct_root and b"<div id=\"app\">" in body_root,
+                f"{label}首页 HTML 与缓存头",
+                status_root == 200
+                and "text/html" in ct_root
+                and b"<div id=\"app\">" in body_root
+                and cc_root == "no-cache"
+                and self._has_security_headers(headers_root),
                 f"GET {base_clean}/",
-                "200 + text/html + #app 挂载点",
-                f"{status_root} + {ct_root}",
+                "200 + text/html + #app + Cache-Control=no-cache + 安全响应头",
+                f"{status_root} + ct={ct_root} + cc={cc_root} + sec={self._format_security_headers(headers_root)}",
             )
 
             status_spa, headers_spa, _ = self.request_raw("GET", f"{base_clean}{deep_path}")
             ct_spa = headers_spa.get("content-type", "")
+            cc_spa = headers_spa.get("cache-control", "")
             self.check(
-                f"{label} SPA 深链接回退",
-                status_spa == 200 and "text/html" in ct_spa,
+                f"{label} SPA 深链接回退与缓存头",
+                status_spa == 200
+                and "text/html" in ct_spa
+                and cc_spa == "no-cache"
+                and self._has_security_headers(headers_spa),
                 f"GET {base_clean}{deep_path}",
-                "200 + text/html",
-                f"{status_spa} + {ct_spa}",
+                "200 + text/html + Cache-Control=no-cache + 安全响应头",
+                f"{status_spa} + ct={ct_spa} + cc={cc_spa}",
             )
 
-            status_api, _, payload_api = self.request_json(
+            asset_match = re.search(rb'src="(/assets/[^"]+\.js)"', body_root)
+            asset_path = asset_match.group(1).decode("ascii") if asset_match else ""
+            if asset_path:
+                status_asset, headers_asset, body_asset = self.request_raw(
+                    "GET",
+                    f"{base_clean}{asset_path}",
+                    headers={"Accept-Encoding": "gzip"},
+                )
+                ct_asset = headers_asset.get("content-type", "")
+                cc_asset = headers_asset.get("cache-control", "")
+                ce_asset = headers_asset.get("content-encoding", "")
+                self.check(
+                    f"{label}带 hash 静态资源长缓存与 gzip",
+                    status_asset == 200
+                    and "javascript" in ct_asset
+                    and cc_asset == "public, max-age=31536000, immutable"
+                    and ce_asset == "gzip"
+                    and body_asset[:2] == b"\x1f\x8b"
+                    and self._has_security_headers(headers_asset),
+                    f"GET {base_clean}{asset_path} (Accept-Encoding: gzip)",
+                    "200 + javascript + immutable 长缓存 + gzip + 安全响应头",
+                    f"{status_asset} + ct={ct_asset} + cc={cc_asset} + ce={ce_asset} + sec={self._format_security_headers(headers_asset)}",
+                )
+            else:
+                self.check(
+                    f"{label}带 hash 静态资源长缓存与 gzip",
+                    False,
+                    f"{base_clean}/ 首页未匹配到 /assets/*.js 入口脚本",
+                    "匹配到 /assets/*.js",
+                    "未找到",
+                )
+
+            status_missing, headers_missing, _ = self.request_raw(
+                "GET", f"{base_clean}/assets/__nonexistent_chunk__.js"
+            )
+            cc_missing = headers_missing.get("cache-control", "")
+            self.check(
+                f"{label}缺失静态资源返回 404 不回退 HTML",
+                status_missing == 404 and "immutable" not in cc_missing,
+                f"GET {base_clean}/assets/__nonexistent_chunk__.js",
+                "404 + 无 immutable 缓存头",
+                f"{status_missing} + cc={cc_missing}",
+            )
+
+            status_api, headers_api, payload_api = self.request_json(
                 "GET", "/api/v1/public/health", base_url=base_clean
             )
+            headers_api_lower = {k.lower(): v for k, v in headers_api.items()}
             data_api = (payload_api.get("data") or {}) if isinstance(payload_api, dict) else {}
             self.check(
                 f"{label} /api 反代健康检查",
-                status_api == 200 and isinstance(payload_api, dict) and payload_api.get("code") == 0 and data_api.get("status") == "UP",
+                status_api == 200
+                and isinstance(payload_api, dict)
+                and payload_api.get("code") == 0
+                and data_api.get("status") == "UP"
+                and not headers_api_lower.get("cache-control")
+                and self._has_security_headers(headers_api_lower),
                 f"GET {base_clean}/api/v1/public/health",
-                "200 + code 0 + status=UP",
-                f"{status_api} + {payload_api}",
+                "200 + code 0 + status=UP + 安全响应头 + 不注入额外缓存头",
+                f"{status_api} + {payload_api} + cc={headers_api_lower.get('cache-control', '')} + sec={self._format_security_headers(headers_api_lower)}",
             )
+
+    @staticmethod
+    def _has_security_headers(headers: dict[str, str]) -> bool:
+        return (
+            headers.get("x-content-type-options") == "nosniff"
+            and headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+            and headers.get("content-security-policy") == "frame-ancestors 'none'"
+        )
+
+    @staticmethod
+    def _format_security_headers(headers: dict[str, str]) -> str:
+        return (
+            f"xcto={headers.get('x-content-type-options')}, "
+            f"rp={headers.get('referrer-policy')}, "
+            f"csp={headers.get('content-security-policy')}"
+        )
 
     # ---------- 2. 健康检查与认证边界 ----------
     def verify_health_and_auth(self) -> bool:
