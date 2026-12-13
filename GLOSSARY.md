@@ -21,7 +21,7 @@ _Avoid_: `PostMedia`, `Attachment`, `UploadFile`, `MediaResource`
 _Avoid_: `Scope`, `PrivacyLevel`, 与 `PostStatus` 混用
 
 **PostStatus / CommentStatus（作品状态 / 评论状态）**:
-内容在平台侧的展示生命周期。`PostStatus` 取 `PUBLISHED` / `TAKEDOWN` / `DELETED`；`CommentStatus` 取 `NORMAL` / `SHADOW_HIDDEN` / `TAKEDOWN` / `DELETED`。其中 `TAKEDOWN` 表示违规下架（仅作者本人与管理员可见）。
+内容在平台侧的展示生命周期。`PostStatus` 取 `PUBLISHED` / `TAKEDOWN` / `DELETED`；`CommentStatus` 取 `NORMAL` / `SHADOW_HIDDEN` / `TAKEDOWN` / `DELETED`。其中 `TAKEDOWN` 表示违规下架（公开或好友可见作品下架后仅作者本人与管理员可见；`PRIVATE` 私密作品完全隔离于后台视野之外，不支持后台检索或下架）。
 _Avoid_: 将 `TAKEDOWN` 命名为 `Banned`, `Blocked`, `Offline`, `Rejected`
 
 **Tag（标签）**:

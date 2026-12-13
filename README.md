@@ -13,7 +13,7 @@ landfall/
 │   ├── apps/web-user/       # 用户端 Vue 3 应用（开发端口 5173，/api 转发至 localhost:8080）
 │   └── apps/web-admin/      # 管理后台 Vue 3 应用（开发端口 5174，/api 转发至 localhost:8080）
 ├── docs/                    # ARCHITECTURE.md、adr/、standards/、agents/、specs/
-├── scripts/                 # 仓库校验脚本（check-docs.py、check-migrations.py）
+├── scripts/                 # 仓库校验与基准脚本（check-docs.py、check-migrations.py、benchmark-slice3.py）
 ├── docker-compose.yml       # 本地 PostgreSQL 16 + Redis 7 + MinIO S3（含健康检查）
 ├── .env.example             # 本地环境变量模板
 ├── Makefile                 # 本地与 CI 复用的统一任务入口

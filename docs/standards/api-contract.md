@@ -98,7 +98,7 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 
 `PostDetailResp`：`PostSummaryResp` 全部字段，外加 `content`、`media[{ assetId, mediaType, rawUrl, coverUrl, playMode, width, height, durationSeconds }]`、`rating{ avg, count }`、`currentUser`。
 
-- `currentUser` 在游客访问时为 `null`；已登录时为 `{ liked, collected, followingAuthor, mutualFollow, myRating }`。其中互动与关注字段的来源是包 4 的批量互动状态查询（#21）与包 5，未接入前该对象内对应字段返回 `null`，而非编造默认值。
+- `currentUser` 在游客访问时为 `null`；已登录时为 `{ liked, collected, followingAuthor, mutualFollow, myRating }`。其中互动状态由包 4 实现的 `PostViewerInteractionLookup` 公开门面按 `(postId, viewerId)` 回填，关注与互关状态走包 5 的 `MutualFollowDirectory` 门面，包 3 不跨模块直查互动或关注表。
 - `mutualFollow` 表示**作者是否也关注了当前访问者**，与 `followingAuthor`（当前访问者是否关注作者）是两个方向，详情页关注按钮的「互相关注」态依赖它。该字段由服务端计算下发，**不允许前端为它额外发起请求**。当前已接入（走包 5 的 `MutualFollowDirectory` 门面）。
 - `isSelf`（当前访问者是否即作者）**不在响应中下发**，由前端比较 `author.userId` 与当前登录用户 ID 得出，避免同一事实在契约里存两份。
 - `RECOMMEND` 当前**直接等价于 `LATEST`**（包 7 排序服务未接入）。降级标记 `degraded` 随包 7 接入时一并引入到列表响应；在此之前不存在「已降级」与「正常推荐」的区别，无需该字段。
@@ -143,7 +143,7 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 - **两步直传 + 先传后绑**：`createMediaUpload` 分配不可变对象 Key（`media/{assetId}/original.{jpg|png|mp4}` 及可选 `thumbnail.jpg` / `cover.jpg`）并将 `Content-Type` 与 `SHA-256` 签入 `PUT` 请求头；浏览器用独立 `XMLHttpRequest` 原样携带 `headers` 直传对象存储（不附带业务 `Bearer` 令牌）；`completeMediaUpload` 在数据库事务外执行 `HEAD` 与 `Range: bytes=0-31` 魔数核验后置 `uploaded_at = now()`。发布/编辑时在同一事务内 `UPDATE ... SET post_id, sort_order WHERE uploader_id = ? AND post_id IS NULL AND uploaded_at IS NOT NULL`，影响行数不为 1 即整体回滚。
 - **形态由素材推导**：`assetIds` 为空 → `TEXT`；全图片且 1~9 张 → `IMAGE`；恰好 1 个视频 → `VIDEO`；图文混排或数量越界直接拒绝，不接受客户端声明作品类型。
 - **编辑整体替换**：先解绑旧素材（退回 `UNBOUND`）再绑定新集合，换图、换序、图↔视频互转走同一条路径；任一步失败由事务回滚，不会留下半绑定状态。编辑不改 `audit_status`。
-- **删除是逻辑删除**：只置 `status='DELETED'`，`visibility` 与媒体绑定原样保留；重复删除幂等返回成功，作者在「我的作品」仍可见，公开读接口统一按 `30001` 隐藏。
+- **删除是终态逻辑删除**：置 `status='DELETED'` 并同步调用 `MediaAssetBinder.unbindAll` 解绑关联素材（交由孤儿素材清理任务回收对象存储），`visibility` 保持原值；重复删除幂等返回成功，「我的作品」（`GET /api/v1/posts/mine`）与公开读接口均不再返回已删除作品，按 ID 访问统一按 `30001` 隐藏。
 - **不存在与无权同响应**：非作者、作品不存在、已删除作品一律 `404` / `30001`，不借响应差异探测作品存在性。
 - **上传限制与派生降级**：业务上限（50MB、9 图、60s）经 `GET /api/v1/public/config/media` 下发前端预检，服务端以同一份 `landfall.storage.*` / `landfall.media.*` 配置复核；浏览器 Canvas 生成 `640px` 白底 JPEG 缩略图或视频首帧封面失败时不阻断原文件直传（`derivedUploaded=false` 时服务端清空派生 Key，读方回退 `rawUrl` 或无封面占位）；视频默认以 `play_mode=RANGE`、`transcode_status=FALLBACK_READY` 落库，浏览器直接向对象存储预签名 `GET` 地址发起 HTTP `Range` 请求获取 `206` 分段响应。
 
@@ -165,6 +165,5 @@ HTTP 状态码表达传输与认证语义，业务分支判断**仅依赖 `Error
 | `30201` | 400 | 标签超过 10 个 |
 | `30202` | 400 | 单个标签超过 50 字 |
 | `30203` | 404 | 标签不存在 |
-| `30204` | 400 | 标签名已存在 |
 
-> 已退役码：`30110`（旧后端流 Range 不可满足）、`30111`（旧后端派生文件流未命中），按退役码禁复用铁律永久保留号位不作他用。管理后台的作品下架/恢复/删除与标签改名/删除由 `PostModerationService` / `TagModerationService` 公开门面提供，HTTP 路由归 `module.admin`（包 6）；门面内 `takedown` / `restore` 的 SQL 不含 `visibility` 字段，下架不得覆盖可见性。
+> 已退役码：`30110`（旧后端流 Range 不可满足）、`30111`（旧后端派生文件流未命中）、`30204`（旧后台标签改名重名冲突，后台标签改名入口已移除），按退役码禁复用铁律永久保留号位不作他用。管理后台的作品下架/恢复/软删、评论下架/恢复与标签删除分别由 `PostModerationService`、`CommentModerationService`、`TagModerationService` 公开门面提供，HTTP 路由归 `module.admin`（包 6）；`PRIVATE` 私密作品不进入后台列表、统计或治理操作视野（统一返 `404` / `30001`），且 `takedown` / `restore` 的 SQL 不改写 `visibility` 字段。
