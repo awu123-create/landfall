@@ -10,6 +10,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Properties;
@@ -23,6 +24,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -196,6 +198,19 @@ public abstract class AbstractIntegrationTest {
             return HexFormat.of().formatHex(digest);
         } catch (java.security.NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    /**
+     * 按外键依赖序物理删除测试用户：先清理用户名下 {@code ON DELETE RESTRICT} 的 {@code posts} 与
+     * {@code media_assets}（含在途并发或负例接口创建但未记入 {@code createdPostIds} 的记录），再删除
+     * {@code sys_user}（其余关联子表均由 {@code ON DELETE CASCADE / SET NULL} 自动级联）。
+     */
+    protected static void deleteUsersCascade(JdbcTemplate jdbcTemplate, Collection<UUID> userIds) {
+        for (UUID userId : userIds) {
+            jdbcTemplate.update("DELETE FROM posts WHERE author_id = ?", userId);
+            jdbcTemplate.update("DELETE FROM media_assets WHERE uploader_id = ?", userId);
+            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
         }
     }
 }

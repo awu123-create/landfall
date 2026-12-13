@@ -53,9 +53,7 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
         for (UUID assetId : createdAssetIds) {
             jdbcTemplate.update("DELETE FROM media_assets WHERE id = ?", assetId);
         }
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
-        }
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdPostIds.clear();
         createdAssetIds.clear();
         createdUserIds.clear();

@@ -62,8 +62,7 @@ class PostReadIT extends AbstractIntegrationTest {
         createdPostIds.forEach(
                 postId -> jdbcTemplate.update("DELETE FROM posts WHERE id = ?::uuid", postId.toString()));
         createdTagIds.forEach(tagId -> jdbcTemplate.update("DELETE FROM tags WHERE id = ?::uuid", tagId.toString()));
-        createdUserIds.forEach(
-                userId -> jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?::uuid", userId.toString()));
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdPostIds.clear();
         createdTagIds.clear();
         createdUserIds.clear();

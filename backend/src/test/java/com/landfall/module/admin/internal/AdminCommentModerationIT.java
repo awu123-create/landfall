@@ -81,11 +81,7 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM sys_user_role WHERE role_id = ?", roleId);
             jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?", roleId);
         }
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM user_follows WHERE follower_id = ? OR followee_id = ?", userId, userId);
-            jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
-            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
-        }
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdSensitiveWords.clear();
         createdPostIds.clear();
         createdTagIds.clear();

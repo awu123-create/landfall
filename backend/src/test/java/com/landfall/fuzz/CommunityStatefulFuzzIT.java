@@ -100,11 +100,7 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM post_tags WHERE tag_id IN (SELECT id FROM tags WHERE name = ?)", tagName);
             jdbcTemplate.update("DELETE FROM tags WHERE name = ?", tagName);
         }
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM user_follows WHERE follower_id = ? OR followee_id = ?", userId, userId);
-            jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
-            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
-        }
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         for (String word : createdSensitiveWords) {
             jdbcTemplate.update("DELETE FROM sensitive_words WHERE word = ?", word);
         }

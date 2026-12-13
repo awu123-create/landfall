@@ -56,9 +56,7 @@ class SensitiveWordModerationIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM sensitive_words WHERE id = ?::uuid", wordId.toString());
         }
         createdWordIds.clear();
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?::uuid", userId.toString());
-        }
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdUserIds.clear();
         for (UUID roleId : createdRoleIds) {
             jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?::uuid", roleId.toString());

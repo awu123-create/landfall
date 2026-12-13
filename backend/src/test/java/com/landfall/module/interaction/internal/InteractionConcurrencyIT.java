@@ -60,10 +60,7 @@ class InteractionConcurrencyIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM post_ratings WHERE post_id = ?", postId);
             jdbcTemplate.update("DELETE FROM posts WHERE id = ?", postId);
         }
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM user_follows WHERE follower_id = ? OR followee_id = ?", userId, userId);
-            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
-        }
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdPostIds.clear();
         createdUserIds.clear();
     }
