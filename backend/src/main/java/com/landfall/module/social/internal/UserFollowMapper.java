@@ -64,6 +64,18 @@ interface UserFollowMapper extends BaseMapper<UserFollowEntity> {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /** 与指定用户双向互关的全部好友 ID（单条索引自连接）。 */
+    @Select(
+            """
+            SELECT f1.followee_id
+            FROM user_follows f1
+            JOIN user_follows f2
+              ON f2.follower_id = f1.followee_id
+             AND f2.followee_id = f1.follower_id
+            WHERE f1.follower_id = #{viewerId}
+            """)
+    Set<UUID> selectMutualFollowIds(@Param("viewerId") UUID viewerId);
+
     /** 访问者已关注的 id 子集：用于列表行内 following 状态，一次批量查询避免逐行查库。 */
     default Set<UUID> selectFollowedAmong(UUID followerId, Collection<UUID> followeeIds) {
         if (followeeIds.isEmpty()) {

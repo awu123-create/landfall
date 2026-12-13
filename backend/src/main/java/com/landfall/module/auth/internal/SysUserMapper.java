@@ -85,6 +85,22 @@ interface SysUserMapper extends BaseMapper<SysUserEntity> {
 
     @Select(
             """
+            <script>
+            SELECT id, status
+            FROM sys_user
+            WHERE deleted_at IS NULL
+              AND id IN
+              <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            ORDER BY id
+            FOR SHARE
+            </script>
+            """)
+    List<LockedUserStatusRow> selectActiveStatusesForShare(@Param("ids") Collection<UUID> ids);
+
+    record LockedUserStatusRow(UUID id, UserStatus status) {}
+
+    @Select(
+            """
             SELECT stat_date, COUNT(*) AS count
             FROM (
                 SELECT (created_at AT TIME ZONE #{zoneId})::date AS stat_date
