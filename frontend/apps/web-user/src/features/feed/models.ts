@@ -22,10 +22,7 @@ export interface PostCardStats {
 }
 
 /**
- * 信息流卡片的视图模型。
- *
- * 字段对应 `docs/standards/api-contract.md` 的 `PostSummaryResp`：后端接口就绪后，
- * 由页面壳把契约响应映射成本类型即可，组件本身不关心数据来自接口还是 mock。
+ * 信息流卡片视图模型（字段对齐 `@landfall/shared` 生成契约中的 `PostSummaryResp`）。
  */
 export interface PostCardItem {
   postId: string;

@@ -3,10 +3,7 @@ package com.landfall.common.api;
 import org.springframework.http.HttpStatus;
 
 /**
- * 统一业务错误码枚举。
- *
- * <p>完整 5 位大段与百位子域分配表、HTTP 日志责任分级与退役码禁复用规则见 {@code docs/standards/api-contract.md}；
- * 本枚举仅登记当前代码树内有真实抛出或映射方的错误码。
+ * 统一业务错误码枚举（5 位分域编码，已退役错误码禁止复用；本枚举仅登记当前代码树内有真实抛出或映射方的错误码）。
  */
 public enum ErrorCode {
     BAD_REQUEST(10400, HttpStatus.BAD_REQUEST, "请求参数不合法"),

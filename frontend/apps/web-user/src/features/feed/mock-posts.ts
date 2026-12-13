@@ -1,12 +1,8 @@
 /**
- * 演示数据（离线可用）。
+ * 离线演示数据（仅在 `VITE_USE_MOCK_FEED=true` 时启用）。
  *
- * <p>真实数据由 `GET /api/v1/public/posts`、`/posts/{postId}`、`/posts/search`、
- * `/posts/mine` 提供（契约见 `docs/standards/api-contract.md`「作品读接口」）。
- *
- * <p>本文件只服务于**不连后端的演示**：开关在 `mock-switch.ts`，默认开启，
- * 设 `VITE_USE_MOCK_FEED=false` 即切回真实接口。开启时页面左下角会显示「演示数据」角标。
- * 封面用内联 SVG，不依赖公网图片，断网也能完整展示。
+ * 默认关闭，真实数据由 `GET /api/v1/public/posts`、`/posts/{postId}`、`/posts/search`、`/posts/mine` 提供。
+ * 开启离线演示时页面左下角显示「演示数据」角标，封面使用内联 SVG。
  */
 
 import type {

@@ -28,7 +28,7 @@
   - 无对应 Issue 时写作 `no-ticket`（例如 `chore/no-ticket-engineering-workflow`），仅适用于零散工程化或文档初始化，业务功能与缺陷优先建立 Issue。
 - **`<slug>`**：简短英文 kebab-case 主题词。
 
-本地多任务或多 Agent 并行开发时，在 `.worktrees/<slug>` 独立 worktree 中切出对应 `<type>/<id>-<slug>` 分支。
+本地多任务或多 Agent 并行开发时，在仓库同级 `../landfall-worktrees/<slug>` 独立 worktree 中切出对应 `<type>/<id>-<slug>` 分支。
 
 PR 关联与关单语义：
 - 单任务 PR 在正文写 `Closes #<number>`（或 `Fixes #<number>`）；
