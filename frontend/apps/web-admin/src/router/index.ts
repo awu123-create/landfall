@@ -1,7 +1,17 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { ADMIN_PERMISSIONS, type AdminPermission } from "@/auth/permissions";
 import { useAdminSessionStore } from "@/stores/admin-session";
-import { decideAdminRouteGate } from "./guard";
+import { decideAdminRouteGate, resolveFirstPermittedAdminRoute } from "./guard";
+
+function resolveAdminEntryRedirect() {
+  const session = useAdminSessionStore();
+  if (!session.token || !session.currentUser) {
+    return { name: "admin-login" };
+  }
+  return {
+    name: resolveFirstPermittedAdminRoute(session.permissions)?.name ?? "admin-forbidden",
+  };
+}
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -25,7 +35,8 @@ export const router = createRouter({
       children: [
         {
           path: "",
-          redirect: { name: "admin-dashboard" },
+          name: "admin-root",
+          redirect: resolveAdminEntryRedirect,
         },
         {
           path: "dashboard",
@@ -52,6 +63,12 @@ export const router = createRouter({
           meta: { title: "作品管理", permission: ADMIN_PERMISSIONS.post },
         },
         {
+          path: "comments",
+          name: "admin-comments",
+          component: () => import("@/views/CommentsView.vue"),
+          meta: { title: "评论管理", permission: ADMIN_PERMISSIONS.comment },
+        },
+        {
           path: "tags",
           name: "admin-tags",
           component: () => import("@/views/TagsView.vue"),
@@ -67,7 +84,7 @@ export const router = createRouter({
     },
     {
       path: "/:pathMatch(.*)*",
-      redirect: { name: "admin-dashboard" },
+      redirect: resolveAdminEntryRedirect,
     },
   ],
 });

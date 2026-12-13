@@ -53,7 +53,6 @@ export function useFollowAction(
       onChange?.(shouldFollow);
     } catch (error) {
       if (isApiError(error) && (error.code === 20001 || error.code === 20006)) {
-        authSession.openAuthDialog("login", error.message);
         return;
       }
       errorMessage.value = isApiError(error) ? error.message : "操作失败，请稍后重试";

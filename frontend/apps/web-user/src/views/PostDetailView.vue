@@ -2,7 +2,7 @@
 import { ArrowLeft, Heart, MessageCircle, Star } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
 import { computed } from "vue";
-import { RouterLink, useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useCurrentUserQuery } from "@/features/auth";
 import { useOpenAuthorProfile, usePostDetailQuery } from "@/features/feed";
 import { ActionBar, CommentPanel, RatingBox } from "@/features/interaction";
@@ -11,6 +11,7 @@ import { FollowButton } from "@/features/social";
 import { AppShell } from "@/layouts";
 
 const route = useRoute();
+const router = useRouter();
 const openAuthorProfile = useOpenAuthorProfile();
 const postId = computed(() => String(route.params.postId ?? ""));
 const detailQuery = usePostDetailQuery(postId);
@@ -28,18 +29,27 @@ const viewerId = computed(() => currentUserQuery.data.value?.userId ?? null);
 const isSelf = computed(() => Boolean(post.value && viewerId.value === post.value.author.userId));
 const isFollowing = computed(() => post.value?.currentUser?.followingAuthor === true);
 const isMutualFollow = computed(() => post.value?.currentUser?.mutualFollow === true);
+
+function goBack(): void {
+  if (router.options.history.state.back) {
+    router.back();
+    return;
+  }
+  void router.push({ name: "discover" });
+}
 </script>
 
 <template>
   <AppShell>
     <div class="mx-auto max-w-3xl px-3 py-4 lg:px-6 lg:py-6">
-      <RouterLink
-        to="/"
+      <button
+        type="button"
         class="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        @click="goBack"
       >
         <ArrowLeft class="size-4" aria-hidden="true" />
-        返回发现
-      </RouterLink>
+        返回
+      </button>
 
       <div v-if="isLoading" class="overflow-hidden rounded-card bg-card shadow-card">
         <Skeleton class="h-[420px] w-full rounded-none" />
@@ -70,7 +80,12 @@ const isMutualFollow = computed(() => post.value?.currentUser?.mutualFollow === 
       </div>
 
       <article v-else-if="post" class="overflow-hidden rounded-card bg-card shadow-card">
-        <MediaGallery v-if="media.length > 0" :media="media" :title="post.title" />
+        <MediaGallery
+          v-if="media.length > 0"
+          :media="media"
+          :title="post.title"
+          @reload="detailQuery.refetch()"
+        />
 
         <div class="flex flex-col gap-4 p-5 lg:p-6">
           <div class="flex items-center gap-3">

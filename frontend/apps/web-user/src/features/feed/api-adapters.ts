@@ -15,9 +15,10 @@ import type {
   PostMediaItem,
 } from "./models";
 
-/** 契约里 contentType 是字符串枚举，转成前端的字面量联合；未知值按纯文本兜底。 */
+/** 在 API 边界校验封闭值域，避免把后端契约漂移静默渲染成另一种作品。 */
 function toContentType(raw: string): PostContentType {
-  return raw === "IMAGE" || raw === "VIDEO" ? raw : "TEXT";
+  if (raw === "TEXT" || raw === "IMAGE" || raw === "VIDEO") return raw;
+  throw new Error(`未知作品内容形态：${raw}`);
 }
 
 function toAuthor(dto: PostAuthorResp) {
@@ -41,15 +42,35 @@ function toTags(dto: { tagId: string; name: string }[]) {
 function toMedia(dto: PostMediaResp): PostMediaItem {
   return {
     assetId: dto.assetId,
-    mediaType: dto.mediaType === "VIDEO" ? "VIDEO" : "IMAGE",
+    mediaType: toMediaType(dto.mediaType),
     rawUrl: dto.rawUrl,
     coverUrl: dto.coverUrl ?? null,
     hlsUrl: dto.hlsUrl ?? null,
-    playMode: dto.playMode === "HLS" || dto.playMode === "RANGE" ? dto.playMode : "IMAGE",
+    playMode: toPlayMode(dto.playMode),
     width: dto.width ?? null,
     height: dto.height ?? null,
     durationSeconds: dto.durationSeconds ?? null,
   };
+}
+
+function toMediaType(raw: string): PostMediaItem["mediaType"] {
+  if (raw === "IMAGE" || raw === "VIDEO") return raw;
+  throw new Error(`未知媒体类型：${raw}`);
+}
+
+function toPlayMode(raw: string): PostMediaItem["playMode"] {
+  if (raw === "IMAGE" || raw === "HLS" || raw === "RANGE") return raw;
+  throw new Error(`未知媒体播放模式：${raw}`);
+}
+
+function toVisibility(raw: string): MyPostItem["visibility"] {
+  if (raw === "PUBLIC" || raw === "FRIENDS" || raw === "PRIVATE") return raw;
+  throw new Error(`未知作品可见范围：${raw}`);
+}
+
+function toStatus(raw: string): MyPostItem["status"] {
+  if (raw === "PUBLISHED" || raw === "TAKEDOWN" || raw === "DELETED") return raw;
+  throw new Error(`未知作品状态：${raw}`);
 }
 
 /** 互动状态里未接入的字段服务端给 null，前端保留 null 表示「不可知」，不要压成 false。 */
@@ -107,9 +128,8 @@ export function toMyPostItem(dto: MyPostSummaryResp): MyPostItem {
     tags: toTags(dto.tags),
     stats: toStats(dto.stats),
     createdAt: dto.createdAt,
-    visibility:
-      dto.visibility === "FRIENDS" || dto.visibility === "PRIVATE" ? dto.visibility : "PUBLIC",
-    status: dto.status === "TAKEDOWN" || dto.status === "DELETED" ? dto.status : "PUBLISHED",
+    visibility: toVisibility(dto.visibility),
+    status: toStatus(dto.status),
   };
 }
 

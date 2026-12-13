@@ -17,6 +17,10 @@ async function renderShell(path = "/") {
     history: createMemoryHistory(),
     routes: [
       { path: "/", name: "home", component: { template: "<div />" } },
+      { path: "/following", name: "following", component: { template: "<div />" } },
+      { path: "/publish", name: "publish", component: { template: "<div />" } },
+      { path: "/collections", name: "collections", component: { template: "<div />" } },
+      { path: "/me", name: "me", component: { template: "<div />" } },
       { path: "/my-posts", name: "my-posts", component: { template: "<div />" } },
     ],
   });
@@ -34,14 +38,14 @@ afterEach(() => {
 });
 
 describe("AppShell", () => {
-  it("同时渲染左侧导航与底部标签栏的四个导航项", async () => {
+  it("同时渲染左侧导航与底部标签栏的五个导航项", async () => {
     const { getByRole, getAllByText } = await renderShell();
 
     const rail = getByRole("complementary", { name: "站点导航" });
     expect(rail).toBeTruthy();
 
     // 左侧栏与底部栏各渲染一份，因此每个标签出现两次
-    for (const label of ["发现", "关注", "发布", "我的"]) {
+    for (const label of ["发现", "关注", "收藏", "发布", "我的"]) {
       expect(getAllByText(label)).toHaveLength(2);
     }
   });
@@ -56,7 +60,7 @@ describe("AppShell", () => {
   it("已落盘的入口渲染为可跳转链接", async () => {
     const { getAllByText } = await renderShell();
 
-    for (const label of ["发现", "关注", "发布", "我的"]) {
+    for (const label of ["发现", "关注", "收藏", "发布", "我的"]) {
       const links = getAllByText(label).map((node) => node.closest("a"));
       expect(links.every((link) => link !== null)).toBe(true);
       expect(links.every((link) => link?.getAttribute("aria-disabled") !== "true")).toBe(true);

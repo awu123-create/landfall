@@ -4,6 +4,7 @@ export const ADMIN_PERMISSIONS = {
   user: "admin:user:manage",
   role: "admin:role:manage",
   post: "admin:post:manage",
+  comment: "admin:comment:manage",
   tag: "admin:tag:manage",
   word: "admin:word:manage",
   stat: "admin:stat:view",

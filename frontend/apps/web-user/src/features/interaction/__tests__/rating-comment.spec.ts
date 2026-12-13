@@ -1,4 +1,4 @@
-import type { PageResultCommentItemResp } from "@landfall/shared";
+import { ApiError, type CommentItemResp, type PageResultCommentItemResp } from "@landfall/shared";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { createPinia } from "pinia";
@@ -37,6 +37,46 @@ function emptyPage(): PageResultCommentItemResp {
   return { items: [], page: 1, pageSize: 20, total: 0, hasMore: false };
 }
 
+function rootComment(overrides: Partial<CommentItemResp> = {}): CommentItemResp {
+  return {
+    commentId: "c-1",
+    postId: POST_ID,
+    userId: "u-1",
+    nickname: "阿屿",
+    content: "第二张的光太好了",
+    createdAt: "2026-12-09T10:00:00Z",
+    replyCount: 0,
+    replies: [],
+    ...overrides,
+  };
+}
+
+function reply(
+  commentId: string,
+  content: string,
+  overrides: Partial<CommentItemResp> = {},
+): CommentItemResp {
+  return {
+    commentId,
+    postId: POST_ID,
+    rootId: "c-1",
+    userId: "u-2",
+    nickname: "阿岚",
+    content,
+    createdAt: "2026-12-09T11:00:00Z",
+    replyCount: 0,
+    ...overrides,
+  };
+}
+
+function commentPage(
+  items: CommentItemResp[],
+  hasMore = false,
+  page = 1,
+): PageResultCommentItemResp {
+  return { items, page, pageSize: 20, total: items.length, hasMore };
+}
+
 function renderComponent(component: unknown) {
   const pinia = createPinia();
   const queryClient = new QueryClient({
@@ -46,20 +86,31 @@ function renderComponent(component: unknown) {
     props: { postId: POST_ID, postRatingAvg: 4.2, postRatingCount: 12 } as never,
     global: { plugins: [pinia, [VueQueryPlugin, { queryClient }]] },
   });
-  return { ...rendered, pinia };
+  return { ...rendered, pinia, queryClient };
 }
 
 describe("rating box and comment panel", () => {
   beforeEach(() => {
     window.localStorage.clear();
-    vi.clearAllMocks();
+    for (const mock of [
+      ratingStateMock,
+      rateMock,
+      listCommentsMock,
+      createCommentMock,
+      deleteCommentMock,
+    ]) {
+      mock.mockReset();
+    }
     vi.stubEnv("VITE_USE_MOCK_FEED", "false");
     ratingStateMock.mockResolvedValue({ avg: 4.2, count: 12, myScore: null });
     listCommentsMock.mockResolvedValue(emptyPage());
+    createCommentMock.mockResolvedValue(rootComment({ commentId: "new-comment" }));
+    deleteCommentMock.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllEnvs();
   });
 
   it("引导游客登录而不是直接打分", async () => {
@@ -88,33 +139,18 @@ describe("rating box and comment panel", () => {
     expect(await findByText("已评 5 星")).toBeTruthy();
   });
 
-  it("评论列表渲染一级评论并展示回复数", async () => {
-    listCommentsMock.mockResolvedValue({
-      items: [
-        {
-          commentId: "c-1",
-          postId: POST_ID,
-          userId: "u-1",
-          nickname: "阿屿",
-          avatarUrl: null,
-          content: "第二张的光太好了",
-          createdAt: "2026-12-09T10:00:00Z",
-          rootId: null,
-          replyToNickname: null,
-          replyCount: 3,
-          replies: [],
-        },
-      ],
-      page: 1,
-      pageSize: 20,
-      total: 1,
-      hasMore: false,
-    });
+  it("挂载只读取一级评论，不发空 rootId 请求", async () => {
+    listCommentsMock.mockResolvedValue(commentPage([rootComment({ replyCount: 3 })]));
 
     const { findByText, getByRole } = renderComponent(CommentPanel);
 
     expect(await findByText("第二张的光太好了")).toBeTruthy();
     expect(getByRole("button", { name: "展开 3 条回复" })).toBeTruthy();
+    expect(listCommentsMock).toHaveBeenCalledWith(POST_ID, { page: 1, pageSize: 20 });
+    expect(listCommentsMock).not.toHaveBeenCalledWith(
+      POST_ID,
+      expect.objectContaining({ rootId: "" }),
+    );
   });
 
   it("游客点击发布时拉起登录框", async () => {
@@ -127,5 +163,94 @@ describe("rating box and comment panel", () => {
     const authSession = useAuthSessionStore(pinia);
     expect(authSession.isAuthDialogOpen).toBe(true);
     expect(createCommentMock).not.toHaveBeenCalled();
+  });
+
+  it("展开回复替换预览且可追加、回复和删除二级评论", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const previews = [reply("r-1", "回复一"), reply("r-2", "回复二", { userId: "viewer-1" })];
+    const fullFirstPage = [...previews, reply("r-3", "回复三", { nickname: "小满" })];
+    listCommentsMock.mockImplementation(
+      (_postId: string, params: { rootId?: string; page?: number }) => {
+        if (params.rootId === "c-1") {
+          return Promise.resolve(
+            params.page === 2
+              ? commentPage([reply("r-4", "回复四")], false, 2)
+              : commentPage(fullFirstPage, true, 1),
+          );
+        }
+        return Promise.resolve(
+          commentPage([rootComment({ replyCount: 4, replies: previews })], false, params.page ?? 1),
+        );
+      },
+    );
+    const { findByRole, getAllByText, getByRole, getByLabelText, findByText } =
+      renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "展开 4 条回复" }));
+    await waitFor(() =>
+      expect(listCommentsMock).toHaveBeenCalledWith(POST_ID, {
+        rootId: "c-1",
+        page: 1,
+        pageSize: 20,
+      }),
+    );
+    await waitFor(() => expect(getAllByText("回复一")).toHaveLength(1));
+    expect(getAllByText("回复二")).toHaveLength(1);
+    expect(await findByText("回复三")).toBeTruthy();
+
+    await fireEvent.click(getByRole("button", { name: "展开更多回复" }));
+    expect(await findByText("回复四")).toBeTruthy();
+    expect(listCommentsMock).toHaveBeenCalledWith(POST_ID, {
+      rootId: "c-1",
+      page: 2,
+      pageSize: 20,
+    });
+
+    await fireEvent.click(getByRole("button", { name: "删除 阿岚 的回复：回复二" }));
+    await waitFor(() => expect(deleteCommentMock).toHaveBeenCalledWith("r-2"));
+
+    await fireEvent.click(getByRole("button", { name: "回复 小满" }));
+    await fireEvent.update(getByLabelText("评论内容"), "我也这样觉得");
+    await fireEvent.click(getByRole("button", { name: "发布" }));
+
+    await waitFor(() =>
+      expect(createCommentMock).toHaveBeenCalledWith(POST_ID, {
+        parentId: "r-3",
+        content: "我也这样觉得",
+      }),
+    );
+    expect(getByRole("button", { name: "收起回复" })).toBeTruthy();
+  });
+
+  it("一级评论支持加载更多并按 commentId 去重", async () => {
+    const first = rootComment();
+    const second = rootComment({ commentId: "c-2", content: "第二条一级评论" });
+    listCommentsMock.mockImplementation((_postId: string, params: { page?: number }) =>
+      Promise.resolve(
+        params.page === 2 ? commentPage([first, second], false, 2) : commentPage([first], true, 1),
+      ),
+    );
+    const { findByRole, getAllByTestId, findByText } = renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "加载更多评论" }));
+
+    expect(await findByText("第二条一级评论")).toBeTruthy();
+    await waitFor(() => expect(getAllByTestId("comment-item")).toHaveLength(2));
+    expect(listCommentsMock).toHaveBeenLastCalledWith(POST_ID, { page: 2, pageSize: 20 });
+  });
+
+  it("回复目标不可用时展示友好提示", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
+    createCommentMock.mockRejectedValue(
+      new ApiError({ code: 40003, message: "unavailable", httpStatus: 400 }),
+    );
+    const { findByRole, getByLabelText, getByRole, findByText } = renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "回复 阿屿" }));
+    await fireEvent.update(getByLabelText("评论内容"), "回复内容");
+    await fireEvent.click(getByRole("button", { name: "发布" }));
+
+    expect(await findByText("该评论不可回复或已被删除")).toBeTruthy();
   });
 });

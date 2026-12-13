@@ -3,6 +3,7 @@ export { default as PostCard } from "./PostCard.vue";
 export { default as WaterfallGrid } from "./WaterfallGrid.vue";
 export {
   feedKeys,
+  flattenPostPages,
   useAuthorPostsQuery,
   useDiscoverQuery,
   useFollowingFeedQuery,
@@ -10,7 +11,7 @@ export {
   usePostDetailQuery,
   useSearchQuery,
 } from "./queries";
-export { isEmptyCriteria } from "./search-criteria";
+export { isEmptyCriteria, parseSearchCriteria } from "./search-criteria";
 export type { PostSearchCriteria } from "./search-criteria";
 export { useOpenAuthorProfile } from "./use-open-author";
 export { isMockFeedEnabled } from "./mock-switch";

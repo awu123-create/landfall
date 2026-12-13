@@ -1,25 +1,45 @@
-import { cleanup, fireEvent, render } from "@testing-library/vue";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { PostCard, WaterfallGrid } from "../index";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flattenPostPages, parseSearchCriteria, PostCard, WaterfallGrid } from "../index";
 import type { PostCardItem } from "../models";
 
-beforeAll(() => {
-  // happy-dom 不提供 IntersectionObserver，测试里只需要让它不报错即可。
-  if (typeof globalThis.IntersectionObserver === "undefined") {
-    globalThis.IntersectionObserver = class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-      takeRecords(): [] {
-        return [];
-      }
-    } as unknown as typeof IntersectionObserver;
-  }
+const observeMock = vi.fn();
+const unobserveMock = vi.fn();
+const disconnectMock = vi.fn();
+const observerCallbacks: IntersectionObserverCallback[] = [];
+const observerInstances: IntersectionObserver[] = [];
+
+beforeEach(() => {
+  observeMock.mockClear();
+  unobserveMock.mockClear();
+  disconnectMock.mockClear();
+  observerCallbacks.length = 0;
+  observerInstances.length = 0;
+  globalThis.IntersectionObserver = class {
+    constructor(callback: IntersectionObserverCallback) {
+      observerCallbacks.push(callback);
+      observerInstances.push(this as unknown as IntersectionObserver);
+    }
+
+    observe = observeMock;
+    unobserve = unobserveMock;
+    disconnect = disconnectMock;
+    takeRecords(): [] {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
 });
 
 afterEach(() => {
   cleanup();
 });
+
+function triggerIntersection(isIntersecting = true): void {
+  const callback = observerCallbacks.at(-1);
+  const instance = observerInstances.at(-1);
+  if (!callback || !instance) throw new Error("哨兵尚未挂载观察器");
+  callback([{ isIntersecting } as IntersectionObserverEntry], instance);
+}
 
 function createPost(overrides: Partial<PostCardItem> = {}): PostCardItem {
   return {
@@ -44,13 +64,14 @@ describe("PostCard", () => {
     expect(getByText("在厦门住到了会呼吸的海景民宿")).toBeTruthy();
   });
 
-  it("视频卡片在封面上叠加播放标记", () => {
-    const { container } = render(PostCard, {
+  it("视频卡片通过可访问名称标识视频作品", () => {
+    const { getByRole } = render(PostCard, {
       props: { post: createPost({ contentType: "VIDEO", coverUrl: "https://example.test/v.jpg" }) },
     });
 
-    expect(container.querySelector("img")).not.toBeNull();
-    expect(container.querySelector(".fill-current")).not.toBeNull();
+    expect(
+      getByRole("button", { name: "查看视频作品：在厦门住到了会呼吸的海景民宿" }),
+    ).toBeTruthy();
   });
 
   it("视频缺少封面时渲染占位兜底而不是裂图", () => {
@@ -96,11 +117,9 @@ describe("PostCard", () => {
   });
 
   it("点击卡片主体抛出作品 ID", async () => {
-    const { getAllByRole, emitted } = render(PostCard, { props: { post: createPost() } });
-    const mainButton = getAllByRole("button")[0];
-    if (!mainButton) throw new Error("卡片没有渲染出主体按钮");
+    const { getByRole, emitted } = render(PostCard, { props: { post: createPost() } });
 
-    await fireEvent.click(mainButton);
+    await fireEvent.click(getByRole("button", { name: "查看作品：在厦门住到了会呼吸的海景民宿" }));
 
     expect(emitted().select?.[0]).toEqual(["p-1"]);
   });
@@ -130,7 +149,7 @@ describe("WaterfallGrid", () => {
       props: { posts: [], isError: true },
     });
 
-    await fireEvent.click(getByRole("button"));
+    await fireEvent.click(getByRole("button", { name: "重新加载" }));
 
     expect(emitted().retry).toBeTruthy();
   });
@@ -154,21 +173,120 @@ describe("WaterfallGrid", () => {
     expect(getByText("没有更多了")).toBeTruthy();
   });
 
-  it("还有下一页时提示上滑加载", () => {
-    const { getByText } = render(WaterfallGrid, {
+  it("哨兵在首屏加载结束后挂载，相交时触发加载更多", async () => {
+    const { rerender, emitted } = render(WaterfallGrid, {
+      props: { posts: [], isLoading: true, hasMore: true },
+    });
+    expect(observeMock).not.toHaveBeenCalled();
+
+    await rerender({ posts: [createPost()], isLoading: false, hasMore: true });
+    await waitFor(() => expect(observeMock).toHaveBeenCalled());
+    triggerIntersection();
+
+    expect(emitted().loadMore).toHaveLength(1);
+  });
+
+  it("翻页结束未收到新的相交回调时不同步连拉，只重新订阅视口检测", async () => {
+    const { rerender, emitted } = render(WaterfallGrid, {
+      props: { posts: [createPost()], hasMore: true, isFetchingMore: false },
+    });
+    await waitFor(() => expect(observeMock).toHaveBeenCalled());
+    triggerIntersection();
+    expect(emitted().loadMore).toHaveLength(1);
+
+    await rerender({ posts: [createPost()], hasMore: true, isFetchingMore: true });
+    await rerender({ posts: [createPost()], hasMore: true, isFetchingMore: false });
+
+    await waitFor(() => expect(unobserveMock).toHaveBeenCalledTimes(1));
+    expect(observeMock).toHaveBeenCalledTimes(2);
+    expect(emitted().loadMore).toHaveLength(1);
+    triggerIntersection(false);
+    expect(emitted().loadMore).toHaveLength(1);
+  });
+
+  it("大屏未铺满时重新订阅后收到相交回调才继续下一页", async () => {
+    const { rerender, emitted } = render(WaterfallGrid, {
+      props: { posts: [createPost()], hasMore: true, isFetchingMore: false },
+    });
+    await waitFor(() => expect(observeMock).toHaveBeenCalled());
+    triggerIntersection();
+    expect(emitted().loadMore).toHaveLength(1);
+
+    await rerender({ posts: [createPost()], hasMore: true, isFetchingMore: true });
+    triggerIntersection();
+    expect(emitted().loadMore).toHaveLength(1);
+    await rerender({ posts: [createPost()], hasMore: true, isFetchingMore: false });
+    await waitFor(() => expect(unobserveMock).toHaveBeenCalledTimes(1));
+    expect(emitted().loadMore).toHaveLength(1);
+
+    triggerIntersection();
+
+    expect(emitted().loadMore).toHaveLength(2);
+  });
+
+  it("下一页失败保留列表并提供重试按钮", async () => {
+    const { getByRole, emitted } = render(WaterfallGrid, {
+      props: { posts: [createPost()], hasMore: true, isLoadMoreError: true },
+    });
+    await waitFor(() => expect(observeMock).toHaveBeenCalled());
+    triggerIntersection();
+    expect(emitted().loadMore).toBeUndefined();
+
+    await fireEvent.click(getByRole("button", { name: "重试加载更多" }));
+
+    expect(getByRole("alert").textContent).toContain("加载更多失败");
+    expect(emitted().loadMore).toHaveLength(1);
+  });
+
+  it("还有下一页时提供可聚焦的加载更多按钮", async () => {
+    const { getByRole, emitted } = render(WaterfallGrid, {
       props: { posts: [createPost()], hasMore: true },
     });
 
-    expect(getByText("上滑加载更多")).toBeTruthy();
+    await fireEvent.click(getByRole("button", { name: "加载更多" }));
+
+    expect(emitted().loadMore).toHaveLength(1);
   });
 
   it("点击卡片向上抛出作品 ID", async () => {
-    const { getAllByRole, emitted } = render(WaterfallGrid, {
+    const { getByRole, emitted } = render(WaterfallGrid, {
       props: { posts: [createPost({ postId: "p-9" })] },
     });
 
-    await fireEvent.click(getAllByRole("button")[0]);
+    await fireEvent.click(getByRole("button", { name: "查看作品：在厦门住到了会呼吸的海景民宿" }));
 
     expect(emitted().select?.[0]).toEqual(["p-9"]);
+  });
+});
+
+describe("feed pagination and search parsing", () => {
+  it("跨页作品按 postId 保序去重", () => {
+    const first = createPost();
+    const second = createPost({ postId: "p-2", title: "第二篇" });
+
+    expect(flattenPostPages([{ items: [first] }, { items: [first, second] }])).toEqual([
+      first,
+      second,
+    ]);
+  });
+
+  it("归一化 URL 检索条件并识别日期倒挂", () => {
+    const parsed = parseSearchCriteria({
+      keyword: "  海景  ",
+      type: "UNKNOWN",
+      sort: "INVALID",
+      from: "2026-12-03",
+      to: "2026-12-01",
+    });
+
+    expect(parsed.criteria).toEqual({
+      keyword: "海景",
+      contentType: undefined,
+      sort: "LATEST",
+      from: "2026-12-03",
+      to: "2026-12-01",
+    });
+    expect(parsed.hasDateRangeError).toBe(true);
+    expect(parseSearchCriteria({ from: "2026-02-30" }).criteria.from).toBeUndefined();
   });
 });

@@ -28,10 +28,11 @@ export function useAdminUsersQuery(params: MaybeRefOrGetter<ListUsersParams>) {
   });
 }
 
-export function useAdminRolesQuery() {
+export function useAdminRolesQuery(enabled: MaybeRefOrGetter<boolean>) {
   return useQuery({
     queryKey: adminUserKeys.roles(),
     queryFn: () => listRoles(),
+    enabled: computed(() => toValue(enabled)),
   });
 }
 

@@ -5,55 +5,45 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   WaterfallGrid,
+  flattenPostPages,
+  parseSearchCriteria,
   useOpenAuthorProfile,
   useSearchQuery,
   type PostCardItem,
-  type PostContentType,
-  type PostSearchCriteria,
 } from "@/features/feed";
 import { AppShell } from "@/layouts";
 
 const route = useRoute();
 const router = useRouter();
 const openAuthorProfile = useOpenAuthorProfile();
+const parsedCriteria = computed(() => parseSearchCriteria(route.query));
 
-const keyword = ref(String(route.query.keyword ?? ""));
-const contentType = ref(String(route.query.type ?? ""));
-const sort = ref(String(route.query.sort ?? "LATEST"));
-const from = ref(String(route.query.from ?? ""));
-const to = ref(String(route.query.to ?? ""));
+const keyword = ref(parsedCriteria.value.criteria.keyword ?? "");
+const contentType = ref(parsedCriteria.value.criteria.contentType ?? "");
+const sort = ref(parsedCriteria.value.criteria.sort ?? "LATEST");
+const from = ref(parsedCriteria.value.criteria.from ?? "");
+const to = ref(parsedCriteria.value.criteria.to ?? "");
 
-const criteria = computed<PostSearchCriteria>(() => ({
-  keyword: String(route.query.keyword ?? "") || undefined,
-  contentType: (String(route.query.type ?? "") || undefined) as PostContentType | undefined,
-  from: String(route.query.from ?? "") || undefined,
-  to: String(route.query.to ?? "") || undefined,
-  sort: (String(route.query.sort ?? "LATEST") || "LATEST") as PostSearchCriteria["sort"],
-}));
-
-/** 契约要求至少一个筛选条件；关键词、内容形态、日期区间任一填写即可检索。 */
-const hasFilter = computed(() =>
-  Boolean(
-    criteria.value.keyword ||
-    criteria.value.contentType ||
-    criteria.value.from ||
-    criteria.value.to,
-  ),
+const hasFilter = computed(() => {
+  const criteria = parsedCriteria.value.criteria;
+  return Boolean(criteria.keyword || criteria.contentType || criteria.from || criteria.to);
+});
+const hasDateRangeError = computed(() => parsedCriteria.value.hasDateRangeError);
+const searchQuery = useSearchQuery(
+  () => parsedCriteria.value.criteria,
+  () => hasFilter.value && !hasDateRangeError.value,
+);
+const results = computed<PostCardItem[]>(() =>
+  flattenPostPages(searchQuery.data.value?.pages ?? []),
 );
 
-const searchQuery = useSearchQuery(criteria.value, hasFilter.value);
-const results = computed<PostCardItem[]>(() => searchQuery.data.value ?? []);
-
-watch(
-  () => route.query,
-  () => {
-    keyword.value = String(route.query.keyword ?? "");
-    contentType.value = String(route.query.type ?? "");
-    sort.value = String(route.query.sort ?? "LATEST");
-    from.value = String(route.query.from ?? "");
-    to.value = String(route.query.to ?? "");
-  },
-);
+watch(parsedCriteria, ({ criteria }) => {
+  keyword.value = criteria.keyword ?? "";
+  contentType.value = criteria.contentType ?? "";
+  sort.value = criteria.sort ?? "LATEST";
+  from.value = criteria.from ?? "";
+  to.value = criteria.to ?? "";
+});
 
 function submit(): void {
   void router.replace({
@@ -66,6 +56,12 @@ function submit(): void {
       ...(sort.value && sort.value !== "LATEST" ? { sort: sort.value } : {}),
     },
   });
+}
+
+function loadMore(): void {
+  if (searchQuery.hasNextPage.value && !searchQuery.isFetchingNextPage.value) {
+    void searchQuery.fetchNextPage();
+  }
 }
 
 function openPost(postId: string): void {
@@ -128,6 +124,7 @@ function openPost(postId: string): void {
               v-model="from"
               type="date"
               aria-label="发布日起点"
+              :max="to || undefined"
               class="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
               @change="submit"
             />
@@ -139,6 +136,7 @@ function openPost(postId: string): void {
               v-model="to"
               type="date"
               aria-label="发布日终点"
+              :min="from || undefined"
               class="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
               @change="submit"
             />
@@ -146,8 +144,16 @@ function openPost(postId: string): void {
         </div>
       </form>
 
+      <p
+        v-if="hasFilter && hasDateRangeError"
+        class="rounded-card bg-card p-4 text-sm text-destructive shadow-card"
+        role="alert"
+      >
+        起始日期不能晚于结束日期
+      </p>
+
       <div
-        v-if="!hasFilter"
+        v-else-if="!hasFilter"
         class="flex flex-col items-center gap-2 rounded-card bg-card py-16 shadow-card"
         data-testid="search-hint"
         role="status"
@@ -160,10 +166,14 @@ function openPost(postId: string): void {
         v-else
         :posts="results"
         :is-loading="searchQuery.isPending.value"
-        :is-error="searchQuery.isError.value"
+        :is-error="searchQuery.isError.value && results.length === 0"
+        :has-more="searchQuery.hasNextPage.value"
+        :is-fetching-more="searchQuery.isFetchingNextPage.value"
+        :is-load-more-error="searchQuery.isFetchNextPageError.value"
         empty-title="没有符合条件的作品"
         @select="openPost"
         @author="openAuthorProfile"
+        @load-more="loadMore"
         @retry="searchQuery.refetch()"
       />
     </div>

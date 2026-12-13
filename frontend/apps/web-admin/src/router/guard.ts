@@ -6,14 +6,28 @@
  * 前端守卫只负责把「未登录」「无后台权限」「缺少页面权限」三种情况导到正确页面，
  * 真正的权限兜底仍由服务端裁决。
  */
-import type { AdminPermission } from "@/auth/permissions";
+import { ADMIN_PERMISSIONS, type AdminPermission } from "@/auth/permissions";
 
-export const DEFAULT_ADMIN_LANDING = "/dashboard";
+export const ADMIN_SECTION_ROUTES = [
+  {
+    name: "admin-dashboard",
+    path: "/dashboard",
+    permission: ADMIN_PERMISSIONS.stat,
+  },
+  { name: "admin-users", path: "/users", permission: ADMIN_PERMISSIONS.user },
+  { name: "admin-roles", path: "/roles", permission: ADMIN_PERMISSIONS.role },
+  { name: "admin-posts", path: "/posts", permission: ADMIN_PERMISSIONS.post },
+  { name: "admin-comments", path: "/comments", permission: ADMIN_PERMISSIONS.comment },
+  { name: "admin-tags", path: "/tags", permission: ADMIN_PERMISSIONS.tag },
+  { name: "admin-words", path: "/words", permission: ADMIN_PERMISSIONS.word },
+] as const;
 
-export type AdminRouteName = "admin-login" | "admin-forbidden" | "admin-dashboard" | string | null;
+export type AdminSectionRoute = (typeof ADMIN_SECTION_ROUTES)[number];
+export type AdminSectionRouteName = AdminSectionRoute["name"];
+export type AdminRouteName = "admin-login" | "admin-forbidden" | AdminSectionRouteName | string;
 
 export interface AdminRouteGateInput {
-  routeName: AdminRouteName;
+  routeName: AdminRouteName | null;
   requiresAdminAccess: boolean;
   requiredPermission: AdminPermission | null;
   isAuthenticated: boolean;
@@ -22,17 +36,31 @@ export interface AdminRouteGateInput {
 
 export type AdminRouteDecision =
   | { type: "allow" }
-  | { type: "redirect"; name: "admin-login" | "admin-forbidden" | "admin-dashboard" };
+  | { type: "redirect"; name: "admin-login" | "admin-forbidden" | AdminSectionRouteName };
+
+export function resolveFirstPermittedAdminRoute(
+  permissions: readonly string[],
+): AdminSectionRoute | null {
+  if (!permissions.includes(ADMIN_PERMISSIONS.access)) {
+    return null;
+  }
+  return ADMIN_SECTION_ROUTES.find((route) => permissions.includes(route.permission)) ?? null;
+}
 
 export function decideAdminRouteGate(input: AdminRouteGateInput): AdminRouteDecision {
   const { routeName, requiresAdminAccess, requiredPermission, isAuthenticated, permissions } =
     input;
-  const hasAdminAccess = permissions.includes("admin:access");
+  const hasAdminAccess = permissions.includes(ADMIN_PERMISSIONS.access);
 
   if (!isAuthenticated) {
     return routeName === "admin-login"
       ? { type: "allow" }
       : { type: "redirect", name: "admin-login" };
+  }
+
+  if (routeName === "admin-login") {
+    const firstRoute = resolveFirstPermittedAdminRoute(permissions);
+    return { type: "redirect", name: firstRoute?.name ?? "admin-forbidden" };
   }
 
   if (requiresAdminAccess && !hasAdminAccess) {
@@ -43,27 +71,36 @@ export function decideAdminRouteGate(input: AdminRouteGateInput): AdminRouteDeci
     return { type: "redirect", name: "admin-forbidden" };
   }
 
-  if (routeName === "admin-login") {
-    return { type: "redirect", name: hasAdminAccess ? "admin-dashboard" : "admin-forbidden" };
-  }
-
   return { type: "allow" };
 }
 
 /**
- * 登录后回跳地址必须是站内绝对路径，避免 `?redirect=//evil.example` 一类开放重定向。
+ * 登录后仅回跳到当前账号有权访问的已知后台功能页。
+ * 站内路径校验防止开放重定向，权限复核防止旧链接把新账号送进 403。
  */
-export function resolveSafeAdminRedirect(raw: unknown): string {
+export function resolvePostLoginRedirect(raw: unknown, permissions: readonly string[]): string {
+  const fallback = resolveFirstPermittedAdminRoute(permissions)?.path ?? "/403";
   if (typeof raw !== "string") {
-    return DEFAULT_ADMIN_LANDING;
+    return fallback;
   }
   if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
-    return DEFAULT_ADMIN_LANDING;
+    return fallback;
   }
   for (const char of raw) {
-    if (char.charCodeAt(0) < 0x20) {
-      return DEFAULT_ADMIN_LANDING;
+    const code = char.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) {
+      return fallback;
     }
+  }
+
+  const path = raw.split(/[?#]/)[0] ?? "";
+  const target = ADMIN_SECTION_ROUTES.find((route) => route.path === path);
+  if (
+    !target ||
+    !permissions.includes(ADMIN_PERMISSIONS.access) ||
+    !permissions.includes(target.permission)
+  ) {
+    return fallback;
   }
   return raw;
 }

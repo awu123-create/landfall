@@ -19,8 +19,11 @@ import {
   Skeleton,
 } from "@landfall/ui";
 import { KeyRound, RefreshCw, Search, ShieldBan, ShieldCheck, Trash2, Users } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import { useRoute, useRouter, type LocationQuery, type LocationQueryRaw } from "vue-router";
+import { ADMIN_PERMISSIONS } from "@/auth/permissions";
 import { describeAdminApiError } from "@/lib/admin-api-error";
+import { useAdminSessionStore } from "@/stores/admin-session";
 import {
   useAdminRolesQuery,
   useAdminUsersQuery,
@@ -32,20 +35,58 @@ import {
 
 const PAGE_SIZE = 10;
 
-const keywordDraft = ref("");
-const keyword = ref("");
-const statusFilter = ref<"" | "NORMAL" | "BANNED">("");
-const page = ref(1);
+type UserStatusFilter = "" | "NORMAL" | "BANNED";
+
+const route = useRoute();
+const router = useRouter();
+const session = useAdminSessionStore();
+
+function readQuery(value: LocationQuery[string]): string {
+  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
+const filters = computed(() => {
+  const rawStatus = readQuery(route.query.status);
+  const status: UserStatusFilter =
+    rawStatus === "NORMAL" || rawStatus === "BANNED" ? rawStatus : "";
+  const parsedPage = Number(readQuery(route.query.page));
+  return {
+    keyword: readQuery(route.query.keyword).trim(),
+    status,
+    page: Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1,
+  };
+});
+const keywordDraft = ref(filters.value.keyword);
+watch(
+  () => filters.value.keyword,
+  (keyword) => {
+    keywordDraft.value = keyword;
+  },
+);
+
+function applyFilters(patch: Partial<typeof filters.value>): void {
+  const next = { ...filters.value, ...patch };
+  const query: LocationQueryRaw = {};
+  if (next.keyword) {
+    query.keyword = next.keyword;
+  }
+  if (next.status) {
+    query.status = next.status;
+  }
+  if (next.page > 1) {
+    query.page = String(next.page);
+  }
+  void router.replace({ query });
+}
 
 const params = computed<ListUsersParams>(() => ({
-  keyword: keyword.value || undefined,
-  status: statusFilter.value || undefined,
-  page: page.value,
+  keyword: filters.value.keyword || undefined,
+  status: filters.value.status || undefined,
+  page: filters.value.page,
   pageSize: PAGE_SIZE,
 }));
 
 const usersQuery = useAdminUsersQuery(params);
-const rolesQuery = useAdminRolesQuery();
 const statusMutation = useUpdateUserStatusMutation();
 const resetMutation = useResetUserPasswordMutation();
 const deleteMutation = useDeleteUserMutation();
@@ -62,6 +103,7 @@ const listError = computed(() =>
   usersQuery.isError.value ? describeAdminApiError(usersQuery.error.value) : null,
 );
 const actionError = ref<string | null>(null);
+const modalError = ref<string | null>(null);
 
 const resetResult = ref<ResetPasswordResp | null>(null);
 const rolesEditor = ref<{ open: boolean; user: AdminUserResp | null; selected: string[] }>({
@@ -77,30 +119,49 @@ const pendingConfirmation = ref<{
   run: (() => Promise<void>) | null;
 }>({ open: false, title: "", description: "", confirmLabel: "确认", run: null });
 
+const rolesQueryEnabled = computed(
+  () => session.has(ADMIN_PERMISSIONS.role) && rolesEditor.value.open,
+);
+const rolesQuery = useAdminRolesQuery(rolesQueryEnabled);
+const canManageRoles = computed(() => session.has(ADMIN_PERMISSIONS.role));
+
 function reload(): void {
   void usersQuery.refetch();
 }
 
 function applyKeyword(): void {
-  keyword.value = keywordDraft.value.trim();
-  page.value = 1;
+  applyFilters({ keyword: keywordDraft.value.trim(), page: 1 });
 }
 
 function resetFilters(): void {
   keywordDraft.value = "";
-  keyword.value = "";
-  statusFilter.value = "";
-  page.value = 1;
+  applyFilters({ keyword: "", status: "", page: 1 });
 }
 
 function changeStatus(event: Event): void {
-  statusFilter.value = (event.target as HTMLSelectElement).value as "" | "NORMAL" | "BANNED";
-  page.value = 1;
+  const status = (event.target as HTMLSelectElement).value as UserStatusFilter;
+  applyFilters({ status, page: 1 });
 }
 
 function goToPage(next: number): void {
-  page.value = Math.min(Math.max(1, next), totalPages.value);
+  applyFilters({ page: Math.min(Math.max(1, next), totalPages.value) });
 }
+
+watch(
+  () =>
+    [
+      pageData.value,
+      usersQuery.isFetching.value,
+      usersQuery.isPlaceholderData.value,
+      filters.value.page,
+    ] as const,
+  ([data, isFetching, isPlaceholderData, page]) => {
+    if (data && !isFetching && !isPlaceholderData && page > totalPages.value) {
+      applyFilters({ page: totalPages.value });
+    }
+  },
+  { immediate: true },
+);
 
 async function handleToggleStatus(user: AdminUserResp): Promise<void> {
   actionError.value = null;
@@ -115,6 +176,7 @@ async function handleToggleStatus(user: AdminUserResp): Promise<void> {
 }
 
 function askResetPassword(user: AdminUserResp): void {
+  modalError.value = null;
   pendingConfirmation.value = {
     open: true,
     title: "重置登录密码",
@@ -127,6 +189,7 @@ function askResetPassword(user: AdminUserResp): void {
 }
 
 function askDeleteUser(user: AdminUserResp): void {
+  modalError.value = null;
   pendingConfirmation.value = {
     open: true,
     title: "软删除用户",
@@ -139,6 +202,10 @@ function askDeleteUser(user: AdminUserResp): void {
 }
 
 function openRolesEditor(user: AdminUserResp): void {
+  if (!canManageRoles.value) {
+    return;
+  }
+  modalError.value = null;
   rolesEditor.value = {
     open: true,
     user,
@@ -161,12 +228,19 @@ async function saveRoles(): Promise<void> {
   if (!user) {
     return;
   }
-  actionError.value = null;
+  modalError.value = null;
   try {
     await rolesMutation.mutateAsync({ userId: user.userId, roleIds: rolesEditor.value.selected });
     rolesEditor.value = { ...rolesEditor.value, open: false };
   } catch (error) {
-    actionError.value = describeAdminApiError(error).detail;
+    modalError.value = describeAdminApiError(error).detail;
+  }
+}
+
+function setRolesEditorOpen(open: boolean): void {
+  rolesEditor.value = { ...rolesEditor.value, open };
+  if (!open) {
+    modalError.value = null;
   }
 }
 
@@ -175,13 +249,19 @@ async function runConfirmation(): Promise<void> {
   if (!run) {
     return;
   }
-  actionError.value = null;
+  modalError.value = null;
   try {
     await run();
     pendingConfirmation.value = { ...pendingConfirmation.value, open: false };
   } catch (error) {
-    actionError.value = describeAdminApiError(error).detail;
-    pendingConfirmation.value = { ...pendingConfirmation.value, open: false };
+    modalError.value = describeAdminApiError(error).detail;
+  }
+}
+
+function setConfirmationOpen(open: boolean): void {
+  pendingConfirmation.value = { ...pendingConfirmation.value, open };
+  if (!open) {
+    modalError.value = null;
   }
 }
 
@@ -243,7 +323,7 @@ function formatTime(iso: string): string {
             <Label for="users-filter-status">账号状态</Label>
             <select
               id="users-filter-status"
-              :value="statusFilter"
+              :value="filters.status"
               class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               @change="changeStatus"
             >
@@ -368,6 +448,8 @@ function formatTime(iso: string): string {
                         variant="ghost"
                         size="sm"
                         :aria-label="`分配用户 ${user.username} 的角色`"
+                        :disabled="!canManageRoles"
+                        :title="canManageRoles ? '分配角色' : '需要角色管理权限'"
                         @click="openRolesEditor(user)"
                       >
                         <Users class="size-3.5" aria-hidden="true" />
@@ -422,22 +504,23 @@ function formatTime(iso: string): string {
       </CardContent>
     </Card>
 
-    <Dialog
-      :open="pendingConfirmation.open"
-      @update:open="(open: boolean) => (pendingConfirmation = { ...pendingConfirmation, open })"
-    >
+    <Dialog :open="pendingConfirmation.open" @update:open="setConfirmationOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>
           <DialogTitle>{{ pendingConfirmation.title }}</DialogTitle>
           <DialogDescription>{{ pendingConfirmation.description }}</DialogDescription>
         </DialogHeader>
+        <div
+          v-if="modalError"
+          role="alert"
+          class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          {{ modalError }}
+        </div>
         <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            @click="pendingConfirmation = { ...pendingConfirmation, open: false }"
-            >取消</Button
-          >
+          <Button type="button" variant="outline" @click="setConfirmationOpen(false)">
+            取消
+          </Button>
           <Button
             type="button"
             variant="destructive"
@@ -472,10 +555,7 @@ function formatTime(iso: string): string {
       </DialogContent>
     </Dialog>
 
-    <Dialog
-      :open="rolesEditor.open"
-      @update:open="(open: boolean) => (rolesEditor = { ...rolesEditor, open })"
-    >
+    <Dialog :open="rolesEditor.open" @update:open="setRolesEditorOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>
           <DialogTitle>分配角色</DialogTitle>
@@ -483,7 +563,23 @@ function formatTime(iso: string): string {
             全量覆盖 {{ rolesEditor.user?.nickname }} 的角色集合，保存后立即刷新其权限缓存。
           </DialogDescription>
         </DialogHeader>
-        <div class="space-y-2">
+        <div v-if="rolesQuery.isPending.value" class="space-y-2" aria-label="角色列表加载中">
+          <Skeleton v-for="index in 3" :key="index" class="h-9 w-full" />
+          <p class="text-xs text-muted-foreground">正在加载可分配角色…</p>
+        </div>
+        <div
+          v-else-if="rolesQuery.isError.value"
+          role="alert"
+          class="space-y-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+        >
+          <p class="text-destructive">
+            {{ describeAdminApiError(rolesQuery.error.value).detail }}
+          </p>
+          <Button type="button" variant="outline" size="sm" @click="rolesQuery.refetch()">
+            重试加载角色
+          </Button>
+        </div>
+        <div v-else class="space-y-2">
           <label
             v-for="role in rolesQuery.data.value ?? []"
             :key="role.roleId"
@@ -499,16 +595,26 @@ function formatTime(iso: string): string {
             <span class="font-mono text-xs text-muted-foreground">{{ role.code }}</span>
           </label>
         </div>
+        <div
+          v-if="modalError"
+          role="alert"
+          class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          {{ modalError }}
+        </div>
         <DialogFooter>
+          <Button type="button" variant="outline" @click="setRolesEditorOpen(false)"> 取消 </Button>
           <Button
             type="button"
-            variant="outline"
-            @click="rolesEditor = { ...rolesEditor, open: false }"
-            >取消</Button
+            :disabled="
+              rolesMutation.isPending.value ||
+              rolesQuery.isPending.value ||
+              rolesQuery.isError.value
+            "
+            @click="saveRoles"
           >
-          <Button type="button" :disabled="rolesMutation.isPending.value" @click="saveRoles"
-            >保存角色</Button
-          >
+            保存角色
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

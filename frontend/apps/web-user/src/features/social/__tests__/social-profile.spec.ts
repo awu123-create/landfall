@@ -6,6 +6,7 @@ import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
+import { feedKeys } from "@/features/feed";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { FollowButton, FollowListPanel, ProfilePanel } from "../index";
 
@@ -132,6 +133,7 @@ describe("social profile and follow interactions", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
+    vi.stubEnv("VITE_USE_MOCK_FEED", "false");
     listFeedMock.mockResolvedValue(emptyFeedPage());
     profileMock.mockResolvedValue(createProfile());
   });
@@ -159,7 +161,11 @@ describe("social profile and follow interactions", () => {
     followMock.mockResolvedValueOnce({ following: true, mutualFollow: true, followerCount: 2 });
     window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
 
-    const { getByRole, findByRole, pinia } = renderView(ProfilePanel, { userId: "u-1" });
+    const { getByRole, findByRole, pinia, queryClient } = renderView(ProfilePanel, {
+      userId: "u-1",
+    });
+    const followingFeedKey = [...feedKeys.lists(), "following", "infinite"] as const;
+    queryClient.setQueryData(followingFeedKey, { pages: [], pageParams: [] });
     expect(useAuthSessionStore(pinia).token).toBe("tok-1");
 
     const followButton = await waitFor(() => getByRole("button", { name: "关注" }));
@@ -172,6 +178,27 @@ describe("social profile and follow interactions", () => {
     const mutualButton = await findByRole("button", { name: "互相关注" }, { timeout: 3000 });
     expect(mutualButton).toBeTruthy();
     expect(profileMock).toHaveBeenCalledTimes(1);
+    expect(queryClient.getQueryState(followingFeedKey)?.isInvalidated).toBe(true);
+  });
+
+  it("unfollows the user and invalidates the following feed cache", async () => {
+    unfollowMock.mockResolvedValueOnce({ following: false, mutualFollow: false, followerCount: 0 });
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const { getByRole, queryClient } = renderView(FollowButton, {
+      userId: "u-2",
+      isFollowing: true,
+      isMutualFollow: false,
+      isSelf: false,
+    });
+    const followingFeedKey = [...feedKeys.lists(), "following", "infinite"] as const;
+    queryClient.setQueryData(followingFeedKey, { pages: [], pageParams: [] });
+
+    await fireEvent.click(getByRole("button", { name: "已关注" }));
+
+    await waitFor(() => expect(unfollowMock).toHaveBeenCalledWith("u-2"));
+    await waitFor(() =>
+      expect(queryClient.getQueryState(followingFeedKey)?.isInvalidated).toBe(true),
+    );
   });
 
   it("shows a disabled 本人主页 button on the viewer's own profile", async () => {

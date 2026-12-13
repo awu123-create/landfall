@@ -6,6 +6,7 @@ import {
   FileText,
   LayoutDashboard,
   Menu,
+  MessageSquare,
   ShieldAlert,
   ShieldCheck,
   Tags,
@@ -54,6 +55,13 @@ const ALL_NAV_ITEMS = [
     to: "/posts",
     icon: FileText,
     permission: ADMIN_PERMISSIONS.post,
+  },
+  {
+    name: "admin-comments",
+    label: "评论管理",
+    to: "/comments",
+    icon: MessageSquare,
+    permission: ADMIN_PERMISSIONS.comment,
   },
   {
     name: "admin-tags",

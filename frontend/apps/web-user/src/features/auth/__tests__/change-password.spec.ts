@@ -117,8 +117,8 @@ describe("user change password flow", () => {
     await openChangePasswordDialog(harness);
 
     await fillChangePasswordForm(harness, {
-      newPassword: "short",
-      confirmNewPassword: "different",
+      newPassword: "short", // pragma: allowlist secret
+      confirmNewPassword: "different", // pragma: allowlist secret
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
 
@@ -127,9 +127,9 @@ describe("user change password flow", () => {
     expect(await findByText("两次输入的新密码不一致")).toBeTruthy();
 
     await fillChangePasswordForm(harness, {
-      oldPassword: "SamePassword123",
-      newPassword: "SamePassword123",
-      confirmNewPassword: "SamePassword123",
+      oldPassword: "SamePassword123", // pragma: allowlist secret
+      newPassword: "SamePassword123", // pragma: allowlist secret
+      confirmNewPassword: "SamePassword123", // pragma: allowlist secret
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
 
@@ -150,9 +150,9 @@ describe("user change password flow", () => {
     await openChangePasswordDialog(harness);
 
     await fillChangePasswordForm(harness, {
-      oldPassword: "OldPassword123",
-      newPassword: "NewPassword456",
-      confirmNewPassword: "NewPassword456",
+      oldPassword: "OldPassword123", // pragma: allowlist secret
+      newPassword: "NewPassword456", // pragma: allowlist secret
+      confirmNewPassword: "NewPassword456", // pragma: allowlist secret
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
 
@@ -180,13 +180,13 @@ describe("user change password flow", () => {
     );
     const harness = renderAuthHarness();
     const { getByRole, findByRole, queryByRole, queryClient } = harness;
-    queryClient.setQueryData(["posts", "list"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["feed", "list"], [{ postId: "post-1" }]);
     const dialog = await openChangePasswordDialog(harness);
 
     await fillChangePasswordForm(harness, {
-      oldPassword: "OldPassword123",
-      newPassword: "NewPassword456",
-      confirmNewPassword: "NewPassword456",
+      oldPassword: "OldPassword123", // pragma: allowlist secret
+      newPassword: "NewPassword456", // pragma: allowlist secret
+      confirmNewPassword: "NewPassword456", // pragma: allowlist secret
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
     await findByRole("button", { name: "修改中..." });
@@ -206,7 +206,7 @@ describe("user change password flow", () => {
       expect(window.localStorage.getItem(USER_TOKEN_STORAGE_KEY)).toBeNull();
       expect(queryClient.getQueryData(authKeys.me())).toBeUndefined();
     });
-    expect(queryClient.getQueryData(["posts", "list"])).toEqual([{ postId: "post-1" }]);
+    expect(queryClient.getQueryData(["feed", "list"])).toBeUndefined();
     expect(await findByRole("dialog", { name: "登录见屿" })).toBeTruthy();
     expect(harness.getByText(RELOGIN_NOTICE)).toBeTruthy();
   });
@@ -224,9 +224,9 @@ describe("user change password flow", () => {
     const dialog = await openChangePasswordDialog(harness);
 
     await fillChangePasswordForm(harness, {
-      oldPassword: "OldPassword123",
-      newPassword: "NewPassword456",
-      confirmNewPassword: "NewPassword456",
+      oldPassword: "OldPassword123", // pragma: allowlist secret
+      newPassword: "NewPassword456", // pragma: allowlist secret
+      confirmNewPassword: "NewPassword456", // pragma: allowlist secret
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
     await findByRole("button", { name: "修改中..." });
@@ -259,9 +259,9 @@ describe("user change password flow", () => {
     await openChangePasswordDialog(harness);
 
     await fillChangePasswordForm(harness, {
-      oldPassword: "WrongPassword123",
-      newPassword: "NewPassword456",
-      confirmNewPassword: "NewPassword456",
+      oldPassword: "WrongPassword123", // pragma: allowlist secret
+      newPassword: "NewPassword456", // pragma: allowlist secret
+      confirmNewPassword: "NewPassword456", // pragma: allowlist secret
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
 
@@ -278,9 +278,9 @@ describe("user change password flow", () => {
     const dialog = await openChangePasswordDialog(harness);
 
     await fillChangePasswordForm(harness, {
-      oldPassword: "OldPassword123",
-      newPassword: "NewPassword456",
-      confirmNewPassword: "DifferentPassword",
+      oldPassword: "OldPassword123", // pragma: allowlist secret
+      newPassword: "NewPassword456", // pragma: allowlist secret
+      confirmNewPassword: "DifferentPassword", // pragma: allowlist secret
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
     expect(await findByText("两次输入的新密码不一致")).toBeTruthy();
@@ -297,18 +297,21 @@ describe("user change password flow", () => {
     expect(queryByText("两次输入的新密码不一致")).toBeNull();
   });
 
-  it("submits raw passwords, clears only auth queries, and requires fresh login on success", async () => {
+  it("submits raw passwords, clears business queries, and requires fresh login on success", async () => {
     changePasswordMock.mockResolvedValueOnce(undefined);
     const harness = renderAuthHarness();
     const { getByRole, findByText, queryByRole, queryClient } = harness;
-    queryClient.setQueryData(["posts", "list"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["feed", "list"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["interaction", "collections"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["social", "profile"], [{ userId: "user-1" }]);
+    queryClient.setQueryData(["post-editor", "draft"], [{ postId: "post-1" }]);
     const dialog = await openChangePasswordDialog(harness);
     expect(
       within(dialog).getByText("修改成功后将退出当前登录状态，需要使用新密码重新登录。"),
     ).toBeTruthy();
 
-    const oldPassword = "  OldPassword123  ";
-    const newPassword = "  NewPassword456  ";
+    const oldPassword = "  OldPassword123  "; // pragma: allowlist secret
+    const newPassword = "  NewPassword456  "; // pragma: allowlist secret
     await fillChangePasswordForm(harness, {
       oldPassword,
       newPassword,
@@ -322,7 +325,10 @@ describe("user change password flow", () => {
     expect(await findByText(RELOGIN_NOTICE)).toBeTruthy();
     expect(window.localStorage.getItem(USER_TOKEN_STORAGE_KEY)).toBeNull();
     expect(queryClient.getQueryData(authKeys.me())).toBeUndefined();
-    expect(queryClient.getQueryData(["posts", "list"])).toEqual([{ postId: "post-1" }]);
+    expect(queryClient.getQueryData(["feed", "list"])).toBeUndefined();
+    expect(queryClient.getQueryData(["interaction", "collections"])).toBeUndefined();
+    expect(queryClient.getQueryData(["social", "profile"])).toBeUndefined();
+    expect(queryClient.getQueryData(["post-editor", "draft"])).toBeUndefined();
     await waitFor(() => {
       expect(queryByRole("dialog", { name: "修改密码" })).toBeNull();
     });

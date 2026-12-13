@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { KeyRound, LogOut, RefreshCw } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
-import { computed, ref, watch } from "vue";
+import { computed, inject, ref, watch } from "vue";
+import { routeLocationKey, routerKey } from "vue-router";
 import { useAuthSessionStore } from "@/stores/auth-session";
 import ChangePasswordDialog from "./ChangePasswordDialog.vue";
 import { useCurrentUserQuery, useIsChangingPassword, useLogoutMutation } from "./queries";
@@ -13,6 +14,9 @@ const logoutMutation = useLogoutMutation();
 const isChangingPassword = useIsChangingPassword();
 const logoutError = ref<string | null>(null);
 const isChangePasswordDialogOpen = ref(false);
+const router = inject(routerKey, null);
+const route = inject(routeLocationKey, null);
+const PROTECTED_ROUTE_NAMES = new Set(["following", "collections", "my-posts", "post-edit"]);
 
 const currentUser = computed(() => currentUserQuery.data.value ?? null);
 const isRestoringSession = computed(
@@ -35,6 +39,10 @@ async function handleLogout(): Promise<void> {
     await logoutMutation.mutateAsync();
   } catch (error) {
     logoutError.value = formatAuthError(error);
+  } finally {
+    if (router && route && PROTECTED_ROUTE_NAMES.has(String(route.name))) {
+      void router.replace({ name: "discover" });
+    }
   }
 }
 </script>

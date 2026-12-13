@@ -3,6 +3,7 @@ export { default as CommentPanel } from "./CommentPanel.vue";
 export { default as RatingBox } from "./RatingBox.vue";
 export {
   interactionKeys,
+  useCollectionRemovalMutation,
   useCommentsQuery,
   useCreateCommentMutation,
   useDeleteCommentMutation,

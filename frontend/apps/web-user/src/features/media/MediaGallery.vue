@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight } from "@lucide/vue";
+import { Button } from "@landfall/ui";
 import { computed, ref, watch } from "vue";
 import type { PlayableMedia } from "./models";
 import VideoPlayer from "./VideoPlayer.vue";
@@ -9,33 +10,61 @@ const props = defineProps<{
   title: string;
 }>();
 
+const emit = defineEmits<{ reload: [] }>();
+
 const activeIndex = ref(0);
+const failedAssetId = ref<string | null>(null);
 const isVideo = computed(() => props.media.some((item) => item.mediaType === "VIDEO"));
 const hasManyImages = computed(() => !isVideo.value && props.media.length > 1);
+const activeMedia = computed(() => props.media[activeIndex.value]);
+const hasActiveImageError = computed(
+  () => Boolean(activeMedia.value) && failedAssetId.value === activeMedia.value?.assetId,
+);
 
 watch(
-  () => props.media,
+  () => props.media.map((item) => item.assetId).join(","),
   () => {
     activeIndex.value = 0;
+    failedAssetId.value = null;
   },
 );
 
 function move(delta: number): void {
   if (props.media.length === 0) return;
   activeIndex.value = (activeIndex.value + delta + props.media.length) % props.media.length;
+  failedAssetId.value = null;
+}
+
+function markActiveImageFailed(): void {
+  failedAssetId.value = activeMedia.value?.assetId ?? null;
+}
+
+function reloadActiveMedia(): void {
+  failedAssetId.value = null;
+  emit("reload");
 }
 </script>
 
 <template>
   <div v-if="media.length > 0" class="relative bg-muted" data-testid="media-gallery">
-    <VideoPlayer v-if="isVideo && media[0]" :media="media[0]" />
+    <VideoPlayer v-if="isVideo && media[0]" :media="media[0]" @reload="emit('reload')" />
 
     <template v-else>
       <img
-        :src="media[activeIndex]?.rawUrl"
+        v-if="activeMedia && !hasActiveImageError"
+        :src="activeMedia.rawUrl"
         :alt="`${title} 的第 ${activeIndex + 1} 张图`"
         class="max-h-[640px] w-full object-contain"
+        @error="markActiveImageFailed"
       />
+      <div
+        v-else-if="hasActiveImageError"
+        class="flex min-h-48 flex-col items-center justify-center gap-3 px-6 py-10 text-center"
+        role="alert"
+      >
+        <p class="text-sm text-muted-foreground">媒体加载失败，预签名地址可能已过期</p>
+        <Button type="button" variant="outline" @click="reloadActiveMedia">重新加载媒体</Button>
+      </div>
 
       <template v-if="hasManyImages">
         <button
