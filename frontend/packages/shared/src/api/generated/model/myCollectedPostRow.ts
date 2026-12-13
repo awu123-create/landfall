@@ -7,13 +7,14 @@
  */
 
 export interface MyCollectedPostRow {
+  available: boolean;
   collectCount?: number;
-  collectedAt?: string;
+  collectedAt: string;
   commentCount?: number;
   content?: string;
   createdAt?: string;
   likeCount?: number;
-  postId?: string;
+  postId: string;
   postType?: string;
   title?: string;
 }

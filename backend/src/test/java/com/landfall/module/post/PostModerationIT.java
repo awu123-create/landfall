@@ -2,6 +2,7 @@ package com.landfall.module.post;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -38,6 +39,7 @@ class PostModerationIT extends AbstractIntegrationTest {
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdTagIds = new ArrayList<>();
+    private final List<UUID> createdAssetIds = new ArrayList<>();
 
     @Autowired
     PostModerationIT(
@@ -57,6 +59,9 @@ class PostModerationIT extends AbstractIntegrationTest {
 
     @AfterEach
     void cleanup() {
+        for (UUID assetId : createdAssetIds) {
+            jdbcTemplate.update("DELETE FROM media_assets WHERE id = ?", assetId);
+        }
         for (UUID postId : createdPostIds) {
             jdbcTemplate.update("DELETE FROM post_tags WHERE post_id = ?", postId);
             jdbcTemplate.update("DELETE FROM posts WHERE id = ?", postId);
@@ -172,15 +177,13 @@ class PostModerationIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void tagSearch_countsPostsAndRenameKeepsAssociations() throws Exception {
+    void tagSearch_countsPostsAndDeleteKeepsOtherAssociations() throws Exception {
         String tagSuffix = suffix();
         String javaName = "java_tag_" + tagSuffix;
-        String vueName = "vue_tag_" + tagSuffix;
         UUID alice = registerUser("mod_tag_");
         UUID first = createPost(alice, "tagged one " + tagSuffix, "PUBLISHED");
         UUID second = createPost(alice, "tagged two " + tagSuffix, "PUBLISHED");
         UUID javaTag = createTag(javaName);
-        UUID vueTag = createTag(vueName);
         linkTag(first, javaTag);
         linkTag(second, javaTag);
 
@@ -188,47 +191,115 @@ class PostModerationIT extends AbstractIntegrationTest {
         assertEquals(1, found.total());
         assertEquals(2L, found.items().get(0).postCount());
 
-        tagModerationService.rename(javaTag, " #Java_Tag_" + tagSuffix + " ");
-        assertEquals(javaName, queryTagName(javaTag));
-        assertEquals(2, countPostTags(javaTag));
-
-        BusinessException duplicated =
-                assertThrows(BusinessException.class, () -> tagModerationService.rename(javaTag, vueName));
-        assertEquals(ErrorCode.TAG_NAME_DUPLICATED, duplicated.getErrorCode());
-
-        BusinessException tooLong =
-                assertThrows(BusinessException.class, () -> tagModerationService.rename(javaTag, "x".repeat(51)));
-        assertEquals(ErrorCode.TAG_TOO_LONG, tooLong.getErrorCode());
-
-        UUID unknownTag = UUID.randomUUID();
-        BusinessException missing =
-                assertThrows(BusinessException.class, () -> tagModerationService.rename(unknownTag, "any"));
-        assertEquals(ErrorCode.TAG_NOT_FOUND, missing.getErrorCode());
-
         tagModerationService.delete(javaTag);
         createdTagIds.remove(javaTag);
         assertEquals(0, countPostTags(javaTag));
         assertEquals(2, countPosts(alice));
 
         BusinessException deleteMissing =
-                assertThrows(BusinessException.class, () -> tagModerationService.delete(unknownTag));
+                assertThrows(BusinessException.class, () -> tagModerationService.delete(javaTag));
         assertEquals(ErrorCode.TAG_NOT_FOUND, deleteMissing.getErrorCode());
     }
 
+    @Test
+    void moderationFullyIsolatesPrivatePostsAndPurePrivateTags() throws Exception {
+        String tagSuffix = suffix();
+        UUID alice = registerUser("mod_priv_");
+        UUID publicPost = createPost(alice, "public story " + tagSuffix, "PUBLISHED");
+        UUID privatePost = createPost(alice, "private diary " + tagSuffix, "PUBLISHED", "PRIVATE");
+        String privateTagName = "priv_only_tag_" + tagSuffix;
+        UUID privateTag = createTag(privateTagName);
+        linkTag(privatePost, privateTag);
+
+        // PRIVATE 作品在后台列表不可见：关键词只搜到公开作品
+        PageResult<PostAdminSummary> byKeyword =
+                postModerationService.search(new PostAdminQuery(null, tagSuffix, null, null, 1, 10));
+        assertEquals(1, byKeyword.total());
+        assertEquals(publicPost, byKeyword.items().get(0).postId());
+
+        // 下架 / 恢复 / 删除对 PRIVATE 作品统一 30001，且不触碰其状态
+        assertEquals(
+                ErrorCode.POST_NOT_FOUND,
+                assertThrows(BusinessException.class, () -> postModerationService.takedown(privatePost))
+                        .getErrorCode());
+        assertEquals(
+                ErrorCode.POST_NOT_FOUND,
+                assertThrows(BusinessException.class, () -> postModerationService.restore(privatePost))
+                        .getErrorCode());
+        assertEquals(
+                ErrorCode.POST_NOT_FOUND,
+                assertThrows(BusinessException.class, () -> postModerationService.softDelete(privatePost))
+                        .getErrorCode());
+        assertEquals("PUBLISHED", queryPost(privatePost).get("status"));
+        assertEquals("PRIVATE", queryPost(privatePost).get("visibility"));
+
+        // 仅被 PRIVATE 作品使用的标签不在后台暴露且拒绝删除
+        PageResult<TagSummary> privateFound = tagModerationService.search(new TagAdminQuery(privateTagName, 1, 10));
+        assertEquals(0, privateFound.total());
+        assertEquals(
+                ErrorCode.TAG_NOT_FOUND,
+                assertThrows(BusinessException.class, () -> tagModerationService.delete(privateTag))
+                        .getErrorCode());
+
+        // 公开作品与私密作品共用同一标签时，后台只统计公开作品
+        linkTag(publicPost, privateTag);
+        PageResult<TagSummary> sharedFound = tagModerationService.search(new TagAdminQuery(privateTagName, 1, 10));
+        assertEquals(1, sharedFound.total());
+        assertEquals(1L, sharedFound.items().get(0).postCount());
+    }
+
+    @Test
+    void softDelete_unbindsBoundMediaAssets() throws Exception {
+        UUID alice = registerUser("mod_unbind_");
+        UUID postId = createPost(alice, "unbind media " + suffix(), "PUBLISHED");
+        UUID assetId = createBoundAsset(alice, postId);
+        assertEquals(postId.toString(), boundPostIdOf(assetId));
+
+        postModerationService.softDelete(postId);
+
+        assertEquals("DELETED", queryPost(postId).get("status"));
+        assertNull(boundPostIdOf(assetId), "后台逻辑删除应解绑媒体供孤儿清理任务回收 S3 对象");
+    }
+
     private UUID createPost(UUID authorId, String title, String status) {
+        return createPost(authorId, title, status, "PUBLIC");
+    }
+
+    private UUID createPost(UUID authorId, String title, String status, String visibility) {
         UUID postId = UuidV7Generator.generate();
         jdbcTemplate.update(
                 """
                 INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status)
-                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', 'PUBLIC', ?, 'PENDING_AI')
+                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', ?, ?, 'PENDING_AI')
                 """,
                 postId.toString(),
                 authorId.toString(),
                 title,
                 "content of " + title,
+                visibility,
                 status);
         createdPostIds.add(postId);
         return postId;
+    }
+
+    private UUID createBoundAsset(UUID uploaderId, UUID postId) {
+        UUID assetId = UuidV7Generator.generate();
+        jdbcTemplate.update(
+                """
+                INSERT INTO media_assets (id, uploader_id, media_type, object_key, play_mode, transcode_status, uploaded_at, sort_order, post_id)
+                VALUES (?::uuid, ?::uuid, 'IMAGE', ?, 'IMAGE', 'READY', now(), 0, ?::uuid)
+                """,
+                assetId.toString(),
+                uploaderId.toString(),
+                "media/" + assetId + "/original.jpg",
+                postId.toString());
+        createdAssetIds.add(assetId);
+        return assetId;
+    }
+
+    private String boundPostIdOf(UUID assetId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT post_id::text FROM media_assets WHERE id = ?::uuid", String.class, assetId.toString());
     }
 
     private UUID createTag(String name) {
@@ -248,10 +319,6 @@ class PostModerationIT extends AbstractIntegrationTest {
 
     private Map<String, Object> queryPost(UUID postId) {
         return jdbcTemplate.queryForMap("SELECT status, visibility FROM posts WHERE id = ?", postId);
-    }
-
-    private String queryTagName(UUID tagId) {
-        return jdbcTemplate.queryForObject("SELECT name FROM tags WHERE id = ?", String.class, tagId);
     }
 
     private int countPostTags(UUID tagId) {

@@ -4,8 +4,14 @@ import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
+import com.landfall.common.persistence.SqlPatterns;
+import com.landfall.module.auth.UserDirectory;
+import com.landfall.module.auth.UserSummary;
 import com.landfall.module.media.MediaAssetQuery;
 import com.landfall.module.post.PostAccessPolicy;
+import com.landfall.module.post.PostInteractionSupport;
+import com.landfall.module.post.PostViewerInteractionLookup;
+import com.landfall.module.post.PostViewerInteractionState;
 import com.landfall.module.recommendation.PostRecommendationRanker;
 import com.landfall.module.recommendation.RecommendationCandidate;
 import com.landfall.module.social.MutualFollowDirectory;
@@ -22,12 +28,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -37,8 +45,11 @@ import org.springframework.transaction.annotation.Transactional;
  * 判定语义仍以策略类为准，两者由 {@code PostReadIT#visibilityPolicyAndSqlAgree} 对拍防漂移。
  *
  * <p>可见性边界：公开流出 {@code PUBLIC}、作者本人的作品，以及访问者与作者**互相关注**时的
- * {@code FRIENDS} 作品；互关判定统一走包 5 的 {@link MutualFollowDirectory} 门面，不跨模块读
- * {@code user_follows}。
+ * {@code FRIENDS} 作品；互关判定统一走包 5 的 {@link MutualFollowDirectory} 门面（单条索引自连接），
+ * 不跨模块读 {@code user_follows}，也不对 {@code FRIENDS} 作者做全表扫描。列表与详情只查
+ * {@code posts}，作者昵称头像由 {@link UserDirectory} 批量回填，已注销作者回退占位昵称。
+ *
+ * <p>读路径统一使用 {@code REPEATABLE_READ} 快照：可见性判定与后续媒体预签名地址读取同一事务快照。
  */
 @Service
 public class PostQueryService {
@@ -46,22 +57,15 @@ public class PostQueryService {
     private static final ZoneId ASIA_SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     /**
-     * 公开可见性谓词模板（{@code %s} 为互关作者 UUID 数组字面量）。
-     *
-     * <p>{@code ?::uuid} 为当前访问者；游客传 {@code null}，此时 {@code p.author_id = NULL} 恒为假，
-     * 等价于「只看 PUBLIC」。FRIENDS 分支只在访问者与作者互关时放行，互关集合为空时
-     * {@code ANY(ARRAY[]::uuid[])} 恒为假。
+     * 公开可见性谓词模板：{@code ?::uuid} 为当前访问者（游客传 {@code null}，此时 {@code p.author_id = NULL}
+     * 恒为假，等价于「只看 PUBLIC」）；{@code ?::uuid[]} 为访问者的互关作者集合（参数绑定，不拼字面量）。
      */
     private static final String VISIBILITY_PREDICATE =
             """
             (p.visibility = 'PUBLIC'
              OR p.author_id = ?::uuid
-             OR (p.visibility = 'FRIENDS' AND p.author_id = ANY(%s)))
+             OR (p.visibility = 'FRIENDS' AND p.author_id = ANY(?::uuid[])))
             """;
-
-    /** 互关候选作者来源：只取「仅好友可见且已发布」作品的作者，避免对全表求互关。 */
-    private static final String FRIEND_CANDIDATE_AUTHORS_SQL =
-            "SELECT DISTINCT author_id FROM posts WHERE visibility = 'FRIENDS' AND status = 'PUBLISHED'";
 
     private static final String TOP_RATED_MIN_RATINGS = "p.rating_count >= 3";
     private static final int RECOMMEND_CANDIDATE_LIMIT = 500;
@@ -69,10 +73,8 @@ public class PostQueryService {
     private static final String PAGE_SQL_TEMPLATE =
             """
             SELECT p.id, p.author_id, p.title, p.post_type, p.created_at,
-                   p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg,
-                   u.nickname, u.avatar_url
+                   p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg
               FROM posts p
-              JOIN sys_user u ON u.id = p.author_id
              WHERE %s
              ORDER BY %s
              LIMIT ? OFFSET ?
@@ -87,10 +89,8 @@ public class PostQueryService {
     private static final String MINE_SQL_TEMPLATE =
             """
             SELECT p.id, p.author_id, p.title, p.post_type, p.created_at, p.visibility, p.status,
-                   p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg,
-                   u.nickname, u.avatar_url
+                   p.like_count, p.collect_count, p.comment_count, p.rating_count, p.rating_avg
               FROM posts p
-              JOIN sys_user u ON u.id = p.author_id
              WHERE %s
              ORDER BY p.created_at DESC, p.id DESC
              LIMIT ? OFFSET ?
@@ -100,10 +100,8 @@ public class PostQueryService {
             """
             SELECT p.id, p.title, p.content, p.post_type, p.visibility, p.status,
                    p.created_at, p.like_count, p.collect_count, p.comment_count,
-                   p.rating_count, p.rating_avg, p.author_id,
-                   u.nickname, u.avatar_url
+                   p.rating_count, p.rating_avg, p.author_id
               FROM posts p
-              JOIN sys_user u ON u.id = p.author_id
              WHERE p.id = ?::uuid
             """;
 
@@ -124,82 +122,78 @@ public class PostQueryService {
     private final MutualFollowDirectory mutualFollowDirectory;
     private final PostRecommendationRanker postRecommendationRanker;
     private final MediaAssetQuery mediaAssetQuery;
+    private final UserDirectory userDirectory;
+    private final PostViewerInteractionLookup postViewerInteractionLookup;
+    private final PostInteractionSupport postInteractionSupport;
 
     PostQueryService(
             JdbcTemplate jdbcTemplate,
             PostAccessPolicy postAccessPolicy,
             MutualFollowDirectory mutualFollowDirectory,
             PostRecommendationRanker postRecommendationRanker,
-            MediaAssetQuery mediaAssetQuery) {
+            MediaAssetQuery mediaAssetQuery,
+            UserDirectory userDirectory,
+            PostViewerInteractionLookup postViewerInteractionLookup,
+            PostInteractionSupport postInteractionSupport) {
         this.jdbcTemplate = jdbcTemplate;
         this.postAccessPolicy = postAccessPolicy;
         this.mutualFollowDirectory = mutualFollowDirectory;
         this.postRecommendationRanker = postRecommendationRanker;
         this.mediaAssetQuery = mediaAssetQuery;
+        this.userDirectory = userDirectory;
+        this.postViewerInteractionLookup = postViewerInteractionLookup;
+        this.postInteractionSupport = postInteractionSupport;
     }
 
     /** 发现流分页；{@code authorId} 非空时只出该作者的作品（个人主页作品区用）。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResult<PostSummaryResp> listFeed(UUID viewerId, UUID authorId, PageQuery pageQuery, PostSort sort) {
-        String viewer = toViewerParam(viewerId);
-        String baseWhere = "p.status = 'PUBLISHED' AND " + visibilityPredicate(viewerId);
-        // 游客时 viewer 为 null，List.of 不接受 null，必须用允许 null 元素的列表。
-        List<Object> baseArgs = new ArrayList<>();
-        baseArgs.add(viewer);
+        String where = "p.status = 'PUBLISHED' AND " + VISIBILITY_PREDICATE;
+        List<Object> baseArgs = visibilityArgs(viewerId);
         if (authorId != null) {
-            baseWhere = baseWhere + " AND p.author_id = ?::uuid";
+            where = where + " AND p.author_id = ?::uuid";
             baseArgs.add(authorId.toString());
         }
-
-        if (sort == PostSort.TOP_RATED) {
-            // 契约：默认要求评分人数 >= 3；全站无满足者时降级放宽，而不是返回空列表。
-            String ratedWhere = baseWhere + " AND " + TOP_RATED_MIN_RATINGS;
-            if (count(ratedWhere, baseArgs) > 0) {
-                return queryPage(viewerId, ratedWhere, baseArgs, pageQuery, sort);
-            }
-        }
-        return queryPage(viewerId, baseWhere, baseArgs, pageQuery, sort);
+        return queryPage(viewerId, where, baseArgs, pageQuery, sort);
     }
 
     /** 关注流分页：只出已关注作者的作品；FRIENDS 仍按互关可见性放开。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResult<PostSummaryResp> listFollowingFeed(UUID viewerId, PageQuery pageQuery, PostSort sort) {
-        java.util.Set<UUID> followed = mutualFollowDirectory.findFollowingUserIds(viewerId);
+        Set<UUID> followed = mutualFollowDirectory.findFollowingUserIds(viewerId);
         if (followed.isEmpty()) {
-            return PageResult.of(java.util.List.of(), pageQuery, 0);
+            return PageResult.of(List.of(), pageQuery, 0);
         }
-        String where = "p.status = 'PUBLISHED' AND " + visibilityPredicate(viewerId) + " AND p.author_id = ANY("
-                + uuidArray(followed) + ")";
-        java.util.List<Object> args = new java.util.ArrayList<>();
-        args.add(toViewerParam(viewerId));
+        String where = "p.status = 'PUBLISHED' AND " + VISIBILITY_PREDICATE + " AND p.author_id = ANY(?::uuid[])";
+        List<Object> args = visibilityArgs(viewerId);
+        args.add(new UuidArrayArg(followed));
         return queryPage(viewerId, where, args, pageQuery, sort);
     }
 
-    private static String uuidArray(java.util.Collection<UUID> ids) {
-        String joined = ids.stream().map(id -> "'" + id + "'").collect(java.util.stream.Collectors.joining(","));
-        return "ARRAY[" + joined + "]::uuid[]";
-    }
-
     /** 多维检索：关键词 / 多标签 AND / 发布日期区间 / 内容形态。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResult<PostSummaryResp> search(
             UUID viewerId, PostSearchCriteria criteria, PageQuery pageQuery, PostSort sort) {
         if (criteria.isEmpty()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "至少需要一个筛选条件");
         }
-
-        StringBuilder where = new StringBuilder("p.status = 'PUBLISHED' AND ").append(visibilityPredicate(viewerId));
-        List<Object> args = new ArrayList<>();
-        args.add(toViewerParam(viewerId));
-
-        if (criteria.keyword() != null && !criteria.keyword().isBlank()) {
-            String like = "%" + criteria.keyword().strip() + "%";
-            where.append(" AND (p.title ILIKE ? OR p.content ILIKE ?)");
-            args.add(like);
-            args.add(like);
+        if (criteria.from() != null && criteria.to() != null && criteria.from().isAfter(criteria.to())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "开始日期不能晚于结束日期");
         }
-        if (criteria.tagIds() != null) {
-            for (UUID tagId : criteria.tagIds()) {
+        String contentType = normalizeContentType(criteria.contentType());
+
+        StringBuilder where = new StringBuilder("p.status = 'PUBLISHED' AND ").append(VISIBILITY_PREDICATE);
+        List<Object> args = visibilityArgs(viewerId);
+
+        String keywordPattern = SqlPatterns.containsIlike(criteria.keyword());
+        if (keywordPattern != null) {
+            where.append(" AND (p.title ILIKE ? ESCAPE '\\' OR COALESCE(p.content, '') ILIKE ? ESCAPE '\\')");
+            args.add(keywordPattern);
+            args.add(keywordPattern);
+        }
+        Set<UUID> tagIds = normalizeTagIds(criteria.tagIds());
+        if (!tagIds.isEmpty()) {
+            for (UUID tagId : tagIds) {
                 where.append(TAG_FILTER_SQL);
                 args.add(tagId.toString());
             }
@@ -213,18 +207,18 @@ public class PostQueryService {
             where.append(" AND p.created_at < ?::timestamptz");
             args.add(startOfDay(criteria.to().plusDays(1)));
         }
-        if (criteria.contentType() != null && !criteria.contentType().isBlank()) {
+        if (contentType != null) {
             where.append(" AND p.post_type = ?");
-            args.add(criteria.contentType().strip().toUpperCase(java.util.Locale.ROOT));
+            args.add(contentType);
         }
 
         return queryPage(viewerId, where.toString(), args, pageQuery, sort);
     }
 
     /** 详情聚合；无权查看与不存在返回同一错误码，防存在性探测。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PostDetailResp getDetail(UUID viewerId, UUID postId) {
-        List<DetailRow> rows = jdbcTemplate.query(DETAIL_SQL, (rs, rowNum) -> mapDetailRow(rs), postId.toString());
+        List<DetailRow> rows = query(DETAIL_SQL, List.of(postId.toString()), this::mapDetailRow);
         if (rows.isEmpty()) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
@@ -237,13 +231,25 @@ public class PostQueryService {
         if (!canView) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
+        // 可见性判定通过后才读取媒体与互动状态；作者已注销（软删）按不存在处理。
+        Map<UUID, UserSummary> authors = userDirectory.findAllByIds(List.of(row.authorId()));
+        UserSummary author = authors.get(row.authorId());
+        if (author == null) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
 
         List<PostTagResp> tags = loadTags(List.of(row.postId())).getOrDefault(row.postId(), List.of());
         List<PostMediaResp> media = mediaAssetQuery.findByPostId(postId).stream()
                 .map(PostMediaResp::from)
                 .toList();
 
-        boolean followingAuthor = viewerId != null && mutualFollowDirectory.isFollowing(viewerId, row.authorId());
+        boolean followingAuthor = mutualFollowDirectory.isFollowing(viewerId, row.authorId());
+        PostViewerStateResp currentUser = null;
+        if (viewerId != null) {
+            PostViewerInteractionState state = postViewerInteractionLookup.lookup(viewerId, postId);
+            currentUser = new PostViewerStateResp(
+                    state.liked(), state.collected(), followingAuthor, mutualFollow, state.myRating());
+        }
 
         return new PostDetailResp(
                 row.postId(),
@@ -251,18 +257,17 @@ public class PostQueryService {
                 row.content(),
                 coverOf(row.postType(), media),
                 row.postType(),
-                row.author(),
+                new PostAuthorResp(row.authorId(), author.nickname(), author.avatarUrl()),
                 tags,
                 media,
                 row.stats(),
                 new PostRatingResp(row.ratingAvg(), row.ratingCount()),
                 row.createdAt(),
-                // 点赞/收藏/评分依赖包 4；单向关注状态来自包 5 的互关门面。
-                viewerId == null ? null : new PostViewerStateResp(null, null, followingAuthor, mutualFollow, null));
+                currentUser);
     }
 
     /** 「我的作品」：当前用户自己的全部作品，含私密与已下架，排除逻辑删除。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResult<MyPostSummaryResp> listMine(UUID authorId, PageQuery pageQuery) {
         Long counted = jdbcTemplate.queryForObject(MINE_COUNT_SQL, Long.class, authorId.toString());
         long total = counted == null ? 0L : counted;
@@ -271,48 +276,40 @@ public class PostQueryService {
         }
 
         String sql = MINE_SQL_TEMPLATE.formatted(MINE_WHERE);
-        List<MyRow> rows = jdbcTemplate.query(
-                sql, (rs, rowNum) -> mapMyRow(rs), authorId.toString(), pageQuery.pageSize(), pageQuery.offset());
+        List<Object> args = new ArrayList<>();
+        args.add(authorId.toString());
+        args.add(pageQuery.pageSize());
+        args.add(pageQuery.offset());
+        List<MyRow> rows = query(sql, args, this::mapMyRow);
 
         Map<UUID, List<PostTagResp>> tagsByPost =
                 loadTags(rows.stream().map(MyRow::postId).toList());
         Map<UUID, String> coversByPost = mediaAssetQuery.findCoverUrlsByPostIds(
                 rows.stream().map(MyRow::postId).toList());
+        Map<UUID, UserSummary> authors = userDirectory.findAllByIds(
+                rows.stream().map(MyRow::authorId).distinct().toList());
         List<MyPostSummaryResp> items = rows.stream()
-                .map(row ->
-                        row.toResp(tagsByPost.getOrDefault(row.postId(), List.of()), coversByPost.get(row.postId())))
+                .map(row -> row.toResp(
+                        authorOf(authors, row.authorId()),
+                        tagsByPost.getOrDefault(row.postId(), List.of()),
+                        coversByPost.get(row.postId())))
                 .toList();
         return PageResult.of(items, pageQuery, total);
     }
 
-    /** 可见性谓词：把「当前访问者的互关作者集合」拼成 SQL 数组字面量后代入模板。 */
-    private String visibilityPredicate(UUID viewerId) {
-        return VISIBILITY_PREDICATE.formatted(mutualFollowArray(viewerId));
-    }
-
     /**
-     * 互关作者 UUID 数组字面量。
-     *
-     * <p>只对「仅好友可见且已发布」作品的作者求互关，避免对全表求交集；空集时返回
-     * {@code ARRAY[]::uuid[]}，使 {@code ANY(...)} 恒为假。元素来自 UUID 对象字符串化，
-     * 不接受外部原始输入。
+     * 统一分页入口：{@code TOP_RATED} 在此统一降级——当前筛选下评分人数 {@code >= 3} 的作品数为 0 时
+     * 自动去掉门槛限制，保证发现流、关注流与检索三条链路行为一致，不返回空列表。
      */
-    private String mutualFollowArray(UUID viewerId) {
-        if (viewerId == null) {
-            return "ARRAY[]::uuid[]";
-        }
-        List<UUID> candidates =
-                jdbcTemplate.query(FRIEND_CANDIDATE_AUTHORS_SQL, (rs, rowNum) -> rs.getObject("author_id", UUID.class));
-        Set<UUID> mutual = mutualFollowDirectory.findMutualFollows(viewerId, candidates);
-        if (mutual.isEmpty()) {
-            return "ARRAY[]::uuid[]";
-        }
-        String joined = mutual.stream().map(id -> "'" + id + "'").collect(java.util.stream.Collectors.joining(","));
-        return "ARRAY[" + joined + "]::uuid[]";
-    }
-
     private PageResult<PostSummaryResp> queryPage(
             UUID viewerId, String where, List<Object> whereArgs, PageQuery pageQuery, PostSort sort) {
+        if (sort == PostSort.TOP_RATED) {
+            long ratedTotal = count(where + " AND " + TOP_RATED_MIN_RATINGS, whereArgs);
+            if (ratedTotal > 0) {
+                return queryOrderedPage(
+                        where + " AND " + TOP_RATED_MIN_RATINGS, whereArgs, pageQuery, sort, ratedTotal);
+            }
+        }
         long total = count(where, whereArgs);
         if (total == 0) {
             return PageResult.of(List.of(), pageQuery, 0);
@@ -323,6 +320,14 @@ public class PostQueryService {
         return queryOrderedPage(where, whereArgs, pageQuery, sort, total);
     }
 
+    private List<Object> visibilityArgs(UUID viewerId) {
+        // 游客时 viewer 为 null；互关集合参数化绑定，杜绝任何外部输入拼进 SQL。
+        List<Object> args = new ArrayList<>();
+        args.add(toViewerParam(viewerId));
+        args.add(new UuidArrayArg(mutualFollowDirectory.findMutualFollowUserIds(viewerId)));
+        return args;
+    }
+
     private PageResult<PostSummaryResp> queryOrderedPage(
             String where, List<Object> whereArgs, PageQuery pageQuery, PostSort sort, long total) {
         List<Object> args = new ArrayList<>(whereArgs);
@@ -330,18 +335,24 @@ public class PostQueryService {
         args.add(pageQuery.offset());
 
         String sql = PAGE_SQL_TEMPLATE.formatted(where, sort.orderByClause());
-        List<FeedRow> rows = jdbcTemplate.query(sql, (rs, rowNum) -> mapFeedRow(rs), args.toArray());
+        List<FeedRow> rows = query(sql, args, this::mapFeedRow);
+        return assembleSummaryPage(rows, pageQuery, total);
+    }
 
+    private PageResult<PostSummaryResp> assembleSummaryPage(List<FeedRow> rows, PageQuery pageQuery, long total) {
         Map<UUID, List<PostTagResp>> tagsByPost =
                 loadTags(rows.stream().map(FeedRow::postId).toList());
         // 只对当前页切片出的作品批量查封面，不对全表候选集签名
         Map<UUID, String> coversByPost = mediaAssetQuery.findCoverUrlsByPostIds(
                 rows.stream().map(FeedRow::postId).toList());
+        Map<UUID, UserSummary> authors = userDirectory.findAllByIds(
+                rows.stream().map(FeedRow::authorId).distinct().toList());
         List<PostSummaryResp> items = rows.stream()
-                .map(row ->
-                        row.toSummary(tagsByPost.getOrDefault(row.postId(), List.of()), coversByPost.get(row.postId())))
+                .map(row -> row.toSummary(
+                        authorOf(authors, row.authorId()),
+                        tagsByPost.getOrDefault(row.postId(), List.of()),
+                        coversByPost.get(row.postId())))
                 .toList();
-
         return PageResult.of(items, pageQuery, total);
     }
 
@@ -355,13 +366,14 @@ public class PostQueryService {
         candidateArgs.add(RECOMMEND_CANDIDATE_LIMIT);
         candidateArgs.add(0);
 
-        String sql = PAGE_SQL_TEMPLATE.formatted(where, PostSort.LATEST.orderByClause());
-        List<FeedRow> candidateRows = jdbcTemplate.query(sql, (rs, rowNum) -> mapFeedRow(rs), candidateArgs.toArray());
+        String candidateSql = PAGE_SQL_TEMPLATE.formatted(where, PostSort.LATEST.orderByClause());
+        List<FeedRow> candidateRows = query(candidateSql, candidateArgs, this::mapFeedRow);
         if (candidateRows.isEmpty()) {
             return PageResult.of(List.of(), pageQuery, total);
         }
 
         Map<UUID, Double> interactedPostWeights = postRecommendationRanker.loadUserInteractedPostWeights(viewerId);
+        interactedPostWeights = filterViewableWeights(viewerId, interactedPostWeights);
         List<UUID> postIdsForTags = new ArrayList<>(candidateRows.size() + interactedPostWeights.size());
         Map<UUID, FeedRow> rowsById = new HashMap<>(candidateRows.size() * 2);
         for (FeedRow row : candidateRows) {
@@ -382,7 +394,7 @@ public class PostQueryService {
                 .map(row -> {
                     Set<UUID> tagIds = tagsByPost.getOrDefault(row.postId(), List.of()).stream()
                             .map(PostTagResp::tagId)
-                            .collect(Collectors.toSet());
+                            .collect(java.util.stream.Collectors.toSet());
                     return new RecommendationCandidate(
                             row.postId(),
                             row.stats().likeCount(),
@@ -400,21 +412,74 @@ public class PostQueryService {
         if (fromIndex >= rankedIds.size()) {
             return PageResult.of(List.of(), pageQuery, total);
         }
-        int toIndex = Math.min(fromIndex + pageQuery.pageSize(), rankedIds.size());
-        List<UUID> pagePostIds = rankedIds.subList(fromIndex, toIndex);
-        // 只对最终分页切片出的当前页查封面，不对全部 500 个候选查封面
-        Map<UUID, String> coversByPost = mediaAssetQuery.findCoverUrlsByPostIds(pagePostIds);
-        List<PostSummaryResp> items = pagePostIds.stream()
-                .map(postId -> rowsById.get(postId)
-                        .toSummary(tagsByPost.getOrDefault(postId, List.of()), coversByPost.get(postId)))
-                .toList();
+        int rankedTail = Math.min(fromIndex + pageQuery.pageSize(), rankedIds.size());
+        List<UUID> pagePostIds = rankedIds.subList(fromIndex, rankedTail);
+        List<FeedRow> pageRows = new ArrayList<>(pagePostIds.size() + 2);
+        for (UUID postId : pagePostIds) {
+            pageRows.add(rowsById.get(postId));
+        }
 
-        return PageResult.of(items, pageQuery, total);
+        // 跨 500 边界补页：排序池不足以铺满当前页且总量超过候选池时，用 LATEST 从 OFFSET 500 补齐剩余条目。
+        int deficit = fromIndex + pageQuery.pageSize() - rankedIds.size();
+        if (deficit > 0 && total > RECOMMEND_CANDIDATE_LIMIT) {
+            List<Object> fillArgs = new ArrayList<>(whereArgs);
+            fillArgs.add(deficit);
+            fillArgs.add(RECOMMEND_CANDIDATE_LIMIT);
+            String fillSql = PAGE_SQL_TEMPLATE.formatted(where, PostSort.LATEST.orderByClause());
+            pageRows.addAll(query(fillSql, fillArgs, this::mapFeedRow));
+        }
+        pageRows.removeIf(java.util.Objects::isNull);
+        return assembleSummaryPage(pageRows, pageQuery, total);
+    }
+
+    /** 推荐标签权重只取当前访问者仍可查看的已互动作品，防他人作品转私密后的标签侧信道。 */
+    private Map<UUID, Double> filterViewableWeights(UUID viewerId, Map<UUID, Double> weights) {
+        if (weights.isEmpty()) {
+            return weights;
+        }
+        Set<UUID> viewableIds = postInteractionSupport.filterViewablePostIds(viewerId, weights.keySet());
+        if (viewableIds.size() == weights.size()) {
+            return weights;
+        }
+        Map<UUID, Double> filtered = new HashMap<>();
+        for (Map.Entry<UUID, Double> entry : weights.entrySet()) {
+            if (viewableIds.contains(entry.getKey())) {
+                filtered.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return filtered;
     }
 
     private long count(String where, List<Object> args) {
-        Long counted = jdbcTemplate.queryForObject(COUNT_SQL_TEMPLATE.formatted(where), Long.class, args.toArray());
-        return counted == null ? 0L : counted;
+        Long counted = query(COUNT_SQL_TEMPLATE.formatted(where), args, (rs, rowNum) -> rs.getLong(1)).stream()
+                .findFirst()
+                .orElse(0L);
+        return counted;
+    }
+
+    /** 参数绑定执行：{@link UuidArrayArg} 以真实 {@code uuid[]} 数组参数传入，其余按对象绑定。 */
+    private <T> List<T> query(String sql, List<Object> args, RowMapper<T> rowMapper) {
+        return jdbcTemplate.query(
+                con -> {
+                    PreparedStatement ps = con.prepareStatement(sql);
+                    bindArgs(ps, args);
+                    return ps;
+                },
+                rowMapper);
+    }
+
+    private static void bindArgs(PreparedStatement ps, List<Object> args) throws SQLException {
+        int index = 1;
+        for (Object arg : args) {
+            if (arg instanceof UuidArrayArg arrayArg) {
+                ps.setArray(
+                        index,
+                        ps.getConnection().createArrayOf("uuid", arrayArg.ids().toArray()));
+            } else {
+                ps.setObject(index, arg);
+            }
+            index++;
+        }
     }
 
     private Map<UUID, List<PostTagResp>> loadTags(List<UUID> postIds) {
@@ -437,15 +502,14 @@ public class PostQueryService {
         return result;
     }
 
-    private FeedRow mapFeedRow(ResultSet rs) throws SQLException {
+    private FeedRow mapFeedRow(ResultSet rs, int rowNum) throws SQLException {
         String postType = rs.getString("post_type");
         OffsetDateTime createdAt = rs.getObject("created_at", OffsetDateTime.class);
         return new FeedRow(
                 rs.getObject("id", UUID.class),
+                rs.getObject("author_id", UUID.class),
                 rs.getString("title"),
                 postType,
-                new PostAuthorResp(
-                        rs.getObject("author_id", UUID.class), rs.getString("nickname"), rs.getString("avatar_url")),
                 new PostStatsResp(
                         rs.getInt("like_count"),
                         rs.getInt("collect_count"),
@@ -456,8 +520,7 @@ public class PostQueryService {
                 createdAt == null ? Instant.EPOCH : createdAt.toInstant());
     }
 
-    private DetailRow mapDetailRow(ResultSet rs) throws SQLException {
-        UUID authorId = rs.getObject("author_id", UUID.class);
+    private DetailRow mapDetailRow(ResultSet rs, int rowNum) throws SQLException {
         return new DetailRow(
                 rs.getObject("id", UUID.class),
                 rs.getString("title"),
@@ -465,8 +528,7 @@ public class PostQueryService {
                 rs.getString("post_type"),
                 rs.getString("visibility"),
                 rs.getString("status"),
-                authorId,
-                new PostAuthorResp(authorId, rs.getString("nickname"), rs.getString("avatar_url")),
+                rs.getObject("author_id", UUID.class),
                 new PostStatsResp(
                         rs.getInt("like_count"),
                         rs.getInt("collect_count"),
@@ -478,14 +540,13 @@ public class PostQueryService {
                 formatTimestamp(rs.getObject("created_at", OffsetDateTime.class)));
     }
 
-    private MyRow mapMyRow(ResultSet rs) throws SQLException {
+    private MyRow mapMyRow(ResultSet rs, int rowNum) throws SQLException {
         String postType = rs.getString("post_type");
-        UUID authorId = rs.getObject("author_id", UUID.class);
         return new MyRow(
                 rs.getObject("id", UUID.class),
+                rs.getObject("author_id", UUID.class),
                 rs.getString("title"),
                 postType,
-                new PostAuthorResp(authorId, rs.getString("nickname"), rs.getString("avatar_url")),
                 new PostStatsResp(
                         rs.getInt("like_count"),
                         rs.getInt("collect_count"),
@@ -495,6 +556,42 @@ public class PostQueryService {
                 formatTimestamp(rs.getObject("created_at", OffsetDateTime.class)),
                 rs.getString("visibility"),
                 rs.getString("status"));
+    }
+
+    /** 列表项作者回填：软删等极端未命中回退占位昵称与空头像，不炸列表。 */
+    private static PostAuthorResp authorOf(Map<UUID, UserSummary> authors, UUID authorId) {
+        UserSummary author = authors.get(authorId);
+        if (author == null) {
+            return new PostAuthorResp(authorId, "已注销用户", null);
+        }
+        return new PostAuthorResp(authorId, author.nickname(), author.avatarUrl());
+    }
+
+    /** 内容形态过滤只接受封闭值集，越过边界即拒绝，不再透传未知值到 SQL。 */
+    private static String normalizeContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return null;
+        }
+        String normalized = contentType.strip().toUpperCase(Locale.ROOT);
+        return switch (normalized) {
+            case "TEXT", "IMAGE", "VIDEO" -> normalized;
+            default -> throw new BusinessException(ErrorCode.BAD_REQUEST, "不支持的作品形态");
+        };
+    }
+
+    /** 检索标签去重并拒绝 null 元素；数量去重后交给 AND 语义的 EXISTS 过滤。 */
+    private static Set<UUID> normalizeTagIds(List<UUID> rawTagIds) {
+        if (rawTagIds == null || rawTagIds.isEmpty()) {
+            return Set.of();
+        }
+        LinkedHashSet<UUID> unique = new LinkedHashSet<>();
+        for (UUID tagId : rawTagIds) {
+            if (tagId == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "标签 ID 不能为空");
+            }
+            unique.add(tagId);
+        }
+        return unique;
     }
 
     private static String toViewerParam(UUID viewerId) {
@@ -521,18 +618,21 @@ public class PostQueryService {
         return value == null ? null : value.toInstant().toString();
     }
 
+    /** 作为 SQL 参数传入的 {@code uuid[]} 集合标记，绑定阶段转为真实数组参数。 */
+    private record UuidArrayArg(java.util.Collection<UUID> ids) {}
+
     /** 发现流投影的中间结果，避免把公开 DTO 当内部载体。 */
     private record MyRow(
             UUID postId,
+            UUID authorId,
             String title,
             String contentType,
-            PostAuthorResp author,
             PostStatsResp stats,
             String createdAt,
             String visibility,
             String status) {
 
-        MyPostSummaryResp toResp(List<PostTagResp> tags, String coverUrl) {
+        MyPostSummaryResp toResp(PostAuthorResp author, List<PostTagResp> tags, String coverUrl) {
             return new MyPostSummaryResp(
                     postId, title, coverUrl, contentType, author, tags, stats, createdAt, visibility, status);
         }
@@ -540,14 +640,14 @@ public class PostQueryService {
 
     private record FeedRow(
             UUID postId,
+            UUID authorId,
             String title,
             String contentType,
-            PostAuthorResp author,
             PostStatsResp stats,
             String createdAt,
             Instant createdAtInstant) {
 
-        PostSummaryResp toSummary(List<PostTagResp> tags, String coverUrl) {
+        PostSummaryResp toSummary(PostAuthorResp author, List<PostTagResp> tags, String coverUrl) {
             return new PostSummaryResp(postId, title, coverUrl, contentType, author, tags, stats, createdAt);
         }
     }
@@ -560,7 +660,6 @@ public class PostQueryService {
             String visibility,
             String status,
             UUID authorId,
-            PostAuthorResp author,
             PostStatsResp stats,
             int ratingCount,
             BigDecimal ratingAvg,

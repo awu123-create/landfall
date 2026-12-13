@@ -9,6 +9,7 @@ import com.landfall.module.auth.UserDirectory;
 import com.landfall.module.auth.UserSummary;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -78,8 +79,8 @@ class ProfileQueryService {
                 .map(userId -> {
                     UserSummary profile = profiles.get(userId);
                     if (profile == null) {
-                        // user_follows 外键与 ON DELETE CASCADE 保证关注记录只指向存活用户，缺失说明数据被绕过约束破坏。
-                        throw new IllegalStateException("follow relation points to missing user: " + userId);
+                        // 软删同事务清理已消除新脏数据；此处防御性跳过极端未命中，避免单条脏关系炸 500。
+                        return null;
                     }
                     boolean following = followed.contains(userId);
                     return new UserSummaryResp(
@@ -90,6 +91,7 @@ class ProfileQueryService {
                             following,
                             following && followersOfViewer.contains(userId));
                 })
+                .filter(Objects::nonNull)
                 .toList();
     }
 

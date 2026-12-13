@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "social", description = "社交关注关系")
+@Tag(name = "social", description = "社交关注关系与用户主页")
 @RestController
 @RequestMapping("/api/v1/users")
 class FollowController {

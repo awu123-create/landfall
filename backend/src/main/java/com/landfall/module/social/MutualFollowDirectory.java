@@ -21,14 +21,24 @@ public class MutualFollowDirectory {
     private final BiFunction<UUID, Collection<UUID>, Set<UUID>> mutualLookup;
     private final BiPredicate<UUID, UUID> followLookup;
     private final Function<UUID, Set<UUID>> followingLookup;
+    private final Function<UUID, Set<UUID>> allMutualLookup;
 
     public MutualFollowDirectory(
             BiFunction<UUID, Collection<UUID>, Set<UUID>> mutualLookup,
             BiPredicate<UUID, UUID> followLookup,
             Function<UUID, Set<UUID>> followingLookup) {
+        this(mutualLookup, followLookup, followingLookup, null);
+    }
+
+    public MutualFollowDirectory(
+            BiFunction<UUID, Collection<UUID>, Set<UUID>> mutualLookup,
+            BiPredicate<UUID, UUID> followLookup,
+            Function<UUID, Set<UUID>> followingLookup,
+            Function<UUID, Set<UUID>> allMutualLookup) {
         this.mutualLookup = Objects.requireNonNull(mutualLookup, "mutualLookup must not be null");
         this.followLookup = Objects.requireNonNull(followLookup, "followLookup must not be null");
         this.followingLookup = Objects.requireNonNull(followingLookup, "followingLookup must not be null");
+        this.allMutualLookup = allMutualLookup;
     }
 
     /**
@@ -40,6 +50,19 @@ public class MutualFollowDirectory {
             return Set.of();
         }
         return Set.copyOf(mutualLookup.apply(viewerId, Set.copyOf(candidateUserIds)));
+    }
+
+    /**
+     * 返回与 {@code viewerId} 互相关注的全部好友用户 ID（单条索引自连接，消除全库扫描 {@code FRIENDS} 作者）；游客返回空集。
+     */
+    public Set<UUID> findMutualFollowUserIds(UUID viewerId) {
+        if (viewerId == null) {
+            return Set.of();
+        }
+        if (allMutualLookup != null) {
+            return Set.copyOf(allMutualLookup.apply(viewerId));
+        }
+        return findMutualFollows(viewerId, findFollowingUserIds(viewerId));
     }
 
     /**

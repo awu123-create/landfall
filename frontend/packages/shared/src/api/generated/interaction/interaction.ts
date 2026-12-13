@@ -24,7 +24,7 @@ import { customInstance } from "../../../http/mutator.ts";
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 /**
- * @summary 删除评论（作者本人或管理员）
+ * @summary 删除评论（仅评论作者本人）
  */
 export const deleteComment = (
   commentId: string,
@@ -129,7 +129,7 @@ export const rate = (
   );
 };
 /**
- * @summary 批量查询作品点赞/收藏状态与计数（逗号分隔的 postIds，最多 50 个）
+ * @summary 批量查询作品点赞/收藏状态与计数（逗号分隔的 postIds，最多 50 个；不可见作品不返回）
  */
 export const batchStates = (
   params: BatchStatesParams,

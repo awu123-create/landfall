@@ -24,6 +24,7 @@ class SocialConfig {
                     return userFollowMapper.selectFollowersAmong(viewerId, followed);
                 },
                 (viewerId, targetUserId) -> userFollowMapper.existsFollow(viewerId, targetUserId),
-                userFollowMapper::selectAllFollowed);
+                userFollowMapper::selectAllFollowed,
+                userFollowMapper::selectMutualFollowIds);
     }
 }

@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 公开评分状态读取：游客可读，登录时叠加自己的 myScore。 */
-@Tag(name = "interaction", description = "作品评分")
+@Tag(name = "interaction", description = "作品互动（点赞、收藏、评分与评论）")
 @RestController
 @RequestMapping("/api/v1/public/posts")
 class PublicPostRatingController {

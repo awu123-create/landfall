@@ -18,10 +18,10 @@ import {
   Label,
   Skeleton,
 } from "@landfall/ui";
-import { Pencil, RefreshCw, Search, Tags, Trash2 } from "@lucide/vue";
+import { RefreshCw, Search, Tags, Trash2 } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { describeAdminApiError } from "@/lib/admin-api-error";
-import { useAdminTagsQuery, useDeleteAdminTagMutation, useRenameTagMutation } from "./queries";
+import { useAdminTagsQuery, useDeleteAdminTagMutation } from "./queries";
 
 const PAGE_SIZE = 10;
 
@@ -35,7 +35,6 @@ const params = computed<ListTagsParams>(() => ({
 }));
 
 const tagsQuery = useAdminTagsQuery(params);
-const renameMutation = useRenameTagMutation();
 const deleteMutation = useDeleteAdminTagMutation();
 
 const pageData = computed(() => tagsQuery.data.value ?? null);
@@ -50,11 +49,6 @@ const listError = computed(() =>
 );
 const actionError = ref<string | null>(null);
 
-const renameDialog = ref<{ open: boolean; tag: TagSummary | null; name: string }>({
-  open: false,
-  tag: null,
-  name: "",
-});
 const deleteConfirmation = ref<{ open: boolean; tag: TagSummary | null }>({
   open: false,
   tag: null,
@@ -73,25 +67,6 @@ function resetFilters(): void {
 
 function goToPage(next: number): void {
   page.value = Math.min(Math.max(1, next), totalPages.value);
-}
-
-function openRename(tag: TagSummary): void {
-  renameDialog.value = { open: true, tag, name: tag.name ?? "" };
-}
-
-async function submitRename(): Promise<void> {
-  const tag = renameDialog.value.tag;
-  const name = renameDialog.value.name.trim();
-  if (!tag || !name) {
-    return;
-  }
-  actionError.value = null;
-  try {
-    await renameMutation.mutateAsync({ tagId: tag.tagId ?? "", name });
-    renameDialog.value = { open: false, tag: null, name: "" };
-  } catch (error) {
-    actionError.value = describeAdminApiError(error).detail;
-  }
 }
 
 async function confirmDelete(): Promise<void> {
@@ -120,10 +95,10 @@ function formatTime(iso?: string): string {
       <div class="space-y-1">
         <div class="flex flex-wrap items-center gap-2">
           <h1 class="text-2xl font-semibold tracking-tight text-foreground">标签管理</h1>
-          <Badge variant="outline">改名自动归一化</Badge>
+          <Badge variant="outline">仅统计非私密作品</Badge>
         </div>
         <p class="text-sm text-muted-foreground">
-          标签名统一去空白、去前导 # 并转小写；删除标签只解除作品关联，不影响作品本身。
+          删除违规标签会解除作品关联，不影响作品原文与私密作品标签。
         </p>
       </div>
       <Button
@@ -235,16 +210,6 @@ function formatTime(iso?: string): string {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        :aria-label="`重命名标签 ${tag.name}`"
-                        @click="openRename(tag)"
-                      >
-                        <Pencil class="size-3.5" aria-hidden="true" />
-                        改名
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
                         class="text-destructive hover:text-destructive"
                         :aria-label="`删除标签 ${tag.name}`"
                         @click="deleteConfirmation = { open: true, tag }"
@@ -291,35 +256,6 @@ function formatTime(iso?: string): string {
     </Card>
 
     <Dialog
-      :open="renameDialog.open"
-      @update:open="(open: boolean) => (renameDialog = { ...renameDialog, open })"
-    >
-      <DialogContent class="max-w-md">
-        <DialogHeader>
-          <DialogTitle>重命名标签</DialogTitle>
-          <DialogDescription>
-            保存后统一归一化（去首尾空白、去前导 #、转小写），重名会被服务端拒绝。
-          </DialogDescription>
-        </DialogHeader>
-        <div class="space-y-1.5">
-          <Label for="tag-rename-input">标签名</Label>
-          <Input id="tag-rename-input" v-model="renameDialog.name" />
-        </div>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            @click="renameDialog = { open: false, tag: null, name: '' }"
-            >取消</Button
-          >
-          <Button type="button" :disabled="renameMutation.isPending.value" @click="submitRename"
-            >保存</Button
-          >
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-
-    <Dialog
       :open="deleteConfirmation.open"
       @update:open="(open: boolean) => (deleteConfirmation = { ...deleteConfirmation, open })"
     >
@@ -340,7 +276,13 @@ function formatTime(iso?: string): string {
             @click="deleteConfirmation = { open: false, tag: null }"
             >取消</Button
           >
-          <Button type="button" variant="destructive" @click="confirmDelete">确认删除</Button>
+          <Button
+            type="button"
+            variant="destructive"
+            :disabled="deleteMutation.isPending.value"
+            @click="confirmDelete"
+            >确认删除</Button
+          >
         </DialogFooter>
       </DialogContent>
     </Dialog>

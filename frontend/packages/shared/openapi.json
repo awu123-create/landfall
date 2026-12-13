@@ -507,6 +507,33 @@
         ],
         "type": "object"
       },
+      "ApiResponsePageResultCommentAdminSummary": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultCommentAdminSummary",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponsePageResultCommentItemResp": {
         "properties": {
           "code": {
@@ -1133,6 +1160,49 @@
         ],
         "type": "object"
       },
+      "CommentAdminSummary": {
+        "properties": {
+          "commentId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rootId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commentId",
+          "content",
+          "createdAt",
+          "nickname",
+          "postId",
+          "status",
+          "userId"
+        ],
+        "type": "object"
+      },
       "CommentItemResp": {
         "properties": {
           "avatarUrl": {
@@ -1658,6 +1728,9 @@
       },
       "MyCollectedPostRow": {
         "properties": {
+          "available": {
+            "type": "boolean"
+          },
           "collectCount": {
             "format": "int32",
             "type": "integer"
@@ -1692,6 +1765,11 @@
             "type": "string"
           }
         },
+        "required": [
+          "available",
+          "collectedAt",
+          "postId"
+        ],
         "type": "object"
       },
       "MyPostSummaryResp": {
@@ -1758,6 +1836,42 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/AdminUserResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PageResultCommentAdminSummary": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CommentAdminSummary"
             },
             "type": "array"
           },
@@ -2498,7 +2612,7 @@
         "type": "object"
       },
       "PostViewerStateResp": {
-        "description": "当前访问者的互动状态（本周未接入，登录用户也为 null）",
+        "description": "当前访问者的互动与关注状态（游客为 null）",
         "properties": {
           "collected": {
             "type": "boolean"
@@ -2913,20 +3027,6 @@
         ],
         "type": "object"
       },
-      "UpdateAdminTagReq": {
-        "properties": {
-          "name": {
-            "description": "新的标签名（自动归一化：去首尾空白、去前导 #、转小写）",
-            "maxLength": 50,
-            "minLength": 0,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
       "UpdatePostReq": {
         "properties": {
           "assetIds": {
@@ -3168,6 +3268,156 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/comments": {
+      "get": {
+        "operationId": "listComments_1",
+        "parameters": [
+          {
+            "description": "按作品 ID 过滤（私密作品直接返回空页）",
+            "in": "query",
+            "name": "postId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按评论状态过滤：NORMAL / SHADOW_HIDDEN / TAKEDOWN / DELETED",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "按评论正文关键词模糊搜索",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultCommentAdminSummary"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "分页查询管理后台评论列表（含已软删记录，隔离私密作品）",
+        "tags": [
+          "admin-comments"
+        ]
+      }
+    },
+    "/api/v1/admin/comments/{commentId}/restore": {
+      "post": {
+        "operationId": "restoreComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "恢复被下架评论（用户自删的评论不可恢复）",
+        "tags": [
+          "admin-comments"
+        ]
+      }
+    },
+    "/api/v1/admin/comments/{commentId}/takedown": {
+      "post": {
+        "operationId": "takedownComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下架评论（用户自删的评论不可下架）",
+        "tags": [
+          "admin-comments"
+        ]
+      }
+    },
     "/api/v1/admin/permissions/tree": {
       "get": {
         "operationId": "permissionTree",
@@ -3928,51 +4178,6 @@
         "tags": [
           "admin-tags"
         ]
-      },
-      "put": {
-        "operationId": "renameTag",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tagId",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateAdminTagReq"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResponseVoid"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "重命名标签",
-        "tags": [
-          "admin-tags"
-        ]
       }
     },
     "/api/v1/admin/users": {
@@ -4430,7 +4635,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "删除评论（作者本人或管理员）",
+        "summary": "删除评论（仅评论作者本人）",
         "tags": [
           "interaction"
         ]
@@ -4711,7 +4916,7 @@
     },
     "/api/v1/posts/{postId}": {
       "delete": {
-        "description": "仅作者可删除；只置 status=DELETED，保留可见性与媒体绑定，重复删除幂等",
+        "description": "仅作者可删除；置终态 status=DELETED 并解绑关联媒体素材，保留可见性字段，重复删除幂等",
         "operationId": "deletePost",
         "parameters": [
           {
@@ -5199,7 +5404,7 @@
             "description": "OK"
           }
         },
-        "summary": "批量查询作品点赞/收藏状态与计数（逗号分隔的 postIds，最多 50 个）",
+        "summary": "批量查询作品点赞/收藏状态与计数（逗号分隔的 postIds，最多 50 个；不可见作品不返回）",
         "tags": [
           "interaction"
         ]
@@ -5672,6 +5877,10 @@
   },
   "tags": [
     {
+      "description": "管理后台评论治理",
+      "name": "admin-comments"
+    },
+    {
       "description": "管理后台作品治理",
       "name": "admin-posts"
     },
@@ -5692,31 +5901,11 @@
       "name": "auth"
     },
     {
-      "description": "我的收藏",
-      "name": "interaction"
-    },
-    {
-      "description": "作品评分",
-      "name": "interaction"
-    },
-    {
-      "description": "作品评论",
-      "name": "interaction"
-    },
-    {
-      "description": "批量互动状态",
-      "name": "interaction"
-    },
-    {
-      "description": "作品点赞与收藏",
+      "description": "作品互动（点赞、收藏、评分与评论）",
       "name": "interaction"
     },
     {
       "description": "媒体对象存储预签名直传与配置",
-      "name": "media"
-    },
-    {
-      "description": "媒体上传、读取与播放",
       "name": "media"
     },
     {
@@ -5741,10 +5930,6 @@
     },
     {
       "description": "社交关注关系与用户主页",
-      "name": "social"
-    },
-    {
-      "description": "社交关注关系",
       "name": "social"
     },
     {

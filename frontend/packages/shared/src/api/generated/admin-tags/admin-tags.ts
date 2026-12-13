@@ -5,7 +5,7 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
-import type { ListTagsParams, PageResultTagSummary, UpdateAdminTagReq } from "../model";
+import type { ListTagsParams, PageResultTagSummary } from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
 
@@ -32,24 +32,6 @@ export const deleteTag = (
 ) => {
   return customInstance<void>({ url: `/api/v1/admin/tags/${tagId}`, method: "DELETE" }, options);
 };
-/**
- * @summary 重命名标签
- */
-export const renameTag = (
-  tagId: string,
-  updateAdminTagReq: UpdateAdminTagReq,
-  options?: SecondParameter<typeof customInstance<void>>,
-) => {
-  return customInstance<void>(
-    {
-      url: `/api/v1/admin/tags/${tagId}`,
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      data: updateAdminTagReq,
-    },
-    options,
-  );
-};
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
@@ -57,4 +39,3 @@ type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 export type ListTagsResult = NonNullable<Awaited<ReturnType<typeof listTags>>>;
 export type DeleteTagResult = NonNullable<Awaited<ReturnType<typeof deleteTag>>>;
-export type RenameTagResult = NonNullable<Awaited<ReturnType<typeof renameTag>>>;

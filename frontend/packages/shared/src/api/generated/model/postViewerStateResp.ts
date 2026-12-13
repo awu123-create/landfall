@@ -7,7 +7,7 @@
  */
 
 /**
- * 当前访问者的互动状态（本周未接入，登录用户也为 null）
+ * 当前访问者的互动与关注状态（游客为 null）
  */
 export interface PostViewerStateResp {
   collected?: boolean;

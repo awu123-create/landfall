@@ -12,10 +12,14 @@ import com.landfall.module.auth.AuthenticatedUser;
 import com.landfall.module.auth.UserDirectory;
 import com.landfall.module.auth.UserRegistrationMetrics;
 import com.landfall.module.auth.UserSummary;
+import com.landfall.module.auth.UserWriteGuard;
 import jakarta.annotation.PostConstruct;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.context.annotation.Bean;
@@ -52,6 +56,36 @@ class AuthConfig {
                         SysUserEntity::getId,
                         user -> new UserSummary(
                                 user.getId(), user.getNickname(), user.getAvatarUrl(), user.getBio()))));
+    }
+
+    @Bean
+    UserWriteGuard userWriteGuard(SysUserMapper sysUserMapper) {
+        return new UserWriteGuard(
+                actorId -> assertActiveActorStatus(sysUserMapper.selectActiveStatusForShare(actorId)),
+                (actorId, targetUserId) -> {
+                    if (actorId.equals(targetUserId)) {
+                        assertActiveActorStatus(sysUserMapper.selectActiveStatusForShare(actorId));
+                        return;
+                    }
+                    Map<UUID, UserStatus> locked =
+                            sysUserMapper.selectActiveStatusesForShare(Set.of(actorId, targetUserId)).stream()
+                                    .collect(Collectors.toUnmodifiableMap(
+                                            SysUserMapper.LockedUserStatusRow::id,
+                                            SysUserMapper.LockedUserStatusRow::status));
+                    assertActiveActorStatus(locked.get(actorId));
+                    if (!locked.containsKey(targetUserId)) {
+                        throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+                    }
+                });
+    }
+
+    private static void assertActiveActorStatus(UserStatus status) {
+        if (status == null) {
+            throw new BusinessException(ErrorCode.SESSION_EXPIRED);
+        }
+        if (status == UserStatus.BANNED) {
+            throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        }
     }
 
     @Bean

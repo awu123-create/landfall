@@ -112,9 +112,15 @@ class FollowWriteIT extends AbstractIntegrationTest {
     @Test
     void followingSelfIsRejectedWith50001() throws Exception {
         UUID alice = registerUser("self_a_");
-        followJson(login(accountOf(alice)), alice)
+        String aliceToken = login(accountOf(alice));
+        followJson(aliceToken, alice)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(50001));
+        unfollowJson(aliceToken, alice)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.following").value(false))
+                .andExpect(jsonPath("$.data.mutualFollow").value(false));
     }
 
     @Test

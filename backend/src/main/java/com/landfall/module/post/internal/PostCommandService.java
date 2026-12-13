@@ -5,6 +5,7 @@ import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
+import com.landfall.module.auth.UserWriteGuard;
 import com.landfall.module.media.MediaAssetBinder;
 import com.landfall.module.media.MediaAssetQuery;
 import com.landfall.module.media.MediaSelection;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -32,18 +34,21 @@ public class PostCommandService {
     private final ActivityLogRecorder activityLogRecorder;
     private final MediaAssetBinder mediaAssetBinder;
     private final MediaAssetQuery mediaAssetQuery;
+    private final UserWriteGuard userWriteGuard;
 
     public PostCommandService(
             JdbcTemplate jdbcTemplate,
             SensitiveWordGuard sensitiveWordGuard,
             ActivityLogRecorder activityLogRecorder,
             MediaAssetBinder mediaAssetBinder,
-            MediaAssetQuery mediaAssetQuery) {
+            MediaAssetQuery mediaAssetQuery,
+            UserWriteGuard userWriteGuard) {
         this.jdbcTemplate = jdbcTemplate;
         this.sensitiveWordGuard = sensitiveWordGuard;
         this.activityLogRecorder = activityLogRecorder;
         this.mediaAssetBinder = mediaAssetBinder;
         this.mediaAssetQuery = mediaAssetQuery;
+        this.userWriteGuard = userWriteGuard;
     }
 
     /**
@@ -53,6 +58,8 @@ public class PostCommandService {
      */
     @Transactional
     public UUID createPost(UUID authorId, CreatePostReq req) {
+        // 写事务入口先锁活操作者：与后台软删 FOR UPDATE 互斥，封死软删在途发帖回写孤儿作品。
+        userWriteGuard.lockActiveActor(authorId);
         String title = req.title().strip();
         String content = req.content().strip();
         List<String> normalizedTags = normalizeTags(req.tagNames());
@@ -92,7 +99,10 @@ public class PostCommandService {
      */
     @Transactional
     public void updatePost(UUID actorId, UUID postId, UpdatePostReq req) {
-        requireEditablePost(actorId, postId);
+        String status = lockActorAndOwnedPost(actorId, postId);
+        if (STATUS_DELETED.equals(status)) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
 
         String title = req.title().strip();
         String content = req.content().strip();
@@ -118,23 +128,28 @@ public class PostCommandService {
     }
 
     /**
-     * 逻辑删除作品：只置 {@code status = DELETED}，保留行、媒体绑定与可见性字段。
+     * 逻辑删除作品：只置 {@code status = DELETED}，保留可见性字段；同步解绑媒体素材供孤儿清理任务回收对象存储文件。
      *
      * <p>对同一作者重复删除幂等返回成功；非作者与不存在的作品统一 {@code 30001}。
      */
     @Transactional
     public void deletePost(UUID actorId, UUID postId) {
-        String status = requireOwnedPost(actorId, postId);
+        String status = lockActorAndOwnedPost(actorId, postId);
         if (STATUS_DELETED.equals(status)) {
             return;
         }
         jdbcTemplate.update(
                 "UPDATE posts SET status = 'DELETED', updated_at = now() WHERE id = ?::uuid", postId.toString());
+        mediaAssetBinder.unbindAll(postId);
     }
 
     /** 读取编辑草稿：仅作者可见，已删除作品按不存在处理。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PostEditResp getEditDraft(UUID actorId, UUID postId) {
-        requireEditablePost(actorId, postId);
+        String status = requireOwnedPost(actorId, postId);
+        if (STATUS_DELETED.equals(status)) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
         Map<String, Object> row = jdbcTemplate.queryForMap(
                 "SELECT title, content, visibility FROM posts WHERE id = ?::uuid", postId.toString());
         List<String> tagNames = jdbcTemplate.query(
@@ -159,23 +174,34 @@ public class PostCommandService {
                         .toList());
     }
 
-    private void requireEditablePost(UUID actorId, UUID postId) {
-        String status = requireOwnedPost(actorId, postId);
-        if (STATUS_DELETED.equals(status)) {
-            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
-        }
-    }
-
-    /** 作者校验：不存在、已软删与非作者一律同响应，避免借响应差异探测作品存在性。 */
-    private String requireOwnedPost(UUID actorId, UUID postId) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT status FROM posts WHERE id = ?::uuid AND author_id = ?::uuid",
+    /**
+     * 写事务内的行锁校验：对目标作品加 {@code FOR NO KEY UPDATE} 行锁并校验归属，
+     * 不存在、已软删与非作者统一 {@code 30001}，串行化并发编辑、素材重绑与软删。
+     */
+    private String lockActorAndOwnedPost(UUID actorId, UUID postId) {
+        userWriteGuard.lockActiveActor(actorId);
+        List<String> rows = jdbcTemplate.query(
+                "SELECT status FROM posts WHERE id = ?::uuid AND author_id = ?::uuid FOR NO KEY UPDATE",
+                (rs, rowNum) -> rs.getString("status"),
                 postId.toString(),
                 actorId.toString());
         if (rows.isEmpty()) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
-        return (String) rows.get(0).get("status");
+        return rows.get(0);
+    }
+
+    /** 作者校验：不存在、已软删与非作者一律同响应，避免借响应差异探测作品存在性。 */
+    private String requireOwnedPost(UUID actorId, UUID postId) {
+        List<String> rows = jdbcTemplate.query(
+                "SELECT status FROM posts WHERE id = ?::uuid AND author_id = ?::uuid",
+                (rs, rowNum) -> rs.getString("status"),
+                postId.toString(),
+                actorId.toString());
+        if (rows.isEmpty()) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        return rows.get(0);
     }
 
     private void assertClean(String title, String content, List<String> normalizedTags) {
@@ -225,7 +251,7 @@ public class PostCommandService {
             if (tagName == null) {
                 continue;
             }
-            String cleaned = tagName.strip().replaceFirst("^#", "").strip().toLowerCase(Locale.ROOT);
+            String cleaned = tagName.strip().replaceFirst("^#+", "").strip().toLowerCase(Locale.ROOT);
             if (cleaned.isEmpty()) {
                 continue;
             }

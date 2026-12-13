@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 @Mapper
 interface PostCollectMapper extends BaseMapper<PostCollectEntity> {
@@ -33,4 +35,23 @@ interface PostCollectMapper extends BaseMapper<PostCollectEntity> {
                 .in(PostCollectEntity::getPostId, postIds));
         return rows.stream().map(PostCollectEntity::getPostId).collect(Collectors.toUnmodifiableSet());
     }
+
+    /** 我的收藏分页行：仅本人收藏时间序，作品可见性由 PostInteractionSupport 批量判定。 */
+    @Select(
+            """
+            SELECT post_id, created_at
+            FROM post_collects
+            WHERE user_id = #{userId}
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<CollectedAtRow> selectPageByUser(
+            @Param("userId") UUID userId, @Param("offset") long offset, @Param("limit") int limit);
+
+    default long countByUser(UUID userId) {
+        return selectCount(Wrappers.<PostCollectEntity>lambdaQuery().eq(PostCollectEntity::getUserId, userId));
+    }
+
+    /** 收藏行投影（postId + collectedAt）：仅模块内「我的收藏」分页组装使用。 */
+    record CollectedAtRow(UUID postId, java.time.OffsetDateTime collectedAt) {}
 }

@@ -24,7 +24,8 @@ class PostStatConfig {
 
     private static final String FALLBACK_AUTHOR_NICKNAME = "已注销用户";
 
-    private static final String COUNT_PUBLISHED_SQL = "SELECT COUNT(*) FROM posts WHERE status = 'PUBLISHED'";
+    private static final String COUNT_PUBLISHED_SQL =
+            "SELECT COUNT(*) FROM posts WHERE status = 'PUBLISHED' AND visibility = 'PUBLIC'";
 
     private static final String TOP_TAGS_SQL =
             """
@@ -32,7 +33,7 @@ class PostStatConfig {
               FROM post_tags pt
               JOIN tags t ON t.id = pt.tag_id
               JOIN posts p ON p.id = pt.post_id
-             WHERE p.status = 'PUBLISHED'
+             WHERE p.status = 'PUBLISHED' AND p.visibility = 'PUBLIC'
              GROUP BY t.id, t.name
              ORDER BY post_count DESC, t.name ASC
              LIMIT ?
@@ -42,7 +43,7 @@ class PostStatConfig {
             """
             SELECT post_type, COUNT(*) AS post_count
               FROM posts
-             WHERE status = 'PUBLISHED'
+             WHERE status = 'PUBLISHED' AND visibility = 'PUBLIC'
              GROUP BY post_type
             """;
 
@@ -50,7 +51,7 @@ class PostStatConfig {
             """
             SELECT id, author_id, title, post_type, rating_avg, rating_count, like_count
               FROM posts
-             WHERE status = 'PUBLISHED' AND rating_count > 0
+             WHERE status = 'PUBLISHED' AND visibility = 'PUBLIC' AND rating_count > 0
              ORDER BY rating_avg DESC, rating_count DESC, like_count DESC, created_at DESC, id DESC
              LIMIT ?
             """;

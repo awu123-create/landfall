@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "interaction", description = "作品评论")
+@Tag(name = "interaction", description = "作品互动（点赞、收藏、评分与评论）")
 @RestController
 @RequestMapping("/api/v1")
 class CommentController {
@@ -35,12 +35,11 @@ class CommentController {
         return ApiResponse.ok(postCommentService.create(authContext.requireUserId(), postId, req));
     }
 
-    @Operation(summary = "删除评论（作者本人或管理员）")
+    @Operation(summary = "删除评论（仅评论作者本人）")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
     @DeleteMapping("/comments/{commentId}")
     ApiResponse<Void> deleteComment(@PathVariable UUID commentId) {
-        boolean isAdmin = authContext.hasPermission("admin:access");
-        postCommentService.delete(authContext.requireUserId(), commentId, isAdmin);
+        postCommentService.delete(authContext.requireUserId(), commentId);
         return ApiResponse.ok();
     }
 }

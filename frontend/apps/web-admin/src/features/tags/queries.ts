@@ -1,4 +1,4 @@
-import { deleteTag, listTags, renameTag, type ListTagsParams } from "@landfall/shared";
+import { deleteTag, listTags, type ListTagsParams } from "@landfall/shared";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 
@@ -16,15 +16,6 @@ export function useAdminTagsQuery(params: MaybeRefOrGetter<ListTagsParams>) {
     queryKey: computed(() => adminTagKeys.list(toValue(params))),
     queryFn: () => listTags(toValue(params)),
     placeholderData: (previous) => previous,
-  });
-}
-
-export function useRenameTagMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { tagId: string; name: string }) =>
-      renameTag(input.tagId, { name: input.name }),
-    onSuccess: () => invalidateTags(queryClient),
   });
 }
 

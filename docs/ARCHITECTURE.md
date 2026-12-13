@@ -4,7 +4,7 @@
 
 ## 后端包结构与依赖方向
 
-后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `auth`、`moderation`、`post`、`recommendation`、`social`、`stat` 六个业务模块与 `media`、`storage` 两个基础模块：
+后端源码位于 `backend/src/main/java/com/landfall/`（Java 21 + Spring Boot 3.4.5），当前落盘 `LandfallApplication`、跨模块公共底座 `common`，以及 `admin`、`auth`、`interaction`、`moderation`、`post`、`recommendation`、`social`、`stat` 八个业务模块与 `media`、`storage` 两个基础模块：
 
 ```text
 com.landfall
@@ -19,16 +19,20 @@ com.landfall
 │   ├── trace                    # TraceIdContext（公开入口）与 TraceIdFilter（package-private）
 │   └── web                      # PublicHealthController（GET /api/v1/public/health）与 HealthResp
 ├── module
-│   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserRegistrationMetrics、UserSummary
+│   ├── admin                    # 管理后台控制器与跨模块软删清理编排（无自有业务表，仅通过各模块公开门面协作）
+│   │   └── internal             # AdminPostController、AdminTagController、AdminCommentController、UserSoftDeleteCleanupListener
+│   ├── auth                     # 跨模块公开面：AuthContext、AuthenticatedUser、UserDirectory、UserWriteGuard、UserRegistrationMetrics、UserSoftDeletedEvent
 │   │   └── internal             # 注册/登录/OpaqueToken 会话、后台用户与 RBAC 角色权限树管理及 sys_* 持久化映射
+│   ├── interaction              # 互动与评论治理公开面：CommentModerationService、CommentAdminQuery、UserInteractionCleanupService
+│   │   └── internal             # 点赞/收藏/评分/两级评论控制器与服务、我的收藏分页、CommentAccessPolicy、PostViewerInteractionLookupImpl
 │   ├── moderation               # 敏感词同步检测门面：SensitiveWordGuard、SensitiveCheckResult、SensitiveWordLevel、SensitiveWordMatch
 │   │   └── internal             # DfaMatcher、SensitiveWordEngine（Redis 版本号热更新）、SensitiveWordController/Service/Mapper
-│   ├── post                     # 作品读写与治理：PostAccessPolicy、PostStatMetrics、给后台的 PostModerationService / TagModerationService
+│   ├── post                     # 作品读写、互动支撑与后台治理门面：PostAccessPolicy、PostInteractionSupport、PostViewerInteractionLookup、PostStatMetrics、PostModerationService、TagModerationService
 │   │   └── internal             # PublicPostController（发现流/检索/详情）、PostController（发帖/编辑/删除/编辑草稿）、PostQueryService、PostCommandService、PostStatConfig、读写 DTO
 │   ├── recommendation           # 推荐排序服务：PostRecommendationRanker、RecommendationCandidate（互动热度 × 时间衰减 × 用户标签偏好）
 │   ├── media                    # 媒体对象存储先传后绑：公开门面 MediaAssetBinder、MediaAssetQuery、MediaAssetView
 │   │   └── internal             # MediaUploadController/MediaUploadService（两步预签名直传与魔数核验）、MediaAssetQueryService、MediaOrphanCleanupService
-│   ├── social                   # 关注关系与用户主页（写入 + 公开读取 + 互关门面 MutualFollowDirectory）
+│   ├── social                   # 关注关系与用户主页（公开门面 MutualFollowDirectory、UserFollowCleanupService）
 │   │   └── internal             # FollowController/FollowService（写）、ProfileController/ProfileQueryService（公开读）、UserFollowMapper/UserFollowEntity
 │   └── stat                     # 管理后台统计看板概览（活跃指标、近 7 日趋势、热门标签、内容形态占比与高分作品榜）
 │       └── internal             # StatController/StatQueryService/StatOverviewResp/DailyStatResp/TagStatResp/ContentTypeStatResp/TopRatedPostStatResp
@@ -125,7 +129,7 @@ PUT    /api/v1/admin/users/{userId}/roles         → ApiResponse<Void>
 
 - **双层后台鉴权**：全部端点落在 `/api/v1/admin/**` 下，先由 `AuthConfig` 统一校验登录态与 `admin:access`（缺失返 `403` + `20007`），再由 `AdminUserController` 类级 `@SaCheckPermission("admin:user:manage")` 校验用户管理权限（缺失返 `403` + `20003`）。
 - **无 N+1 分页检索**：分页统一经 `PaginationProperties.resolve` 归一化，按 `created_at DESC, id DESC` 过滤未软删用户（`deleted_at IS NULL`），`keyword` 经 `SqlPatterns.containsIlike` 转义 `\`/`%`/`_` 后以 `ILIKE ... ESCAPE '\'` 匹配 `username`/`email`/`nickname`；当前页用户经单条批量 `JOIN sys_role` 回填嵌套角色摘要，固定不超过 3 条 SQL。
-- **行锁、防提权/防自锁与提交后会话失效**：四类写操作均在 `TransactionTemplate` 短事务内按 UUID 升序加锁（目标用户 `SysUserMapper.selectActiveIdForUpdate` `FOR UPDATE`，跨账号时对操作者加 `selectActiveStatusForShare` `FOR SHARE`，消除并发互降/撤权写偏斜；目标未命中或已软删返 `404` + `50002`）；禁止管理员对自己修改状态或软删（`400` + `20105`），允许管理员对自己重置密码；仅持有 `ROLE_ADMIN` 的操作者可变更其他 `ROLE_ADMIN` 账号的状态、密码、删除状态或角色集合，或向任意账号授予 `ROLE_ADMIN`（非超管越权一律返 `403` + `20003`）；超管不得摘除自身 `ROLE_ADMIN`（`400` + `20105`）；重置密码在事务外以 `SecureRandom` 拒绝采样生成 12 位三类字符临时密码并完成 BCrypt 哈希（明文仅本次响应返回、不落日志）；角色覆盖通过 `SysRoleMapper.selectByIdsForKeyShare` 校验角色存在（`404` + `70002`）；封禁、重置密码与软删在事务提交后执行全端踢下线（`StpUtil.logout`）并清除 `AuthRbacCache`，角色覆盖仅清缓存不踢会话。
+- **行锁、防提权/防自锁、软删级联清理与提交后会话失效**：四类写操作均在 `TransactionTemplate` 短事务内按 UUID 升序加锁（目标用户 `SysUserMapper.selectActiveIdForUpdate` `FOR UPDATE`，跨账号时对操作者加 `selectActiveStatusForShare` `FOR SHARE`，消除并发互降/撤权写偏斜；目标未命中或已软删返 `404` + `50002`）；各业务写入口（发帖、关注、点赞、收藏、评分、评论）统一在事务起点经 `UserWriteGuard` 对当前操作者（及被关注目标）加 `sys_user` `FOR SHARE` 锁，与后台软删 `FOR UPDATE` 互斥，杜绝已软删账号产生在途孤儿写入。软删用户时在同一事务内同步发布 `UserSoftDeletedEvent`，由 `module.admin` 的 `UserSoftDeleteCleanupListener` 遵循全局无环锁偏序（`sys_role(id↑) -> sys_user(id↑) -> posts(id↑, FOR NO KEY UPDATE) -> 明细表`）先对受影响作品与该用户作品并集按 UUID 升序加锁，再依次清除双向 `user_follows`、删除点赞/收藏/评分、软删该用户评论与作品并解绑关联媒体、重算受影响作品计数与评分均值。禁止管理员对自己修改状态或软删（`400` + `20105`），允许管理员对自己重置密码；仅持有 `ROLE_ADMIN` 的操作者可变更其他 `ROLE_ADMIN` 账号的状态、密码、删除状态或角色集合，或向任意账号授予 `ROLE_ADMIN`（非超管越权一律返 `403` + `20003`）；超管不得摘除自身 `ROLE_ADMIN`（`400` + `20105`）；重置密码在事务外以 `SecureRandom` 拒绝采样生成 12 位三类字符临时密码并完成 BCrypt 哈希（明文仅本次响应返回、不落日志）；角色覆盖通过 `SysRoleMapper.selectByIdsForKeyShare` 校验角色存在（`404` + `70002`）；封禁、重置密码与软删在事务提交后执行全端踢下线（`StpUtil.logout`）并清除 `AuthRbacCache`，角色覆盖仅清缓存不踢会话。
 
 ## 管理后台 RBAC 角色与权限树管理链路（auth）
 
@@ -149,7 +153,7 @@ GET /api/v1/admin/stats/overview → ApiResponse<StatOverviewResp>
 ```
 
 - **双层后台鉴权**：路由落在 `/api/v1/admin/**` 下，先由 `AuthConfig` 统一校验登录态与 `admin:access`（缺失返 `403` + `20007`），再由 `StatController` 的 `@SaCheckPermission("admin:stat:view")` 校验细粒度统计查看权限（缺失返 `403` + `20003`）。
-- **统计口径与跨模块隔离**：`StatQueryService` 统一按 `Asia/Shanghai` 自然日构造近 7 日左闭右开区间 `[today - 6d 00:00:00, today + 1d 00:00:00)`，通过 `UserRegistrationMetrics` 读取未软删有效用户总数（`deleted_at IS NULL`）与每日新增注册数，通过 `ActivityLogQuery` 读取 `user_activity_logs` 每日去重活跃用户数（`COUNT(DISTINCT user_id)`），并通过 `PostStatMetrics` 跨模块聚合已发布作品总量（`status = 'PUBLISHED'`）、热门标签 Top 10、内容形态占比（固定按 `TEXT` / `IMAGE` / `VIDEO` 补 0）与高分作品榜 Top 8（`rating_count > 0`，作者昵称经 `UserDirectory` 批量解析）；缺失日统一补 `0` 且按日期升序返回，`todayNewUsers` 与 `todayDau` 直接取自同一窗口当日槽位。
+- **统计口径与跨模块隔离**：`StatQueryService` 统一按 `Asia/Shanghai` 自然日构造近 7 日左闭右开区间 `[today - 6d 00:00:00, today + 1d 00:00:00)`，通过 `UserRegistrationMetrics` 读取未软删有效用户总数（`deleted_at IS NULL`）与每日新增注册数，通过 `ActivityLogQuery` 读取 `user_activity_logs` 每日去重活跃用户数（`COUNT(DISTINCT user_id)`），并通过 `PostStatMetrics` 跨模块聚合已发布公开作品总量（`status = 'PUBLISHED' AND visibility = 'PUBLIC'`，私密与仅好友作品不计入后台统计）、热门标签 Top 10、内容形态占比（固定按 `TEXT` / `IMAGE` / `VIDEO` 补 0）与高分作品榜 Top 8（`rating_count > 0`，作者昵称经 `UserDirectory` 批量解析）；缺失日统一补 `0` 且按日期升序返回，`todayNewUsers` 与 `todayDau` 直接取自同一窗口当日槽位。
 - **后台看板挂载**：`frontend/apps/web-admin` 通过 `/dashboard` 路由挂载薄页面壳 `views/DashboardView.vue`，内部组合 `features/dashboard/`（`StatsDashboardPanel` + 统一复用的 `EChartCanvas` + 按需注册的 ECharts 柱线趋势图 / 内容形态环形饼图 / 热门标签与高分作品横向条形图 + `@tanstack/vue-query` 消费 Orval 生成的 `statOverview`）。
 
 ## 管理后台登录与准入链路（web-admin）
@@ -171,18 +175,38 @@ GET /login → LoginForm（features/admin-auth）
 ## 后台治理接口（module.admin · 包 6）
 
 ```text
-GET    /api/v1/admin/posts                     → ApiResponse<PageResult<AdminPostResp>>
-POST   /api/v1/admin/posts/{postId}/takedown   → ApiResponse<Void>
-POST   /api/v1/admin/posts/{postId}/restore    → ApiResponse<Void>
-DELETE /api/v1/admin/posts/{postId}            → ApiResponse<Void>
-GET    /api/v1/admin/tags                      → ApiResponse<PageResult<AdminTagResp>>
-PUT    /api/v1/admin/tags/{tagId}              → ApiResponse<Void>
-DELETE /api/v1/admin/tags/{tagId}              → ApiResponse<Void>
+GET    /api/v1/admin/posts                        → ApiResponse<PageResult<AdminPostResp>>
+POST   /api/v1/admin/posts/{postId}/takedown      → ApiResponse<Void>
+POST   /api/v1/admin/posts/{postId}/restore       → ApiResponse<Void>
+DELETE /api/v1/admin/posts/{postId}               → ApiResponse<Void>
+GET    /api/v1/admin/tags                         → ApiResponse<PageResult<AdminTagResp>>
+DELETE /api/v1/admin/tags/{tagId}                 → ApiResponse<Void>
+GET    /api/v1/admin/comments                     → ApiResponse<PageResult<CommentAdminSummary>>
+POST   /api/v1/admin/comments/{commentId}/takedown → ApiResponse<Void>
+POST   /api/v1/admin/comments/{commentId}/restore  → ApiResponse<Void>
 ```
 
-- **只做聚合与鉴权**：`module.admin` 的 Controller 只负责 HTTP 参数、OpenAPI 声明与 `@SaCheckPermission` 校验，列表与治理动作全部委托 `com.landfall.module.post.PostModerationService` / `TagModerationService` 公开门面，不直连其它模块 `.internal` 或表（ArchUnit 门禁约束）。
-- **细粒度权限点**：作品治理 `admin:post:manage`、标签治理 `admin:tag:manage` 已随 RBAC 基线迁移 [V001__auth_init_rbac.sql](../backend/src/main/resources/db/migration/V001__auth_init_rbac.sql) 写入 `sys_permission` 并授予内置角色，本次无需新增迁移；权限树接口自动带出，可在角色权限树页面动态授予自定义角色。
-- **下架不覆盖可见性**：下架 / 恢复只改 `posts.status`（`TAKEDOWN` ↔ `PUBLISHED`），作品原可见性（`PUBLIC` / `FRIENDS` / `PRIVATE`）保持原样；删除为逻辑删除 `DELETED`。
+- **只做聚合与鉴权**：`module.admin` 的 Controller 只负责 HTTP 参数、OpenAPI 声明与 `@SaCheckPermission` 校验，列表与治理动作全部委托 `PostModerationService`、`TagModerationService` 与 `CommentModerationService` 公开门面，不直连其它模块 `.internal` 或业务表（ArchUnit 门禁约束）。
+- **细粒度权限点**：作品治理 `admin:post:manage`、标签治理 `admin:tag:manage`、评论治理 `admin:comment:manage` 已随 RBAC 基线迁移 [V001__auth_init_rbac.sql](../backend/src/main/resources/db/migration/V001__auth_init_rbac.sql) 写入 `sys_permission` 并授予内置角色；权限树接口自动带出，可在角色权限树页面动态授予自定义角色。标签话题不设后台改名入口，避免篡改用户已发布作品的标签表达。
+- **私密作品完全隐私隔离与下架语义**：`PRIVATE` 作品完全排除在后台作品检索、后台下架/恢复/软删（返 `404` / `30001`）、后台评论列表与评论治理动作、以及后台标签作品计数与删除范围之外（仅关联 `PRIVATE` 作品且无任何非私密有效作品关联的私人标签不在后台标签列表暴露，删除亦返 `404` / `30203`）。对公开或好友作品执行下架 / 恢复只改 `posts.status`（`TAKEDOWN` ↔ `PUBLISHED`），作品原可见性保持不变；后台评论恢复仅允许 `SHADOW_HIDDEN` / `TAKEDOWN` 回到 `NORMAL`，拒绝复活用户自删的 `DELETED` 评论（返 `400` / `10400`）。
+
+## 互动、两级评论与个人收藏链路（module.interaction · 包 4）
+
+```text
+POST   /api/v1/posts/{postId}/likes            → ApiResponse<PostInteractionStateResp>
+DELETE /api/v1/posts/{postId}/likes            → ApiResponse<PostInteractionStateResp>
+POST   /api/v1/posts/{postId}/collects         → ApiResponse<PostInteractionStateResp>
+DELETE /api/v1/posts/{postId}/collects         → ApiResponse<PostInteractionStateResp>
+PUT    /api/v1/posts/{postId}/rating           → ApiResponse<PostRatingStateResp>
+POST   /api/v1/posts/{postId}/comments         → ApiResponse<CommentItemResp>
+DELETE /api/v1/comments/{commentId}            → ApiResponse<Void>
+GET    /api/v1/public/posts/{postId}/comments  → ApiResponse<PageResult<CommentItemResp>>
+GET    /api/v1/me/collections                  → ApiResponse<PageResult<MyCollectedPostRow>>
+```
+
+- **可见性前置鉴权与表边界隔离**：所有公开互动读接口、批量互动状态查询及写接口统一先经 `PostInteractionSupport` 调用 `PostAccessPolicy` 校验当前访问者对作品的可见权（`PRIVATE` 仅作者、`FRIENDS` 仅作者与互关好友、`TAKEDOWN` 公开/好友作品仅作者与具备后台作品权限者可读但不可新增互动，无权统一返 `404` / `30001`）。`module.interaction` 独占 `post_likes`、`post_collects`、`post_ratings`、`comments` 四张表，对 `posts` 的行锁（`FOR NO KEY UPDATE`）与计数/均分回写全部经 `PostInteractionSupport` 完成，详情页的访问者互动状态则由 `PostViewerInteractionLookup` 反向提供给 `module.post`。
+- **两级评论根支配子树与阿瓦隆影子隐藏**（迁移 [V011__interaction_comment_moderation.sql](../backend/src/main/resources/db/migration/V011__interaction_comment_moderation.sql)）：评论命中高危敏感词硬拦截（`400` / `30004`），命中一般敏感词正常返回 `200` 并落为 `SHADOW_HIDDEN`（仅评论作者本人与后台可见，不计入作品公开 `comment_count`）。公开 `comment_count` 严格等于「自身 `NORMAL` 且（若为子回复则所属根评论亦为 `NORMAL`）」的有效可见评论数；当根评论进入 `SHADOW_HIDDEN` / `TAKEDOWN` / `DELETED` 时，非特权访问者不可见整棵子树且禁止在其下继续回复（返 `400` / `40003`），根评论后台下架与恢复会自动重算整棵有效子树的 `comment_count`。前台 `DELETE /api/v1/comments/{commentId}` 严格仅允许评论作者本人自删（对非作者不可见的私密作品评论或隐藏评论统一返 `404` / `10404` 防存在性探测）。评论分页采用 3 条 `comments` 批量 SQL + 1 次 `UserDirectory.findAllByIds` 组装根评论、子回复预览与用户信息，消除逐条 N+1。
+- **个人收藏定长分页与脱敏占位**：`GET /api/v1/me/collections` 在 `post_collects` 上执行固定页大小分页，再经 `PostInteractionSupport#findViewableCollectionSummaries` 批量回填当前仍对收藏者可见的作品摘要；作品转为私密、取消互关、下架或删除后保留收藏槽位并返回 `available = false`（标题、正文、形态、时间与统计计数全部置 `null` 防侧信道泄露），允许用户调用取消收藏清理失效条目（存在收藏行则幂等删除并返回归零计数，原本未收藏则返 `404` / `30001` 防存在性探测）。
 
 ## 敏感词同步检测与热更新链路（moderation）
 
@@ -213,12 +237,12 @@ GET    /api/v1/posts/{postId}/edit              → ApiResponse<PostEditResp>   
 - **两步预签名直传 + 先传后绑**（详见 [docs/adr/0002-s3-presigned-media-direct-transfer.md](./adr/0002-s3-presigned-media-direct-transfer.md) 与迁移 [V010__media_object_storage.sql](../backend/src/main/resources/db/migration/V010__media_object_storage.sql)）：`MediaUploadService#createUpload` 校验扩展名/MIME/体积后生成不可变对象 Key，将 `Content-Type` 与文件 `SHA-256` 绑定进 `S3Presigner`（基于 `publicEndpoint` 签发）签名头并插入意向行（`post_id IS NULL`、`uploaded_at IS NULL`）；浏览器直传 MinIO/S3 后调 `completeUpload`，服务端在数据库事务外执行 `HEAD` 大小/MIME 对账与 `Range: bytes=0-31` 前 32 字节魔数核验（含 PNG IHDR 8000 万像素上限防护），通过后写 `uploaded_at = now()`，违规对象与意向行立即幂等清除；发布/编辑时 `MediaAssetBinder` 在作品事务内要求 `post_id IS NULL AND uploaded_at IS NOT NULL` 按序绑定，与库层 `chk_media_assets_bound_uploaded` 约束一致。
 - **形态由素材推导**：`assetIds` 为空 → `TEXT`、全图片 1~9 张 → `IMAGE`、恰 1 视频 → `VIDEO`；混排与数量越界分别返回 `30109` / `30108`，`post_type` 不接受客户端声明。
 - **编辑即整体替换**：`MediaAssetBinder.replaceBinding` 先把旧素材退回 `UNBOUND` 再绑新集合，换图、换序与图文→视频互转共用一条路径；失败由事务回滚恢复旧绑定（`PostEditDeleteIT` 有专项断言）。
-- **逻辑删除**：`DELETE` 只置 `status='DELETED'`，`visibility` 与媒体绑定保留；重复删除幂等，作者在「我的作品」仍可见，公开读接口与 `PostAccessPolicy` 统一按 `30001` 隐藏。
+- **终态逻辑删除与素材解绑**：`DELETE`（及后台作品软删、用户软删级联）将作品置为终态 `status='DELETED'` 并同步调用 `MediaAssetBinder.unbindAll` 解绑全部关联素材，由孤儿素材清理任务回收对象存储文件；重复删除幂等，「我的作品」（`GET /api/v1/posts/mine`）、公开读接口与 `PostAccessPolicy` 均排除 `DELETED` 作品并统一按 `30001` 隐藏。
 - **客户端派生图与离线直读签名**：浏览器 `features/media/derived-media.ts` 使用 `<canvas>` 在本地生成长边 `640px` 的白底 JPEG 缩略图与 MP4 首帧封面随直传写入私有桶（失败自动降级不阻断原文件）；读取链路零后端字节流代理，列表封面与详情/编辑媒体明细统一经 `MediaAssetQuery` 按 `ORDER BY sort_order, created_at, id` 查询后在内存离线签发限时 `GET` URL，视频 `RANGE` 播放由浏览器直接向对象存储预签名 URL 发 `Range` 请求获取 `206` 响应。
 - **前端媒体链路**：`features/media/direct-upload.ts` 用 Web Crypto 计算 `SHA-256` 并通过独立 `XMLHttpRequest`（原样透传签名头、不携带业务 `Bearer` 令牌或 Cookie）直传对象存储并上报进度；`MediaUploader` 支持多图并发上传按选图槽位保序、失败重试重新申请 `assetId`、缩略图裂图 `@error` 回退 `rawUrl` 及视频封面展示；`VideoPlayer` 与 `MediaGallery` 直接消费预签名 URL。
 - **孤儿素材清理**：`MediaOrphanCleanupJob` 按 `landfall.media.cleanup-cron`（默认每小时第 17 分）触发 `MediaOrphanCleanupService`，分批删除 `post_id IS NULL AND created_at < now() - 保留期` 的已完成未绑定素材与半途放弃意向行：先 `DELETE ... FOR UPDATE SKIP LOCKED ... RETURNING` 原子删行，再幂等删除 `object_key / thumbnail_key / cover_key / hls_key` 对象；对象删除失败只记日志、不回滚数据库行。
 - **前端时长预检**：`probeVideoDuration` 读本地视频元数据（5 秒超时、失败返回空），`exceedsDurationLimit` 给 1 秒容器误差容差；读不到时长时放行、由服务端兜底，不因探测器失灵阻断发布。
-- **后台治理门面**：`PostModerationService`（筛选 / 下架 / 恢复 / 软删）与 `TagModerationService`（筛选 / 改名 / 删除）是 `module.admin` 唯一允许调用的入口；`takedown` / `restore` 的 SQL 不含 `visibility`，下架不得覆盖可见性；状态机非法流转与目标不存在统一 `30001` / `30203`。
+- **后台治理门面**：`PostModerationService`（非私密作品筛选 / 下架 / 恢复 / 软删）、`TagModerationService`（非私密有效作品口径筛选 / 删除）与 `CommentModerationService`（非私密作品评论筛选 / 下架 / 恢复）是 `module.admin` 唯一允许调用的治理入口；`takedown` / `restore` 的 SQL 不含 `visibility`，下架不覆盖原可见性；状态机非法流转与目标不存在统一 `30001` / `30203` / `40003` / `10400`。
 
 ## 前端四包工作区与契约同步链路
 
@@ -239,7 +263,7 @@ frontend/
 
 ## 自动化架构与质量门禁
 
-- **后端 ArchUnit**（`backend/src/test/java/com/landfall/architecture/ModuleArchitectureTest.java`）：校验 `com.landfall.module.(*)..` 跨模块与非模块禁止访问 `..internal..`（附测试夹具自证拦截生效）、`storage` 包纯净边界（禁依赖业务模块、Web/Servlet 与本地文件系统类型）、模块独占表 SQL 归属（含 `sys_*`、`sensitive_words`、`user_follows`、`media_assets`）、业务模块与 `common` 子包无循环依赖、Controller 不依赖本仓 `*Mapper`/`*Entity`/`@TableName`、禁止字段注入及生产类非空扫描守卫。
+- **后端 ArchUnit**（`backend/src/test/java/com/landfall/architecture/ModuleArchitectureTest.java`）：扫描 `com.landfall` 全量生产类，校验 `com.landfall.module.(*)..` 跨模块与非模块禁止访问 `..internal..`（附测试夹具自证拦截生效）、`storage` 包纯净边界（禁依赖业务模块、Web/Servlet 与本地文件系统类型）、全库 16 张物理表的模块独占 SQL / `@TableName` 归属（自动与 `db/migration/V*.sql` 中全部 `CREATE TABLE` 双向对账，新增未登记物理表即红灯失败）、业务模块与 `common` 子包无循环依赖、Controller 不依赖本仓 `*Mapper`/`*Entity`/`@TableName`、禁止字段注入及生产类非空扫描守卫。
 - **前端静态与分层门禁**：`frontend/oxlint.config.ts` 通过 `no-restricted-imports` 机械拦截双前端手写裸 `axios`、跨 `features/*` 深层导入私有文件、`views`/`layouts`/`features` 逆向依赖、`shared`/`ui` 反向耦合与 `const enum`；`frontend/tsconfig.base.json` 启用 `strict` 与 `erasableSyntaxOnly`（编译器级禁止全部 TS `enum`）；`frontend/.oxfmtrc.json` 负责 `.ts`/`.vue`/`.css`/`.json` 统一格式化。
 - **双轨门禁串联**：
   - 快速门禁（免容器）：`Makefile` 暴露 `make check-docs`、`make check-migrations`（`scripts/check-migrations.py` 拦截对 `origin/dev` 历史 `V*.sql` 的改/删）、`make backend-style-check`、`make backend-verify`（`*Test.java`、ArchUnit、打包、Spotless、Checkstyle）、`make openapi-export`、`make check-contract`（导出 OpenAPI + 重新生成客户端并校验 `git diff --exit-code` 与未跟踪文件零漂移）、`make frontend-style-check` 与 `make frontend-verify`（`oxfmt --check`、`oxlint`、全工作区 `vue-tsc`/`tsc --noEmit`、Vitest 单测与双端 `vite build`），供本地、`.pre-commit-config.yaml` 与 `.github/workflows/ci.yml` 的 `verify` 任务复用；
