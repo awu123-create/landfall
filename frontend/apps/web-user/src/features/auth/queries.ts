@@ -29,12 +29,24 @@ export const authKeys = {
 const CHANGE_PASSWORD_MUTATION_KEY = ["auth", "change-password"] as const;
 const PASSWORD_CHANGED_NOTICE = "密码已修改，请使用新密码重新登录";
 
+function isAuthRequiredQuery(query: { meta?: Record<string, unknown> }): boolean {
+  return query.meta?.requiresAuth === true;
+}
+
 function clearAuthenticatedSession(
   authSession: ReturnType<typeof useAuthSessionStore>,
   queryClient: QueryClient,
 ): void {
   authSession.clearSession();
-  queryClient.removeQueries({ queryKey: authKeys.all });
+  void queryClient.cancelQueries();
+  queryClient.removeQueries({
+    predicate: (query) =>
+      query.getObserversCount() === 0 || query.queryKey[0] === "auth" || isAuthRequiredQuery(query),
+  });
+  void queryClient.resetQueries({
+    predicate: (query) =>
+      query.queryKey[0] !== "auth" && query.queryKey[0] !== "media" && !isAuthRequiredQuery(query),
+  });
 }
 
 export function handleUnauthorizedAuthError(
@@ -53,8 +65,9 @@ export function useCurrentUserQuery() {
 
   return useQuery({
     queryKey: authKeys.me(),
-    queryFn: () => me(),
+    queryFn: ({ signal }) => me({ signal }),
     enabled: computed(() => Boolean(authSession.token)),
+    meta: { requiresAuth: true },
     staleTime: CURRENT_USER_STALE_TIME_MS,
   });
 }
@@ -64,8 +77,17 @@ function applyAuthenticatedSession(
   authSession: ReturnType<typeof useAuthSessionStore>,
   queryClient: QueryClient,
 ): void {
-  queryClient.setQueryData(authKeys.me(), resp.user);
   authSession.setToken(resp.token);
+  queryClient.removeQueries({
+    predicate: (query) =>
+      query.getObserversCount() === 0 &&
+      query.queryKey[0] !== "auth" &&
+      query.queryKey[0] !== "media",
+  });
+  void queryClient.resetQueries({
+    predicate: (query) => query.queryKey[0] !== "auth" && query.queryKey[0] !== "media",
+  });
+  queryClient.setQueryData(authKeys.me(), resp.user);
   authSession.closeAuthDialog();
 }
 
@@ -129,7 +151,7 @@ export function useLogoutMutation() {
 
   return useMutation({
     mutationFn: () => logout(),
-    onSuccess: () => {
+    onSettled: () => {
       clearAuthenticatedSession(authSession, queryClient);
     },
   });

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
+import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { AuthAccountMenu, AuthDialog, handleUnauthorizedAuthError } from "../index";
 import { USER_AUTH_ERROR_CODES } from "../validation";
@@ -27,7 +28,7 @@ vi.mock("@landfall/shared", async (importOriginal) => {
   };
 });
 
-function renderAuthHarness() {
+function renderAuthHarness(router?: Router) {
   const pinia = createPinia();
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -48,7 +49,7 @@ function renderAuthHarness() {
 
   const rendered = render(Harness, {
     global: {
-      plugins: [pinia, [VueQueryPlugin, { queryClient }]],
+      plugins: [pinia, [VueQueryPlugin, { queryClient }], ...(router ? [router] : [])],
     },
   });
 
@@ -86,7 +87,7 @@ describe("user auth dialog and account menu flow", () => {
     await waitFor(() => {
       expect(loginMock).toHaveBeenCalledWith({
         account: "asuka_dev",
-        password: "Password123",
+        password: "Password123", // pragma: allowlist secret
       });
     });
 
@@ -128,7 +129,7 @@ describe("user auth dialog and account menu flow", () => {
       expect(registerMock).toHaveBeenCalledWith({
         username: "new_creator",
         email: "creator@landfall.local",
-        password: "Password123",
+        password: "Password123", // pragma: allowlist secret
         nickname: "岛屿旅人",
       });
     });
@@ -139,7 +140,7 @@ describe("user auth dialog and account menu flow", () => {
     await waitFor(() => {
       expect(loginMock).toHaveBeenCalledWith({
         account: "new_creator",
-        password: "Password123",
+        password: "Password123", // pragma: allowlist secret
       });
     });
     await waitFor(() => {
@@ -244,4 +245,70 @@ describe("user auth dialog and account menu flow", () => {
     expect(await findByText("两次输入的密码不一致")).toBeTruthy();
     expect(registerMock).not.toHaveBeenCalled();
   });
+
+  it("切换账号时清除前任业务缓存并保留媒体配置", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-old-account");
+    meMock.mockResolvedValueOnce(createAuthUser({ nickname: "旧账号" }));
+    const nextUser = createAuthUser({ username: "new_account", nickname: "新账号" });
+    loginMock.mockResolvedValueOnce({
+      token: "tok-new-account",
+      user: nextUser,
+    } satisfies LoginResp);
+    const { findByText, findByRole, getByRole, getByLabelText, pinia, queryClient } =
+      renderAuthHarness();
+    expect(await findByText("旧账号")).toBeTruthy();
+    queryClient.setQueryData(["feed", "list"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["interaction", "collections"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["social", "profile"], [{ userId: "old-user" }]);
+    queryClient.setQueryData(["post-editor", "draft"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["media", "limits"], { maxImagesPerPost: 9 });
+
+    useAuthSessionStore(pinia).openAuthDialog("login");
+    await findByRole("dialog");
+    await fireEvent.update(getByLabelText("用户名或邮箱"), "new_account");
+    await fireEvent.update(getByLabelText("密码"), "Password123");
+    await fireEvent.click(getByRole("button", { name: "立即登录" }));
+
+    expect(await findByText("新账号")).toBeTruthy();
+    expect(queryClient.getQueryData(["feed", "list"])).toBeUndefined();
+    expect(queryClient.getQueryData(["interaction", "collections"])).toBeUndefined();
+    expect(queryClient.getQueryData(["social", "profile"])).toBeUndefined();
+    expect(queryClient.getQueryData(["post-editor", "draft"])).toBeUndefined();
+    expect(queryClient.getQueryData(["media", "limits"])).toEqual({ maxImagesPerPost: 9 });
+  });
+
+  it.each(["/collections", "/posts/post-1/edit"])(
+    "登出接口失败仍在受限路由 %s 完成本地退出并回发现页",
+    async (path) => {
+      window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-logout-error");
+      meMock.mockResolvedValueOnce(createAuthUser({ nickname: "待退出用户" }));
+      logoutMock.mockRejectedValueOnce(new Error("offline"));
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: "/", name: "discover", component: { template: "<div />" } },
+          { path: "/collections", name: "collections", component: { template: "<div />" } },
+          { path: "/posts/:postId/edit", name: "post-edit", component: { template: "<div />" } },
+        ],
+      });
+      await router.push(path);
+      await router.isReady();
+      const { findByText, getByRole, findByRole, queryClient } = renderAuthHarness(router);
+      expect(await findByText("待退出用户")).toBeTruthy();
+      queryClient.setQueryData(["feed", "list"], [{ postId: "post-1" }]);
+      queryClient.setQueryData(["interaction", "collections"], [{ postId: "post-1" }]);
+      queryClient.setQueryData(["social", "profile"], [{ userId: "user-1" }]);
+      queryClient.setQueryData(["post-editor", "draft"], [{ postId: "post-1" }]);
+
+      await fireEvent.click(getByRole("button", { name: "退出登录" }));
+
+      await waitFor(() => expect(router.currentRoute.value.name).toBe("discover"));
+      expect(await findByRole("button", { name: "登录" })).toBeTruthy();
+      expect(window.localStorage.getItem(USER_TOKEN_STORAGE_KEY)).toBeNull();
+      expect(queryClient.getQueryData(["feed", "list"])).toBeUndefined();
+      expect(queryClient.getQueryData(["interaction", "collections"])).toBeUndefined();
+      expect(queryClient.getQueryData(["social", "profile"])).toBeUndefined();
+      expect(queryClient.getQueryData(["post-editor", "draft"])).toBeUndefined();
+    },
+  );
 });

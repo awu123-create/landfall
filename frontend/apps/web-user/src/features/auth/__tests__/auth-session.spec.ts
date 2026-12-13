@@ -44,12 +44,16 @@ describe("auth session store and unauthorized handling", () => {
     expect(store.authNotice).toBeNull();
   });
 
-  it("clears token, purges auth query cache, and opens login dialog on 401 session expiry", () => {
+  it("clears token and private business caches, then opens login dialog on 401 session expiry", () => {
     const store = useAuthSessionStore();
     store.setToken("stale-token");
 
     const queryClient = new QueryClient();
     queryClient.setQueryData(authKeys.me(), createAuthUser());
+    queryClient.setQueryData(["feed", "list"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["interaction", "collections"], [{ postId: "post-1" }]);
+    queryClient.setQueryData(["social", "profile"], [{ userId: "user-1" }]);
+    queryClient.setQueryData(["post-editor", "draft"], [{ postId: "post-1" }]);
 
     handleUnauthorizedAuthError(
       new ApiError({
@@ -63,6 +67,10 @@ describe("auth session store and unauthorized handling", () => {
 
     expect(store.token).toBeNull();
     expect(queryClient.getQueryData(authKeys.me())).toBeUndefined();
+    expect(queryClient.getQueryData(["feed", "list"])).toBeUndefined();
+    expect(queryClient.getQueryData(["interaction", "collections"])).toBeUndefined();
+    expect(queryClient.getQueryData(["social", "profile"])).toBeUndefined();
+    expect(queryClient.getQueryData(["post-editor", "draft"])).toBeUndefined();
     expect(store.isAuthDialogOpen).toBe(true);
     expect(store.authDialogMode).toBe("login");
     expect(store.authNotice).toContain("失效");

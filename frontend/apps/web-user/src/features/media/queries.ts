@@ -1,14 +1,11 @@
 import {
   completeMediaUpload,
   createMediaUpload,
-  isApiError,
   uploadConfig,
   type CreateMediaUploadReq,
   type MediaUploadResp,
 } from "@landfall/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { handleUnauthorizedAuthError } from "@/features/auth";
-import { useAuthSessionStore } from "@/stores/auth-session";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import { deriveMedia } from "./derived-media";
 import { computeSha256Hex, putPresignedObject } from "./direct-upload";
 import type { MediaAssetKind, MediaPlayMode, UploadedMedia, UploadLimits } from "./models";
@@ -41,11 +38,13 @@ export function useUploadLimitsQuery() {
 }
 
 function toKind(raw: string): MediaAssetKind {
-  return raw === "VIDEO" ? "VIDEO" : "IMAGE";
+  if (raw === "IMAGE" || raw === "VIDEO") return raw;
+  throw new Error(`未知媒体类型：${raw}`);
 }
 
 function toPlayMode(raw: string): MediaPlayMode {
-  return raw === "HLS" || raw === "RANGE" ? raw : "IMAGE";
+  if (raw === "IMAGE" || raw === "HLS" || raw === "RANGE") return raw;
+  throw new Error(`未知媒体播放模式：${raw}`);
 }
 
 export function toUploadedMedia(resp: MediaUploadResp): UploadedMedia {
@@ -68,9 +67,6 @@ export interface UploadMediaVariables {
 
 /** 申请授权、直传原文件与可选派生文件、确认完成，在同一个 mutation 内连续串联。 */
 export function useUploadMediaMutation() {
-  const queryClient = useQueryClient();
-  const authSession = useAuthSessionStore();
-
   return useMutation({
     mutationFn: async ({ file, onProgress }: UploadMediaVariables) => {
       const [metadata, sha256] = await Promise.all([deriveMedia(file), computeSha256Hex(file)]);
@@ -118,14 +114,6 @@ export function useUploadMediaMutation() {
       });
       onProgress?.(100);
       return resp;
-    },
-    onError: (error) => {
-      if (
-        isApiError(error) &&
-        (error.httpStatus === 401 || error.code === 20001 || error.code === 20006)
-      ) {
-        handleUnauthorizedAuthError(error, authSession, queryClient);
-      }
     },
   });
 }
