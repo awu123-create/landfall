@@ -10,7 +10,9 @@ import com.landfall.common.api.PaginationProperties;
 import com.landfall.module.auth.UserDirectory;
 import com.landfall.module.auth.UserSummary;
 import com.landfall.module.auth.UserWriteGuard;
+import com.landfall.module.interaction.CommentAuditRequestedEvent;
 import com.landfall.module.interaction.CommentModerationService;
+import com.landfall.module.interaction.CommentShadowHiddenEvent;
 import com.landfall.module.moderation.SensitiveCheckResult;
 import com.landfall.module.moderation.SensitiveWordGuard;
 import com.landfall.module.moderation.SensitiveWordLevel;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -111,6 +114,7 @@ class PostCommentService {
     private final TransactionTemplate transactionTemplate;
     private final SensitiveWordGuard sensitiveWordGuard;
     private final JdbcTemplate jdbcTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     PostCommentService(
             CommentMapper commentMapper,
@@ -122,7 +126,8 @@ class PostCommentService {
             PaginationProperties paginationProperties,
             TransactionTemplate transactionTemplate,
             SensitiveWordGuard sensitiveWordGuard,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate,
+            ApplicationEventPublisher eventPublisher) {
         this.commentMapper = commentMapper;
         this.userWriteGuard = userWriteGuard;
         this.postInteractionSupport = postInteractionSupport;
@@ -133,6 +138,7 @@ class PostCommentService {
         this.transactionTemplate = transactionTemplate;
         this.sensitiveWordGuard = sensitiveWordGuard;
         this.jdbcTemplate = jdbcTemplate;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -148,6 +154,7 @@ class PostCommentService {
                     ErrorCode.SENSITIVE_WORD_DETECTED, "评论包含敏感词：" + String.join("、", sensitive.matchedWords()));
         }
         String status = sensitive.hit() ? "SHADOW_HIDDEN" : STATUS_NORMAL;
+        String auditStatus = sensitive.hit() ? "MANUAL_REVIEW" : "PENDING_AI";
 
         return transactionTemplate.execute(txStatus -> {
             userWriteGuard.lockActiveActor(userId);
@@ -161,7 +168,7 @@ class PostCommentService {
                 }
             }
             CommentEntity entity = parent == null
-                    ? CommentEntity.root(postId, userId, content, status)
+                    ? CommentEntity.root(postId, userId, content, status, auditStatus)
                     : CommentEntity.reply(
                             postId,
                             userId,
@@ -169,10 +176,19 @@ class PostCommentService {
                             parent.getId(),
                             parent.getUserId(),
                             content,
-                            status);
+                            status,
+                            auditStatus);
             commentMapper.insert(entity);
             postInteractionSupport.setCommentCount(postId, (int) exactPublicCount(postId));
             activityLogRecorder.record(userId, ActivityAction.COMMENT_CREATE, postId);
+            if (postInteractionSupport.isNonPrivatePost(postId)) {
+                if (sensitive.hit()) {
+                    eventPublisher.publishEvent(
+                            new CommentShadowHiddenEvent(entity.getId(), postId, sensitive.matchedWords()));
+                } else {
+                    eventPublisher.publishEvent(new CommentAuditRequestedEvent(entity.getId()));
+                }
+            }
             // 回读拿数据库时间戳并在事务内批量组装评论者与被回复人昵称头像。
             CommentEntity inserted = commentMapper.selectById(entity.getId());
             Map<UUID, UserSummary> users = batchUsers(List.of(inserted), List.of());

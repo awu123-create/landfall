@@ -72,6 +72,19 @@ landfall:
     cleanup-batch-size: 200
     cleanup-enabled: ${MEDIA_CLEANUP_ENABLED:true}
     cleanup-cron: "0 17 * * * *"
+  ai:
+    enabled: ${AI_ENABLED:true}
+    base-url: ${AI_BASE_URL:https://api.openai.com/v1}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:gpt-4o-mini}
+    timeout: ${AI_TIMEOUT:15s}
+    user-daily-limit: ${AI_USER_DAILY_LIMIT:30}
+    system-daily-limit: ${AI_SYSTEM_DAILY_LIMIT:500}
+    audit-executor-threads: 2
+    audit-compensation-batch-size: 50
+    audit-compensation-stale-seconds: ${AI_COMPENSATION_STALE_SECONDS:30}
+    async-audit-enabled: ${AI_ASYNC_AUDIT_ENABLED:true}
+    audit-compensation-enabled: ${AI_AUDIT_COMPENSATION_ENABLED:true}
   pagination:
     default-size: 20
     max-size: 100

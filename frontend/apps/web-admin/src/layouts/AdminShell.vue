@@ -3,6 +3,7 @@ import { ADMIN_PERMISSIONS } from "@/auth/permissions";
 import { AdminAccountCard } from "@/features/admin-auth";
 import { Button } from "@landfall/ui";
 import {
+  ClipboardCheck,
   FileText,
   LayoutDashboard,
   Menu,
@@ -62,6 +63,13 @@ const ALL_NAV_ITEMS = [
     to: "/comments",
     icon: MessageSquare,
     permission: ADMIN_PERMISSIONS.comment,
+  },
+  {
+    name: "admin-audit-queue",
+    label: "内容复审",
+    to: "/audit-queue",
+    icon: ClipboardCheck,
+    permission: ADMIN_PERMISSIONS.audit,
   },
   {
     name: "admin-tags",

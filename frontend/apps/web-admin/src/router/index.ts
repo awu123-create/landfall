@@ -69,6 +69,12 @@ export const router = createRouter({
           meta: { title: "评论管理", permission: ADMIN_PERMISSIONS.comment },
         },
         {
+          path: "audit-queue",
+          name: "admin-audit-queue",
+          component: () => import("@/views/AuditQueueView.vue"),
+          meta: { title: "内容复审", permission: ADMIN_PERMISSIONS.audit },
+        },
+        {
           path: "tags",
           name: "admin-tags",
           component: () => import("@/views/TagsView.vue"),

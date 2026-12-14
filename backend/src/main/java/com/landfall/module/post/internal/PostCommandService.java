@@ -10,6 +10,8 @@ import com.landfall.module.media.MediaAssetBinder;
 import com.landfall.module.media.MediaAssetQuery;
 import com.landfall.module.media.MediaSelection;
 import com.landfall.module.moderation.SensitiveWordGuard;
+import com.landfall.module.post.PostAuditRequestedEvent;
+import com.landfall.module.post.PostTakedownEditedEvent;
 import com.landfall.module.post.PostVisibility;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -17,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -27,6 +30,7 @@ public class PostCommandService {
 
     private static final int MAX_TAGS = 10;
     private static final int MAX_TAG_LENGTH = 50;
+    private static final String STATUS_TAKEDOWN = "TAKEDOWN";
     private static final String STATUS_DELETED = "DELETED";
 
     private final JdbcTemplate jdbcTemplate;
@@ -35,6 +39,7 @@ public class PostCommandService {
     private final MediaAssetBinder mediaAssetBinder;
     private final MediaAssetQuery mediaAssetQuery;
     private final UserWriteGuard userWriteGuard;
+    private final ApplicationEventPublisher eventPublisher;
 
     public PostCommandService(
             JdbcTemplate jdbcTemplate,
@@ -42,13 +47,15 @@ public class PostCommandService {
             ActivityLogRecorder activityLogRecorder,
             MediaAssetBinder mediaAssetBinder,
             MediaAssetQuery mediaAssetQuery,
-            UserWriteGuard userWriteGuard) {
+            UserWriteGuard userWriteGuard,
+            ApplicationEventPublisher eventPublisher) {
         this.jdbcTemplate = jdbcTemplate;
         this.sensitiveWordGuard = sensitiveWordGuard;
         this.activityLogRecorder = activityLogRecorder;
         this.mediaAssetBinder = mediaAssetBinder;
         this.mediaAssetQuery = mediaAssetQuery;
         this.userWriteGuard = userWriteGuard;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -87,6 +94,9 @@ public class PostCommandService {
         saveTags(postId, normalizedTags);
 
         activityLogRecorder.record(authorId, ActivityAction.POST_CREATE, postId);
+        if (visibility != PostVisibility.PRIVATE) {
+            eventPublisher.publishEvent(new PostAuditRequestedEvent(postId));
+        }
 
         return postId;
     }
@@ -95,12 +105,13 @@ public class PostCommandService {
      * 编辑作品：正文、可见性、标签与素材集合整体替换。
      *
      * <p>素材替换先解绑旧素材再绑定新素材，任一步失败由事务回滚，旧绑定原样保留；
-     * 已逻辑删除的作品按“不存在”处理（{@code 30001}），避免编辑已删除内容。
+     * 已逻辑删除的作品按“不存在”处理（{@code 30001}），避免编辑已删除内容；
+     * 已下架作品编辑后维持 {@code TAKEDOWN} 并转 {@code MANUAL_REVIEW}，严禁自动恢复公开。
      */
     @Transactional
     public void updatePost(UUID actorId, UUID postId, UpdatePostReq req) {
-        String status = lockActorAndOwnedPost(actorId, postId);
-        if (STATUS_DELETED.equals(status)) {
+        LockedOwnedPost locked = lockActorAndOwnedPost(actorId, postId);
+        if (STATUS_DELETED.equals(locked.status())) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
         }
 
@@ -111,20 +122,31 @@ public class PostCommandService {
 
         MediaSelection media = mediaAssetBinder.replaceBinding(actorId, postId, req.assetIds());
         PostVisibility visibility = req.visibility() == null ? PostVisibility.PUBLIC : req.visibility();
+        boolean wasTakedown = STATUS_TAKEDOWN.equals(locked.status());
+        String nextAuditStatus = wasTakedown ? "MANUAL_REVIEW" : "PENDING_AI";
 
         jdbcTemplate.update(
                 """
                 UPDATE posts
-                SET title = ?, content = ?, post_type = ?, visibility = ?, updated_at = now()
+                SET title = ?, content = ?, post_type = ?, visibility = ?, audit_status = ?, updated_at = now()
                 WHERE id = ?::uuid
                 """,
                 title,
                 content,
                 postTypeOf(media),
                 visibility.name(),
+                nextAuditStatus,
                 postId.toString());
 
         replaceTags(postId, normalizedTags);
+
+        if (visibility != PostVisibility.PRIVATE) {
+            if (wasTakedown) {
+                eventPublisher.publishEvent(new PostTakedownEditedEvent(postId, locked.auditStatus()));
+            } else {
+                eventPublisher.publishEvent(new PostAuditRequestedEvent(postId));
+            }
+        }
     }
 
     /**
@@ -134,8 +156,8 @@ public class PostCommandService {
      */
     @Transactional
     public void deletePost(UUID actorId, UUID postId) {
-        String status = lockActorAndOwnedPost(actorId, postId);
-        if (STATUS_DELETED.equals(status)) {
+        LockedOwnedPost locked = lockActorAndOwnedPost(actorId, postId);
+        if (STATUS_DELETED.equals(locked.status())) {
             return;
         }
         jdbcTemplate.update(
@@ -178,11 +200,11 @@ public class PostCommandService {
      * 写事务内的行锁校验：对目标作品加 {@code FOR NO KEY UPDATE} 行锁并校验归属，
      * 不存在、已软删与非作者统一 {@code 30001}，串行化并发编辑、素材重绑与软删。
      */
-    private String lockActorAndOwnedPost(UUID actorId, UUID postId) {
+    private LockedOwnedPost lockActorAndOwnedPost(UUID actorId, UUID postId) {
         userWriteGuard.lockActiveActor(actorId);
-        List<String> rows = jdbcTemplate.query(
-                "SELECT status FROM posts WHERE id = ?::uuid AND author_id = ?::uuid FOR NO KEY UPDATE",
-                (rs, rowNum) -> rs.getString("status"),
+        List<LockedOwnedPost> rows = jdbcTemplate.query(
+                "SELECT status, audit_status FROM posts WHERE id = ?::uuid AND author_id = ?::uuid FOR NO KEY UPDATE",
+                (rs, rowNum) -> new LockedOwnedPost(rs.getString("status"), rs.getString("audit_status")),
                 postId.toString(),
                 actorId.toString());
         if (rows.isEmpty()) {
@@ -190,6 +212,8 @@ public class PostCommandService {
         }
         return rows.get(0);
     }
+
+    private record LockedOwnedPost(String status, String auditStatus) {}
 
     /** 作者校验：不存在、已软删与非作者一律同响应，避免借响应差异探测作品存在性。 */
     private String requireOwnedPost(UUID actorId, UUID postId) {

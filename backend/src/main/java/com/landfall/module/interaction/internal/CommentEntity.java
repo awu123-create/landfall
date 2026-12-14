@@ -22,20 +22,29 @@ class CommentEntity {
     UUID replyToUserId;
     String content;
     String status;
+    String auditStatus;
     Instant createdAt;
 
-    static CommentEntity root(UUID postId, UUID userId, String content, String status) {
+    static CommentEntity root(UUID postId, UUID userId, String content, String status, String auditStatus) {
         CommentEntity comment = new CommentEntity();
         comment.postId = Objects.requireNonNull(postId, "postId must not be null");
         comment.userId = Objects.requireNonNull(userId, "userId must not be null");
         comment.content = Objects.requireNonNull(content, "content must not be null");
         comment.status = Objects.requireNonNull(status, "status must not be null");
+        comment.auditStatus = Objects.requireNonNull(auditStatus, "auditStatus must not be null");
         return comment;
     }
 
     static CommentEntity reply(
-            UUID postId, UUID userId, UUID rootId, UUID parentId, UUID replyToUserId, String content, String status) {
-        CommentEntity comment = root(postId, userId, content, status);
+            UUID postId,
+            UUID userId,
+            UUID rootId,
+            UUID parentId,
+            UUID replyToUserId,
+            String content,
+            String status,
+            String auditStatus) {
+        CommentEntity comment = root(postId, userId, content, status, auditStatus);
         comment.rootId = Objects.requireNonNull(rootId, "rootId must not be null");
         comment.parentId = Objects.requireNonNull(parentId, "parentId must not be null");
         comment.replyToUserId = replyToUserId;
@@ -76,6 +85,10 @@ class CommentEntity {
 
     String getStatus() {
         return status;
+    }
+
+    String getAuditStatus() {
+        return auditStatus;
     }
 
     Instant getCreatedAt() {

@@ -8,9 +8,9 @@
 
 | 组件 | 职责 | 关键结构 | 丢失影响与恢复路径 |
 | :--- | :--- | :--- | :--- |
-| **PostgreSQL 16** | 唯一关系型业务真相：用户与 5 表树形 RBAC、作品与标签、媒体元数据与绑定态、关注/赞/藏/评分/两级评论、敏感词库、活跃流水 | `V001`~`V011` 共 16 张物理表（主键统一 RFC 9562 UUIDv7） | 不可丢失（依赖 PG 数据卷与事务持久化） |
+| **PostgreSQL 16** | 唯一关系型业务真相：用户与 5 表树形 RBAC、作品与标签、媒体元数据与绑定态、关注/赞/藏/评分/两级评论、敏感词库、审核留痕、活跃流水 | `V001`~`V012` 共 17 张物理表（主键统一 RFC 9562 UUIDv7） | 不可丢失（依赖 PG 数据卷与事务持久化） |
 | **MinIO / S3** | 私有桶持久化原始图片/MP4 与客户端派生缩略图/视频首帧封面；直传与直读均经限时 SigV4 预签名 URL 直连对象存储 | 桶 `landfall-media`，对象键 `media/{assetId}/...` | 对象不可丢失；半途放弃或软删解绑产生的孤儿对象由 `MediaOrphanCleanupService` 定时幂等回收 |
-| **Redis 7** | Sa-Token `OpaqueToken` 会话、带 `rbac_version` 校验的用户权限快照缓存、DFA 敏感词库版本号 `landfall:moderation:words:version` | 内存键值（测试隔离使用 DB `15`） | **可自愈**：清空后在线用户重新登录即可，权限快照与敏感词前缀树下次请求自动从 PG 重建 |
+| **Redis 7** | Sa-Token `OpaqueToken` 会话、带 `rbac_version` 校验的用户权限快照缓存、DFA 敏感词库版本号 `landfall:moderation:words:version`、AI 个人/系统每日配额计数 `landfall:ai:quota:{user,system}:*` | 内存键值（测试隔离使用 DB `15`） | **可自愈**：清空后在线用户重新登录即可，权限快照、敏感词前缀树下次请求从 PG 重建，每日 AI 配额按自然日重建 |
 
 ---
 
@@ -19,13 +19,14 @@
 后端（`com.landfall`）采用单向分层与表独占模块化单体，违规跨模块引用或越界写表由 `ModuleArchitectureTest` 在编译测试期直接拦截：
 
 - **公共与基础设施层**：`common`（统一信封 `ApiResponse<T>`、`TraceIdFilter`、`GlobalExceptionHandler`、分页钳位 `PaginationProperties`、UUIDv7 生成与 `user_activity_logs` 读写门面）；`storage`（纯净对象存储端口 `StorageAdapter` 与 `S3StorageAdapter`，零业务/Servlet/本地磁盘依赖）。
-- **业务模块与 16 张物理表独占归属**：
+- **业务模块与 17 张物理表独占归属**：
   - `module.auth`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`（公开门面：`AuthContext`、`UserDirectory`、`UserWriteGuard`、`UserRegistrationMetrics`、`UserSoftDeletedEvent`）；
   - `module.social`：`user_follows`（公开门面：`MutualFollowDirectory`、`UserFollowCleanupService`）；
   - `module.media`：`media_assets`（公开门面：`MediaAssetBinder`、`MediaAssetQuery`）；
-  - `module.post`：`posts`、`tags`、`post_tags`（公开门面：`PostAccessPolicy`、`PostInteractionSupport`、`PostStatMetrics`、`PostModerationService`、`TagModerationService`）；
-  - `module.interaction`：`post_likes`、`post_collects`、`post_ratings`、`comments`（公开门面：`PostViewerInteractionLookup`、`CommentModerationService`、`UserInteractionCleanupService`）；
+  - `module.post`：`posts`、`tags`、`post_tags`（公开门面：`PostAccessPolicy`、`PostInteractionSupport`、`PostAiSupport`、`PostStatMetrics`、`PostModerationService`、`TagModerationService` 及跨模块事件 `PostAuditRequestedEvent`、`PostTakedownEditedEvent`）；
+  - `module.interaction`：`post_likes`、`post_collects`、`post_ratings`、`comments`（公开门面：`PostViewerInteractionLookup`、`CommentAiSupport`、`CommentModerationService`、`UserInteractionCleanupService` 及跨模块事件 `CommentAuditRequestedEvent`、`CommentShadowHiddenEvent`）；
   - `module.moderation`：`sensitive_words`（公开门面：`SensitiveWordGuard`）；
+  - `module.ai`：`audit_records`（消费 `auth` / `post` / `interaction` 门面与审核事件，维护 OpenAI 兼容客户端、`user`/`system` 双配额隔离、6 态异步 AI 合规复查与人工复审队列 `admin:audit:review`，严格保持 `post`/`interaction` 无反向依赖）；
   - `module.recommendation`、`module.stat`、`module.admin`：**零自有物理表**，仅组合各模块公开门面完成个性化重排、看板聚合（`Asia/Shanghai` 自然日口径）与后台治理鉴权。
 
 前端（`frontend/`）采用四包工作区，分层依赖由 `frontend/oxlint.config.ts` 与 `tsconfig.base.json`（`strict` + `erasableSyntaxOnly`）硬约束：
@@ -43,6 +44,7 @@
 3. **可见性与治理正交及 `PRIVATE` 绝对隐私隔离**：作品 `visibility`（`PUBLIC` / `FRIENDS` / `PRIVATE`）与 `status`（`PUBLISHED` / `TAKEDOWN` / `DELETED`）相互独立。`PostAccessPolicy` 与查询 SQL 谓词保持严格等价（`PostReadIT` 与 `CommunityStatefulFuzzIT` 对拍验证）；`PRIVATE` 作品仅作者本人可见，完全排除在后台作品检索、后台下架/恢复/删除（一律返 `404 / 30001`）、后台评论治理、后台标签统计与看板计数之外。
 4. **两级评论根支配子树与阿瓦隆影子隐藏**：作品发布/编辑与个人资料修改命中任意启用敏感词直接拒绝（`400 / 30004`）；评论命中 `HIGH` 敏感词直接拒绝（`400 / 30004`），命中 `NORMAL` 敏感词正常返回 `200` 并落为 `SHADOW_HIDDEN`（仅发评人本人与后台可见）。作品公开 `comment_count` 严格等于「自身 `NORMAL` 且所属根评论亦为 `NORMAL`」的评论数；根评论处于 `SHADOW_HIDDEN` / `TAKEDOWN` / `DELETED` 时对普通访问者隐藏整棵子树并拒绝新增子回复（`40003`），根评论下架与恢复同步重算有效子树计数。个人收藏列表在作品变为不可见时保留固定分页槽位并以 `available = false` 置空全部元数据防侧信道泄露。
 5. **媒体两步预签名直传与校验边界**：`createUpload` 校验扩展名/MIME/大小后将 `Content-Type` 与文件 `SHA-256` 签入 `S3Presigner`（基于浏览器可达的 `publicEndpoint` 离线签名）并插入未完成意向行；客户端直传对象存储后调用 `completeUpload`，服务端在数据库事务外经内网 `endpoint` 执行 `HEAD` 元数据对账与 `Range: bytes=0-31` 首部魔数核验（含 PNG IHDR 8000 万像素炸弹拦截），通过后置 `uploaded_at = now()`，违规对象当场删除。短视频 60 秒时长上限仅由前端 `probeVideoDuration` 做交互预检，服务端只核验字节大小、MIME 与容器魔数。
+6. **AI 交互鉴权、双配额隔离与 6 态复审闭环**：`POST /api/v1/ai/posts/{postId}/summary` 先经 `PostAccessPolicy` 核验可见性（无权一律返 `404 / 30001` 且不扣个人配额）再汇总公开非隐藏评论；用户个人配额（`429 / 60001`）与系统异步审校配额相互隔离，LLM 不可用时用户接口返回 `503 / 60002`、异步审校与超时补偿平滑落入 `MANUAL_REVIEW`。人工复审通过/驳回与 AI 自动驳回均不篡改 `posts.visibility`，并同步经精确口径重算 `posts.comment_count` 且隔离 `PRIVATE` 作品及评论。
 
 ---
 

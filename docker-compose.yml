@@ -84,6 +84,12 @@ services:
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@landfall.local}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Admin123456}
       BOOTSTRAP_ADMIN_NICKNAME: ${BOOTSTRAP_ADMIN_NICKNAME:-系统管理员}
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_USER_DAILY_LIMIT: ${AI_USER_DAILY_LIMIT:-30}
+      AI_SYSTEM_DAILY_LIMIT: ${AI_SYSTEM_DAILY_LIMIT:-500}
     ports:
       - "${SERVER_PORT:-8080}:8080"
     stop_grace_period: 35s

@@ -59,6 +59,7 @@ class ModuleArchitectureTest {
             Map.entry("post_tags", "post"),
             Map.entry("media_assets", "media"),
             Map.entry("sensitive_words", "moderation"),
+            Map.entry("audit_records", "ai"),
             Map.entry("post_likes", "interaction"),
             Map.entry("post_collects", "interaction"),
             Map.entry("post_ratings", "interaction"),

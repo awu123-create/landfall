@@ -7,6 +7,7 @@ import {
 
 const ADMIN = ["admin:access", "admin:stat:view", "admin:user:manage"];
 const COMMENT_MODERATOR = ["admin:access", "admin:comment:manage"];
+const AUDIT_REVIEWER = ["admin:access", "admin:audit:review"];
 const WORD_MANAGER = ["admin:access", "admin:word:manage"];
 
 function loginGate(permissions: readonly string[]) {
@@ -93,6 +94,10 @@ describe("decideAdminRouteGate", () => {
 
   it("无统计权限的敏感词管理员访问登录页会落到敏感词库", () => {
     expect(loginGate(WORD_MANAGER)).toEqual({ type: "redirect", name: "admin-words" });
+  });
+
+  it("仅持内容复审权限的审核员访问登录页会落到内容复审队列", () => {
+    expect(loginGate(AUDIT_REVIEWER)).toEqual({ type: "redirect", name: "admin-audit-queue" });
   });
 
   it("只有后台准入而没有任何模块权限时访问登录页会落到 403", () => {

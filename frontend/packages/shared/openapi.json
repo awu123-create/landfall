@@ -147,6 +147,149 @@
         ],
         "type": "object"
       },
+      "AiPostSummaryResp": {
+        "description": "详情页 AI 正文与评论双总结",
+        "properties": {
+          "analyzedCommentCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "commentSummary": {
+            "type": "string"
+          },
+          "contentSummary": {
+            "type": "string"
+          },
+          "generatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "highlights": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": "string"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "remainingDailyQuota": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "analyzedCommentCount",
+          "commentSummary",
+          "contentSummary",
+          "generatedAt",
+          "highlights",
+          "model",
+          "postId",
+          "remainingDailyQuota"
+        ],
+        "type": "object"
+      },
+      "AiPublishAssistReq": {
+        "description": "发布页 AI 助手请求",
+        "properties": {
+          "content": {
+            "description": "作品正文（可选）",
+            "maxLength": 10000,
+            "minLength": 0,
+            "type": "string"
+          },
+          "existingTags": {
+            "description": "已选标签（用于去重推荐）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 0,
+            "type": "array"
+          },
+          "mode": {
+            "description": "助手模式：TAGS / POLISH / SUMMARY / ALL，默认 ALL",
+            "enum": [
+              "TAGS",
+              "POLISH",
+              "SUMMARY",
+              "ALL"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "description": "作品标题",
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "AiPublishAssistResp": {
+        "description": "发布页 AI 助手响应",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "polishedContent": {
+            "type": "string"
+          },
+          "polishedTitle": {
+            "type": "string"
+          },
+          "remainingDailyQuota": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "suggestedTags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "remainingDailyQuota",
+          "suggestedTags"
+        ],
+        "type": "object"
+      },
+      "AiQuotaResp": {
+        "description": "当前用户 AI 每日配额概览",
+        "properties": {
+          "dailyLimit": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "remaining": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "resetDate": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dailyLimit",
+          "remaining",
+          "resetDate"
+        ],
+        "type": "object"
+      },
       "ApiResponseAdminRoleResp": {
         "properties": {
           "code": {
@@ -156,6 +299,87 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminRoleResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseAiPostSummaryResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiPostSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseAiPublishAssistResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiPublishAssistResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseAiQuotaResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiQuotaResp",
             "description": "业务数据载荷"
           },
           "message": {
@@ -489,6 +713,60 @@
           },
           "data": {
             "$ref": "#/components/schemas/PageResultAdminUserResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePageResultAuditQueueItemResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultAuditQueueItemResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponsePageResultAuditRecordResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PageResultAuditRecordResp",
             "description": "业务数据载荷"
           },
           "message": {
@@ -1044,6 +1322,155 @@
           "code",
           "message",
           "traceId"
+        ],
+        "type": "object"
+      },
+      "AuditDecisionReq": {
+        "description": "人工复审裁决请求",
+        "properties": {
+          "reason": {
+            "description": "复审说明（可选，最多 500 字）",
+            "maxLength": 500,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AuditQueueItemResp": {
+        "description": "后台内容复审队列条目",
+        "properties": {
+          "auditStatus": {
+            "type": "string"
+          },
+          "authorId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "authorNickname": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "contentStatus": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "latestAuditAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "latestReason": {
+            "type": "string"
+          },
+          "latestSource": {
+            "type": "string"
+          },
+          "postId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "postType": {
+            "type": "string"
+          },
+          "targetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targetType": {
+            "enum": [
+              "POST",
+              "COMMENT"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "auditStatus",
+          "authorId",
+          "authorNickname",
+          "content",
+          "contentStatus",
+          "createdAt",
+          "postId",
+          "targetId",
+          "targetType"
+        ],
+        "type": "object"
+      },
+      "AuditRecordResp": {
+        "description": "内容审核留痕记录",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decisionSource": {
+            "type": "string"
+          },
+          "fromAuditStatus": {
+            "type": "string"
+          },
+          "fromContentStatus": {
+            "type": "string"
+          },
+          "modelName": {
+            "type": "string"
+          },
+          "operatorId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "operatorNickname": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recordId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targetId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "targetType": {
+            "enum": [
+              "POST",
+              "COMMENT"
+            ],
+            "type": "string"
+          },
+          "toAuditStatus": {
+            "type": "string"
+          },
+          "toContentStatus": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "createdAt",
+          "decisionSource",
+          "reason",
+          "recordId",
+          "targetId",
+          "targetType",
+          "toAuditStatus"
         ],
         "type": "object"
       },
@@ -1836,6 +2263,78 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/AdminUserResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PageResultAuditQueueItemResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditQueueItemResp"
+            },
+            "type": "array"
+          },
+          "page": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hasMore",
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PageResultAuditRecordResp": {
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditRecordResp"
             },
             "type": "array"
           },
@@ -3268,6 +3767,281 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/audit/queue": {
+      "get": {
+        "operationId": "listAuditQueue",
+        "parameters": [
+          {
+            "description": "对象类型：POST / COMMENT",
+            "in": "query",
+            "name": "targetType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "POST",
+                "COMMENT"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "审核状态：默认 MANUAL_REVIEW，传 ALL 查全部状态",
+            "in": "query",
+            "name": "auditStatus",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "按标题或正文关键词模糊搜索",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultAuditQueueItemResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "分页查询内容复审队列（默认待人工复审，彻底隔离私密作品）",
+        "tags": [
+          "admin-audit"
+        ]
+      }
+    },
+    "/api/v1/admin/audit/records": {
+      "get": {
+        "operationId": "listAuditRecords",
+        "parameters": [
+          {
+            "description": "对象类型：POST / COMMENT",
+            "in": "query",
+            "name": "targetType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "POST",
+                "COMMENT"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "对象 ID",
+            "in": "query",
+            "name": "targetId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "裁决来源：DFA / AI / MANUAL / SYSTEM",
+            "in": "query",
+            "name": "decisionSource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，从 1 起算",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePageResultAuditRecordResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "分页查询审核留痕记录（隔离私密作品）",
+        "tags": [
+          "admin-audit"
+        ]
+      }
+    },
+    "/api/v1/admin/audit/{targetType}/{targetId}/approve": {
+      "post": {
+        "operationId": "approveAuditItem",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "targetType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "POST",
+                "COMMENT"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuditDecisionReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "人工复审通过（恢复公开展示并保留原可见性）",
+        "tags": [
+          "admin-audit"
+        ]
+      }
+    },
+    "/api/v1/admin/audit/{targetType}/{targetId}/reject": {
+      "post": {
+        "operationId": "rejectAuditItem",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "targetType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "POST",
+                "COMMENT"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuditDecisionReq"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "人工复审驳回并下架（保留原可见性，同步修正评论计数）",
+        "tags": [
+          "admin-audit"
+        ]
+      }
+    },
     "/api/v1/admin/comments": {
       "get": {
         "operationId": "listComments_1",
@@ -4415,6 +5189,105 @@
         "summary": "封禁或解封用户账号",
         "tags": [
           "admin-users"
+        ]
+      }
+    },
+    "/api/v1/ai/posts/{postId}/summary": {
+      "post": {
+        "operationId": "summarizePost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAiPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "作品详情页 AI 正文与公开评论双总结（先验可见性，无权返回 404/30001）",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/publish-assist": {
+      "post": {
+        "operationId": "publishAssist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiPublishAssistReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAiPublishAssistResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发布页 AI 创作助手（推荐标签、润色正文、生成摘要）",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/quota": {
+      "get": {
+        "operationId": "getAiQuota",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAiQuotaResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询当前登录用户今日 AI 配额",
+        "tags": [
+          "ai"
         ]
       }
     },
@@ -5877,6 +6750,10 @@
   },
   "tags": [
     {
+      "description": "管理后台内容复审与留痕",
+      "name": "admin-audit"
+    },
+    {
       "description": "管理后台评论治理",
       "name": "admin-comments"
     },
@@ -5895,6 +6772,10 @@
     {
       "description": "管理后台用户管理",
       "name": "admin-users"
+    },
+    {
+      "description": "大模型创作助手与内容总结",
+      "name": "ai"
     },
     {
       "description": "前台认证与会话管理",

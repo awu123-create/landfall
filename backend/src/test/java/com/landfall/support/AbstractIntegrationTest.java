@@ -76,6 +76,7 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.data.redis.database", () -> REDIS_TEST_DATABASE);
         registry.add("landfall.storage.bucket", () -> TEST_BUCKET);
         registry.add("landfall.media.cleanup-enabled", () -> "false");
+        registry.add("landfall.ai.audit-compensation-enabled", () -> "false");
     }
 
     @BeforeEach

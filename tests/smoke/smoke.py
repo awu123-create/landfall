@@ -58,6 +58,8 @@ CODE_INVALID_CREDENTIALS = 20103
 CODE_POST_NOT_FOUND = 30001
 CODE_SENSITIVE_WORD = 30004
 CODE_CANNOT_RATE_OWN_POST = 40001
+CODE_AI_RATE_LIMIT = 60001
+CODE_AI_UNAVAILABLE = 60002
 CODE_BUILTIN_ROLE_DELETE = 70001
 
 
@@ -1096,6 +1098,238 @@ class SmokeRunner:
                     token=self.smoke_token,
                 )
 
+    # ---------- 6.5 AI 辅助创作/总结与 6 态复审闭环（零 SKIP） ----------
+    def verify_ai_and_audit_workflow(self) -> None:
+        # 1) 未登录与越权拦截
+        st_unauth_q, _, pl_unauth_q = self.request_json("GET", "/api/v1/ai/quota")
+        st_unauth_a, _, pl_unauth_a = self.request_json(
+            "POST",
+            "/api/v1/ai/publish-assist",
+            body={"title": "未登录测试", "content": "测试"},
+        )
+        st_unauth_s, _, pl_unauth_s = self.request_json(
+            "POST",
+            f"/api/v1/ai/posts/{self.public_post_id or '019ac000-0000-7000-8000-000000000000'}/summary",
+        )
+        st_no_admin_q, _, pl_no_admin_q = self.request_json(
+            "GET", "/api/v1/admin/audit/queue", token=self.smoke_token
+        )
+        st_no_admin_r, _, pl_no_admin_r = self.request_json(
+            "GET", "/api/v1/admin/audit/records", token=self.smoke_token
+        )
+        self.check(
+            "AI 接口未登录拦截与复审后台非管理员越权拦截",
+            st_unauth_q == 401
+            and st_unauth_a == 401
+            and st_unauth_s == 401
+            and isinstance(pl_unauth_q, dict)
+            and pl_unauth_q.get("code") == CODE_UNAUTHORIZED
+            and isinstance(pl_unauth_a, dict)
+            and pl_unauth_a.get("code") == CODE_UNAUTHORIZED
+            and isinstance(pl_unauth_s, dict)
+            and pl_unauth_s.get("code") == CODE_UNAUTHORIZED
+            and st_no_admin_q == 403
+            and st_no_admin_r == 403
+            and isinstance(pl_no_admin_q, dict)
+            and pl_no_admin_q.get("code") == CODE_ADMIN_ACCESS_DENIED
+            and isinstance(pl_no_admin_r, dict)
+            and pl_no_admin_r.get("code") == CODE_ADMIN_ACCESS_DENIED,
+            "AI auth + admin audit RBAC guard",
+            "游客调 AI 401/20001 + 非管理员查复审队列/留痕 403/20007",
+            f"ai=({st_unauth_q},{st_unauth_a},{st_unauth_s}), admin=({st_no_admin_q},{st_no_admin_r})",
+        )
+
+        # 2) AI 配额查询 & PRIVATE 作品总结权限前置（先验可见性返回 404/30001 且不扣个人配额）& 私密后台隔离
+        st_quota, _, pl_quota = self.request_json("GET", "/api/v1/ai/quota", token=self.haiyan_token)
+        quota_data = (pl_quota.get("data") or {}) if isinstance(pl_quota, dict) else {}
+        daily_limit = int(quota_data.get("dailyLimit") or 0)
+        remaining_before = int(quota_data.get("remaining") or -1)
+
+        private_post_id = ""
+        public_post_id = ""
+        shadow_comment_id = ""
+        try:
+            _, _, pl_priv = self.request_json(
+                "POST",
+                "/api/v1/posts",
+                body={
+                    "title": "私密AI隔离冒烟样本",
+                    "content": "该私密作品仅作者可见，绝不应泄漏至总结接口或复审队列。",
+                    "visibility": "PRIVATE",
+                },
+                token=self.yufeng_token,
+            )
+            private_post_id = ((pl_priv.get("data") or {}).get("postId") or "") if isinstance(pl_priv, dict) else ""
+
+            st_priv_sum, _, pl_priv_sum = self.request_json(
+                "POST",
+                f"/api/v1/ai/posts/{private_post_id}/summary",
+                token=self.haiyan_token,
+            )
+            _, _, pl_quota_after = self.request_json("GET", "/api/v1/ai/quota", token=self.haiyan_token)
+            remaining_after = int(((pl_quota_after.get("data") or {}).get("remaining")) if isinstance(pl_quota_after, dict) else -2)
+
+            st_priv_q, _, pl_priv_q = self.request_json(
+                "GET",
+                "/api/v1/admin/audit/queue?auditStatus=ALL&keyword=%E7%A7%81%E5%AF%86AI%E9%9A%94%E7%A6%BB%E5%86%92%E7%83%9F%E6%A0%B7%E6%9C%AC",
+                token=self.admin_token,
+            )
+            priv_total = int(((pl_priv_q.get("data") or {}).get("total")) if isinstance(pl_priv_q, dict) else -1)
+
+            self.check(
+                "AI 配额查询与 PRIVATE 作品在双总结/复审队列中的绝对隔离",
+                st_quota == 200
+                and daily_limit > 0
+                and remaining_before >= 0
+                and bool(private_post_id)
+                and st_priv_sum == 404
+                and isinstance(pl_priv_sum, dict)
+                and pl_priv_sum.get("code") == CODE_POST_NOT_FOUND
+                and remaining_after == remaining_before
+                and st_priv_q == 200
+                and priv_total == 0,
+                f"GET /ai/quota + POST /ai/posts/{private_post_id}/summary + GET /admin/audit/queue",
+                "配额 200 + 他人总结私密作品 404/30001 且配额不变 + 复审队列 0 条",
+                f"quota={st_quota}({remaining_before}->{remaining_after}), sum={st_priv_sum}/{pl_priv_sum.get('code') if isinstance(pl_priv_sum, dict) else ''}, queueTotal={priv_total}",
+            )
+
+            # 3) 发布页 AI 助手契约校验（有 Key 返回 200 完整结构，未配置返回 503/60002 优雅降级，零 SKIP）
+            st_assist, _, pl_assist = self.request_json(
+                "POST",
+                "/api/v1/ai/publish-assist",
+                body={"title": "海风咖啡馆周末随记", "content": "点了一杯手冲，记录午后街景。", "mode": "ALL"},
+                token=self.smoke_token,
+            )
+            assist_ok = (
+                st_assist == 200
+                and isinstance(pl_assist, dict)
+                and pl_assist.get("code") == CODE_OK
+                and isinstance((pl_assist.get("data") or {}).get("suggestedTags"), list)
+                and "remainingDailyQuota" in (pl_assist.get("data") or {})
+            ) or (
+                st_assist == 503
+                and isinstance(pl_assist, dict)
+                and pl_assist.get("code") == CODE_AI_UNAVAILABLE
+            )
+            self.check(
+                "发布页 AI 助手响应契约（正常输出或 503/60002 优雅降级）",
+                assist_ok,
+                "POST /api/v1/ai/publish-assist",
+                "200+code 0+suggestedTags 或 503+code 60002",
+                f"status={st_assist}, code={pl_assist.get('code') if isinstance(pl_assist, dict) else pl_assist}",
+            )
+
+            # 4) 公开作品 + SHADOW_HIDDEN 评论进入复审队列 -> 人工通过评论恢复计数 + 人工驳回作品保留 visibility
+            _, _, pl_pub = self.request_json(
+                "POST",
+                "/api/v1/posts",
+                body={
+                    "title": "AI复审流测试作品",
+                    "content": "验证作品进入复审列表、评论影子隐藏人工放行与作品驳回不改可见性。",
+                    "visibility": "PUBLIC",
+                },
+                token=self.yufeng_token,
+            )
+            public_post_id = ((pl_pub.get("data") or {}).get("postId") or "") if isinstance(pl_pub, dict) else ""
+
+            st_cm, _, pl_cm = self.request_json(
+                "POST",
+                f"/api/v1/posts/{public_post_id}/comments",
+                body={"content": f"这是一条含{NORMAL_SENSITIVE_WORD}需进人工复审的评论"},
+                token=self.haiyan_token,
+            )
+            shadow_comment_id = ((pl_cm.get("data") or {}).get("commentId") or "") if isinstance(pl_cm, dict) else ""
+
+            st_aq_post, _, pl_aq_post = self.request_json(
+                "GET",
+                "/api/v1/admin/audit/queue?targetType=POST&auditStatus=ALL&keyword=AI%E5%A4%8D%E5%AE%A1%E6%B5%81%E6%B5%8B%E8%AF%95%E4%BD%9C%E5%93%81",
+                token=self.admin_token,
+            )
+            post_items = ((pl_aq_post.get("data") or {}).get("items") or []) if isinstance(pl_aq_post, dict) else []
+            found_post = any(it.get("targetId") == public_post_id for it in post_items)
+
+            st_aq_cm, _, pl_aq_cm = self.request_json(
+                "GET",
+                "/api/v1/admin/audit/queue?targetType=COMMENT&auditStatus=MANUAL_REVIEW&keyword=%E5%B9%BF%E5%91%8A%E8%AF%8D%E6%A0%B7%E6%9C%AC",
+                token=self.admin_token,
+            )
+            cm_items = ((pl_aq_cm.get("data") or {}).get("items") or []) if isinstance(pl_aq_cm, dict) else []
+            cm_row = next((it for it in cm_items if it.get("targetId") == shadow_comment_id), None)
+
+            st_app, _, _ = self.request_json(
+                "POST",
+                f"/api/v1/admin/audit/COMMENT/{shadow_comment_id}/approve",
+                body={"reason": "smoke人工复审通过评论"},
+                token=self.admin_token,
+            )
+            _, _, pl_detail_after_app = self.request_json("GET", f"/api/v1/public/posts/{public_post_id}")
+            comment_count_after = int(
+                (((pl_detail_after_app.get("data") or {}).get("stats") or {}).get("commentCount")) or 0
+            )
+            st_rec_cm, _, pl_rec_cm = self.request_json(
+                "GET",
+                f"/api/v1/admin/audit/records?targetType=COMMENT&targetId={shadow_comment_id}",
+                token=self.admin_token,
+            )
+            cm_recs = ((pl_rec_cm.get("data") or {}).get("items") or []) if isinstance(pl_rec_cm, dict) else []
+            has_cm_manual_pass = any(
+                r.get("decisionSource") == "MANUAL" and r.get("action") == "PASS" and r.get("toAuditStatus") == "MANUAL_PASSED"
+                for r in cm_recs
+            )
+
+            st_rej, _, _ = self.request_json(
+                "POST",
+                f"/api/v1/admin/audit/POST/{public_post_id}/reject",
+                body={"reason": "smoke人工复审驳回下架"},
+                token=self.admin_token,
+            )
+            st_guest_rej, _, _ = self.request_json("GET", f"/api/v1/public/posts/{public_post_id}")
+            _, _, pl_edit_after_rej = self.request_json(
+                "GET", f"/api/v1/posts/{public_post_id}/edit", token=self.yufeng_token
+            )
+            vis_after_rej = ((pl_edit_after_rej.get("data") or {}).get("visibility")) if isinstance(pl_edit_after_rej, dict) else ""
+            st_rec_p, _, pl_rec_p = self.request_json(
+                "GET",
+                f"/api/v1/admin/audit/records?targetType=POST&targetId={public_post_id}",
+                token=self.admin_token,
+            )
+            post_recs = ((pl_rec_p.get("data") or {}).get("items") or []) if isinstance(pl_rec_p, dict) else []
+            has_post_manual_reject = any(
+                r.get("decisionSource") == "MANUAL" and r.get("action") == "REJECT" and r.get("toAuditStatus") == "MANUAL_REJECTED"
+                for r in post_recs
+            )
+
+            self.check(
+                "复审队列入列、影子隐藏评论通过恢复计数与作品驳回保可见性闭环",
+                bool(public_post_id)
+                and st_cm == 200
+                and bool(shadow_comment_id)
+                and st_aq_post == 200
+                and found_post
+                and st_aq_cm == 200
+                and cm_row is not None
+                and cm_row.get("contentStatus") == "SHADOW_HIDDEN"
+                and st_app == 200
+                and comment_count_after == 1
+                and st_rec_cm == 200
+                and has_cm_manual_pass
+                and st_rej == 200
+                and st_guest_rej == 404
+                and vis_after_rej == "PUBLIC"
+                and st_rec_p == 200
+                and has_post_manual_reject,
+                f"audit workflow ({public_post_id} / {shadow_comment_id})",
+                "入队 + 评论人工通过恢复计数=1 + 作品驳回游客404/visibility=PUBLIC + 双留痕",
+                f"foundPost={found_post}, cmRow={cm_row is not None}, app={st_app}/cnt={comment_count_after}/passRec={has_cm_manual_pass}, rej={st_rej}/guest={st_guest_rej}/vis={vis_after_rej}/rejRec={has_post_manual_reject}",
+            )
+        finally:
+            if shadow_comment_id:
+                self.request_json("DELETE", f"/api/v1/comments/{shadow_comment_id}", token=self.haiyan_token)
+            if public_post_id:
+                self.request_json("DELETE", f"/api/v1/posts/{public_post_id}", token=self.yufeng_token)
+            if private_post_id:
+                self.request_json("DELETE", f"/api/v1/posts/{private_post_id}", token=self.yufeng_token)
+
     # ---------- 7. 管理后台看板、RBAC、内容下架恢复及账号安全闭环 ----------
     def verify_admin_and_account_lifecycle(self) -> None:
         # 7.1 统计看板全量字段与近 7 日趋势
@@ -1306,6 +1540,7 @@ class SmokeRunner:
                 self.verify_feed_search_and_visibility()
                 self.verify_object_storage_media()
                 self.verify_interactions_and_avalon()
+                self.verify_ai_and_audit_workflow()
                 self.verify_admin_and_account_lifecycle()
         except ConnectionError as err:
             self.check("网络连接稳定性", False, str(err), "服务可达", "连接失败")

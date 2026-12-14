@@ -48,6 +48,13 @@ describe("后台动态落地路由", () => {
     expect(router.currentRoute.value.name).toBe("admin-words");
   });
 
+  it("内容复审员访问根路径落到内容复审队列", async () => {
+    applySession(["admin:access", "admin:audit:review"]);
+
+    await router.push("/");
+    expect(router.currentRoute.value.name).toBe("admin-audit-queue");
+  });
+
   it("仅持后台准入时访问根路径落到 403", async () => {
     applySession(["admin:access"]);
 

@@ -96,13 +96,13 @@ public class PostModerationService {
     /** 下架违规作品：仅非私密且处于 PUBLISHED 的作品可下架，保留原可见性。 */
     @Transactional(rollbackFor = Exception.class)
     public void takedown(UUID postId) {
-        transition(postId, "TAKEDOWN", "PUBLISHED");
+        transition(postId, "TAKEDOWN", "MANUAL_REJECTED", "PUBLISHED");
     }
 
     /** 恢复被下架作品：仅非私密且处于 TAKEDOWN 的作品可恢复。 */
     @Transactional(rollbackFor = Exception.class)
     public void restore(UUID postId) {
-        transition(postId, "PUBLISHED", "TAKEDOWN");
+        transition(postId, "PUBLISHED", "MANUAL_PASSED", "TAKEDOWN");
     }
 
     /** 后台逻辑删除非私密作品：置 DELETED 并解绑关联媒体；已删除或私密作品统一返回 30001。 */
@@ -164,17 +164,18 @@ public class PostModerationService {
         }
     }
 
-    private void transition(UUID postId, String targetStatus, String requiredStatus) {
+    private void transition(UUID postId, String targetStatus, String targetAuditStatus, String requiredStatus) {
         Objects.requireNonNull(postId, "postId must not be null");
         int rows = jdbcTemplate.update(
                 """
                 UPDATE posts
-                   SET status = ?, updated_at = now()
+                   SET status = ?, audit_status = ?, updated_at = now()
                  WHERE id = ?::uuid
                    AND visibility <> 'PRIVATE'
                    AND status = ?
                 """,
                 targetStatus,
+                targetAuditStatus,
                 postId.toString(),
                 requiredStatus);
         if (rows == 0) {

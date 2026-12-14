@@ -18,6 +18,7 @@ export const ADMIN_SECTION_ROUTES = [
   { name: "admin-roles", path: "/roles", permission: ADMIN_PERMISSIONS.role },
   { name: "admin-posts", path: "/posts", permission: ADMIN_PERMISSIONS.post },
   { name: "admin-comments", path: "/comments", permission: ADMIN_PERMISSIONS.comment },
+  { name: "admin-audit-queue", path: "/audit-queue", permission: ADMIN_PERMISSIONS.audit },
   { name: "admin-tags", path: "/tags", permission: ADMIN_PERMISSIONS.tag },
   { name: "admin-words", path: "/words", permission: ADMIN_PERMISSIONS.word },
 ] as const;

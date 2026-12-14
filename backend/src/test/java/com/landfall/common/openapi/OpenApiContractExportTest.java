@@ -112,6 +112,9 @@ class OpenApiContractExportTest {
         assertTrue(parsed.at("/paths").has("/api/v1/public/health"));
         assertTrue(parsed.at("/paths").has("/api/v1/auth/login"));
         assertTrue(parsed.at("/paths").has("/api/v1/admin/comments"), "应包含新增的后台评论治理路由");
+        assertTrue(parsed.at("/paths").has("/api/v1/ai/publish-assist"), "应包含发布页 AI 助手路由");
+        assertTrue(parsed.at("/paths").has("/api/v1/ai/posts/{postId}/summary"), "应包含详情页 AI 总结路由");
+        assertTrue(parsed.at("/paths").has("/api/v1/admin/audit/queue"), "应包含后台内容复审队列路由");
         JsonNode adminTagsPath = parsed.get("paths").get("/api/v1/admin/tags/{tagId}");
         assertTrue(adminTagsPath != null && adminTagsPath.has("delete"), "后台标签删除路由仍在");
         assertFalse(adminTagsPath != null && adminTagsPath.has("put"), "后台标签改名接口已下线，不应再暴露 PUT 路由");
@@ -131,6 +134,8 @@ class OpenApiContractExportTest {
                 .toList();
         assertEquals(List.of(), duplicatedNames, "tags 数组内 Tag 名必须全局唯一");
         assertTrue(tagNames.contains("admin-comments"), "应注册后台评论治理 Tag: " + tagNames);
+        assertTrue(tagNames.contains("ai"), "应注册 AI 扩展 Tag: " + tagNames);
+        assertTrue(tagNames.contains("admin-audit"), "应注册后台内容复审 Tag: " + tagNames);
 
         String outputPath = System.getProperty(OUTPUT_PROPERTY);
         if (outputPath != null && !outputPath.isBlank()) {

@@ -209,10 +209,27 @@ public class PostInteractionSupport {
         return !rows.isEmpty();
     }
 
+    /** 审核队列校验：判断作品是否存在、未删除且非 {@code PRIVATE} 私密态。 */
+    public boolean isNonPrivateActivePost(UUID postId) {
+        Objects.requireNonNull(postId, "postId must not be null");
+        List<Integer> rows = jdbcTemplate.query(
+                "SELECT 1 FROM posts WHERE id = ?::uuid AND visibility <> 'PRIVATE' AND status <> 'DELETED'",
+                (rs, rowNum) -> 1,
+                postId.toString());
+        return !rows.isEmpty();
+    }
+
     /** 返回全库当前处于 {@code PRIVATE} 私密态的作品 ID 集合，供后台评论列表隔离私密作品评论。 */
     public Set<UUID> findPrivatePostIds() {
         return Set.copyOf(jdbcTemplate.query(
                 "SELECT id FROM posts WHERE visibility = 'PRIVATE'", (rs, rowNum) -> rs.getObject("id", UUID.class)));
+    }
+
+    /** 返回全库当前处于 {@code PRIVATE} 或 {@code DELETED} 的作品 ID 集合，供审核队列过滤。 */
+    public Set<UUID> findPrivateOrDeletedPostIds() {
+        return Set.copyOf(jdbcTemplate.query(
+                "SELECT id FROM posts WHERE visibility = 'PRIVATE' OR status = 'DELETED'",
+                (rs, rowNum) -> rs.getObject("id", UUID.class)));
     }
 
     /** 后台评论下架/恢复前锁定所属作品并确认其非 {@code PRIVATE}；私密或不存在返回 {@code false}。 */
@@ -221,6 +238,17 @@ public class PostInteractionSupport {
         Objects.requireNonNull(postId, "postId must not be null");
         List<Integer> rows = jdbcTemplate.query(
                 "SELECT 1 FROM posts WHERE id = ?::uuid AND visibility <> 'PRIVATE' FOR NO KEY UPDATE",
+                (rs, rowNum) -> 1,
+                postId.toString());
+        return !rows.isEmpty();
+    }
+
+    /** 评论人工/AI 复审前锁定所属作品并确认其非 {@code PRIVATE} 且未软删。 */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public boolean tryLockNonPrivateActivePost(UUID postId) {
+        Objects.requireNonNull(postId, "postId must not be null");
+        List<Integer> rows = jdbcTemplate.query(
+                "SELECT 1 FROM posts WHERE id = ?::uuid AND visibility <> 'PRIVATE' AND status <> 'DELETED' FOR NO KEY UPDATE",
                 (rs, rowNum) -> 1,
                 postId.toString());
         return !rows.isEmpty();

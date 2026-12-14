@@ -136,7 +136,7 @@ public class CommentModerationService {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         int rows = jdbcTemplate.update(
-                "UPDATE comments SET status = 'TAKEDOWN' WHERE id = ?::uuid AND status IN ('NORMAL', 'SHADOW_HIDDEN')",
+                "UPDATE comments SET status = 'TAKEDOWN', audit_status = 'MANUAL_REJECTED' WHERE id = ?::uuid AND status IN ('NORMAL', 'SHADOW_HIDDEN')",
                 commentId.toString());
         if (rows == 0 && !"TAKEDOWN".equals(selectComment(commentId).status())) {
             // 并发被改为 DELETED：重检后按未找到处理。
@@ -166,7 +166,7 @@ public class CommentModerationService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "用户已删除的评论不可恢复");
         }
         int rows = jdbcTemplate.update(
-                "UPDATE comments SET status = 'NORMAL' WHERE id = ?::uuid AND status IN ('SHADOW_HIDDEN', 'TAKEDOWN')",
+                "UPDATE comments SET status = 'NORMAL', audit_status = 'MANUAL_PASSED' WHERE id = ?::uuid AND status IN ('SHADOW_HIDDEN', 'TAKEDOWN')",
                 commentId.toString());
         if (rows == 0 && !"NORMAL".equals(selectComment(commentId).status())) {
             // 并发被改为 DELETED 终态。
