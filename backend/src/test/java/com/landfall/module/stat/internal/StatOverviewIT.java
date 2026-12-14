@@ -62,9 +62,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM tags WHERE id = ?", tagId);
         }
         createdTagIds.clear();
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
-        }
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdUserIds.clear();
         for (UUID roleId : createdRoleIds) {
             jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?", roleId);

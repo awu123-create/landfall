@@ -54,26 +54,10 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
 
     @AfterEach
     void cleanupCreatedData() {
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM comments WHERE user_id = ?", userId);
-            jdbcTemplate.update("DELETE FROM post_likes WHERE user_id = ?", userId);
-            jdbcTemplate.update("DELETE FROM post_collects WHERE user_id = ?", userId);
-            jdbcTemplate.update("DELETE FROM post_ratings WHERE user_id = ?", userId);
-            jdbcTemplate.update("DELETE FROM media_assets WHERE uploader_id = ?", userId);
-        }
         for (UUID postId : createdPostIds) {
-            jdbcTemplate.update("DELETE FROM comments WHERE post_id = ?", postId);
-            jdbcTemplate.update("DELETE FROM post_tags WHERE post_id = ?", postId);
-            jdbcTemplate.update("DELETE FROM post_likes WHERE post_id = ?", postId);
-            jdbcTemplate.update("DELETE FROM post_collects WHERE post_id = ?", postId);
-            jdbcTemplate.update("DELETE FROM post_ratings WHERE post_id = ?", postId);
             jdbcTemplate.update("DELETE FROM posts WHERE id = ?", postId);
         }
-        for (UUID userId : createdUserIds) {
-            jdbcTemplate.update("DELETE FROM user_follows WHERE follower_id = ? OR followee_id = ?", userId, userId);
-            jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
-            jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
-        }
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdPostIds.clear();
         createdUserIds.clear();
     }
@@ -88,9 +72,24 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
         String authorToken = login(accountOf(author));
         String victimToken = login(accountOf(victim));
 
-        // 受害者自己的作品（带一个已绑定媒体素材）与双向关注
+        // 受害者自己的作品（预置带绑定媒体 + 经真实发帖接口创建且未手工记入 createdPostIds）与双向关注
         UUID victimPost = insertPost(victim, "PUBLIC");
         UUID boundAsset = insertBoundAsset(victim, victimPost);
+        MvcResult apiPostRes = mockMvc.perform(post("/api/v1/posts")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(victimToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "经接口发布的受害者作品",
+                                "content", "验证软删级联与测试清库不漏删接口新建作品",
+                                "visibility", "PUBLIC",
+                                "tagNames", List.of(),
+                                "assetIds", List.of()))))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID victimApiPost = UUID.fromString(objectMapper
+                .readTree(apiPostRes.getResponse().getContentAsString())
+                .at("/data/postId")
+                .asText());
         follow(author, victim);
         follow(victim, author);
         follow(victim, bystander);
@@ -126,6 +125,8 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
 
         // 受害者作品软删 + 媒体解绑（供孤儿清理任务回收 S3 对象）
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM posts WHERE id = ?", String.class, victimPost))
+                .isEqualTo("DELETED");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM posts WHERE id = ?", String.class, victimApiPost))
                 .isEqualTo("DELETED");
         assertThat(jdbcTemplate.queryForObject(
                         "SELECT post_id::text FROM media_assets WHERE id = ?", String.class, boundAsset))
