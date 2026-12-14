@@ -13,4 +13,6 @@ export interface DailyStatResp {
   dau: number;
   /** 当日新增注册用户数 */
   newUsers: number;
+  /** 当日新增发帖流水数（POST_CREATE） */
+  postCount: number;
 }

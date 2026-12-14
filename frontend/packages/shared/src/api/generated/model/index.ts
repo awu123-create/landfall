@@ -6,6 +6,7 @@
  * OpenAPI spec version: v1
  */
 
+export * from "./activeUserStatResp.ts";
 export * from "./adminRoleResp.ts";
 export * from "./adminUserResp.ts";
 export * from "./adminUserRespStatus.ts";

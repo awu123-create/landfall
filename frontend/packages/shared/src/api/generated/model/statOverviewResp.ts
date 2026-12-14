@@ -5,17 +5,20 @@
  * Landfall（见屿）多媒体社区后端接口契约
  * OpenAPI spec version: v1
  */
+import type { ActiveUserStatResp } from "./activeUserStatResp.ts";
 import type { ContentTypeStatResp } from "./contentTypeStatResp.ts";
 import type { DailyStatResp } from "./dailyStatResp.ts";
 import type { TagStatResp } from "./tagStatResp.ts";
 import type { TopRatedPostStatResp } from "./topRatedPostStatResp.ts";
 
 export interface StatOverviewResp {
+  /** 近 7 日活跃用户 Top 8 排行（按活跃行为次数倒序，不含已软删用户） */
+  activeUsers: ActiveUserStatResp[];
   /** 统计基准日期（Asia/Shanghai，格式 YYYY-MM-DD） */
   asOfDate: string;
   /** 内容类型占比分布（固定按 TEXT / IMAGE / VIDEO 补 0 返回） */
   contentTypeDistribution: ContentTypeStatResp[];
-  /** 近 7 日每日注册与活跃趋势（按日期升序，缺失日补 0） */
+  /** 近 7 日每日注册、活跃与发帖趋势（按日期升序，缺失日补 0） */
   dailyTrends: DailyStatResp[];
   /** 今日活跃用户数 DAU（Asia/Shanghai 自然日去重用户数） */
   todayDau: number;

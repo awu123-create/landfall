@@ -1,6 +1,30 @@
 {
   "components": {
     "schemas": {
+      "ActiveUserStatResp": {
+        "properties": {
+          "actionCount": {
+            "description": "近 7 日累计活跃行为次数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nickname": {
+            "description": "用户昵称",
+            "type": "string"
+          },
+          "userId": {
+            "description": "用户 ID",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "actionCount",
+          "nickname",
+          "userId"
+        ],
+        "type": "object"
+      },
       "AdminRoleResp": {
         "properties": {
           "builtin": {
@@ -1629,12 +1653,18 @@
             "description": "当日新增注册用户数",
             "format": "int64",
             "type": "integer"
+          },
+          "postCount": {
+            "description": "当日新增发帖流水数（POST_CREATE）",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "date",
           "dau",
-          "newUsers"
+          "newUsers",
+          "postCount"
         ],
         "type": "object"
       },
@@ -2992,6 +3022,13 @@
       },
       "StatOverviewResp": {
         "properties": {
+          "activeUsers": {
+            "description": "近 7 日活跃用户 Top 8 排行（按活跃行为次数倒序，不含已软删用户）",
+            "items": {
+              "$ref": "#/components/schemas/ActiveUserStatResp"
+            },
+            "type": "array"
+          },
           "asOfDate": {
             "description": "统计基准日期（Asia/Shanghai，格式 YYYY-MM-DD）",
             "format": "date",
@@ -3005,7 +3042,7 @@
             "type": "array"
           },
           "dailyTrends": {
-            "description": "近 7 日每日注册与活跃趋势（按日期升序，缺失日补 0）",
+            "description": "近 7 日每日注册、活跃与发帖趋势（按日期升序，缺失日补 0）",
             "items": {
               "$ref": "#/components/schemas/DailyStatResp"
             },
@@ -3047,6 +3084,7 @@
           }
         },
         "required": [
+          "activeUsers",
           "asOfDate",
           "contentTypeDistribution",
           "dailyTrends",
@@ -4201,7 +4239,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "查询管理后台统计看板概览（核心指标、近 7 日趋势、热门标签、内容类型占比与高分作品榜）",
+        "summary": "查询管理后台统计看板概览（核心指标、近 7 日注册/活跃/发帖趋势、热门标签、内容类型占比、高分作品榜与活跃用户排行）",
         "tags": [
           "stat"
         ]
