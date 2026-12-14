@@ -72,6 +72,12 @@ landfall:
     cleanup-batch-size: 200
     cleanup-enabled: ${MEDIA_CLEANUP_ENABLED:true}
     cleanup-cron: "0 17 * * * *"
+  ai:
+    base-url: ${LLM_BASE_URL:https://api.deepseek.com/v1}
+    api-key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:deepseek-chat}
+    daily-user-limit: ${AI_DAILY_USER_LIMIT:30}
+    timeout: ${AI_TIMEOUT:12s}
   pagination:
     default-size: 20
     max-size: 100

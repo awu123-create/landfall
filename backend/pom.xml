@@ -22,6 +22,7 @@
         <springdoc.version>2.8.6</springdoc.version>
         <uuid-creator.version>6.1.1</uuid-creator.version>
         <awssdk.version>2.60.4</awssdk.version>
+        <openai-java.version>5.2.0</openai-java.version>
         <mybatis-plus.version>3.5.11</mybatis-plus.version>
         <sa-token.version>1.46.0</sa-token.version>
         <archunit.version>1.4.0</archunit.version>
@@ -105,6 +106,11 @@
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>url-connection-client</artifactId>
             <version>${awssdk.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.openai</groupId>
+            <artifactId>openai-java</artifactId>
+            <version>${openai-java.version}</version>
         </dependency>
 
         <dependency>

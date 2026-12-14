@@ -147,6 +147,73 @@
         ],
         "type": "object"
       },
+      "AiPostSummaryResp": {
+        "description": "作品详情页正文与可见评论双总结响应",
+        "properties": {
+          "commentSummary": {
+            "description": "可见评论区观点总结",
+            "type": "string"
+          },
+          "postSummary": {
+            "description": "作品正文核心总结",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commentSummary",
+          "postSummary"
+        ],
+        "type": "object"
+      },
+      "AiPublishAssistReq": {
+        "description": "发布页 AI 创作助手请求",
+        "properties": {
+          "content": {
+            "description": "作品正文（与标题至少一项非空）",
+            "type": "string"
+          },
+          "existingTags": {
+            "description": "已选标签（可选，用于去重）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 0,
+            "type": "array"
+          },
+          "title": {
+            "description": "作品标题（与正文至少一项非空）",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AiPublishAssistResp": {
+        "description": "发布页 AI 创作助手响应",
+        "properties": {
+          "polishedContent": {
+            "description": "润色后的正文建议",
+            "type": "string"
+          },
+          "suggestedTags": {
+            "description": "推荐标签（去 # 与小写归一化，最多 8 个、单个不超过 20 字）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "description": "一句话作品摘要",
+            "type": "string"
+          }
+        },
+        "required": [
+          "polishedContent",
+          "suggestedTags",
+          "summary"
+        ],
+        "type": "object"
+      },
       "ApiResponseAdminRoleResp": {
         "properties": {
           "code": {
@@ -156,6 +223,60 @@
           },
           "data": {
             "$ref": "#/components/schemas/AdminRoleResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseAiPostSummaryResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiPostSummaryResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "ApiResponseAiPublishAssistResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiPublishAssistResp",
             "description": "业务数据载荷"
           },
           "message": {
@@ -4418,6 +4539,79 @@
         ]
       }
     },
+    "/api/v1/ai/posts/{postId}/summary": {
+      "post": {
+        "operationId": "summarizePost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "postId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAiPostSummaryResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "作品详情页 AI 正文与可见评论双总结（先验可见性，无权返回 404/30001）",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/publish-assist": {
+      "post": {
+        "operationId": "publishAssist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiPublishAssistReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseAiPublishAssistResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发布页 AI 创作助手（推荐标签、润色正文、生成摘要）",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "login",
@@ -5895,6 +6089,10 @@
     {
       "description": "管理后台用户管理",
       "name": "admin-users"
+    },
+    {
+      "description": "大模型创作助手与内容总结",
+      "name": "ai"
     },
     {
       "description": "前台认证与会话管理",
