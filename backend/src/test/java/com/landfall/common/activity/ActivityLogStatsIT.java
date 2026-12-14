@@ -1,0 +1,184 @@
+package com.landfall.common.activity;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.landfall.common.id.UuidV7Generator;
+import com.landfall.support.AbstractIntegrationTest;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+/**
+ * 真库验证活跃日志发帖量归日与活跃用户排行查询：窗口边界、Asia/Shanghai 归日、
+ * 同用户多行为累加、同票数按 user_id 确定性排序与 limit 截断。
+ */
+@AutoConfigureMockMvc
+class ActivityLogStatsIT extends AbstractIntegrationTest {
+
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+
+    private final MockMvc mockMvc;
+    private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbcTemplate;
+    private final ActivityLogQuery activityLogQuery;
+    private final List<UUID> createdUserIds = new ArrayList<>();
+
+    @Autowired
+    ActivityLogStatsIT(
+            MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate, ActivityLogQuery activityLogQuery) {
+        this.mockMvc = mockMvc;
+        this.objectMapper = objectMapper;
+        this.jdbcTemplate = jdbcTemplate;
+        this.activityLogQuery = activityLogQuery;
+    }
+
+    @AfterEach
+    void cleanupCreatedUsers() {
+        // user_activity_logs 经 user_id 外键 ON DELETE CASCADE 随测试用户一并清理
+        deleteUsersCascade(jdbcTemplate, createdUserIds);
+        createdUserIds.clear();
+    }
+
+    @Test
+    void countDailyPostCreations_bucketsShanghaiDaysRespectsBoundariesAndExcludesOtherActions() throws Exception {
+        UUID userId = registerUser("act_pc_");
+        // 左闭右开窗口：fromInclusive 即 2031-01-01T15:45:00Z，toExclusive 即 2031-01-02T16:00:00Z
+        Instant from = Instant.parse("2031-01-01T15:45:00Z");
+        Instant to = Instant.parse("2031-01-02T16:00:00Z");
+        // 恰等于 fromInclusive 的发帖计入左边界；15:45Z 归上海日 2031-01-01
+        insertActivityLog(userId, "POST_CREATE", from);
+        // 16:30Z 已跨 UTC 零点，上海时间 2031-01-02 00:30，归日为 2031-01-02
+        insertActivityLog(userId, "POST_CREATE", Instant.parse("2031-01-01T16:30:00Z"));
+        // 同一用户同一上海日再发一篇，按实际条数累加为 2
+        insertActivityLog(userId, "POST_CREATE", Instant.parse("2031-01-02T15:50:00Z"));
+        // 恰等于 toExclusive 的记录因右开边界不计入
+        insertActivityLog(userId, "POST_CREATE", to);
+        // 非 POST_CREATE 行为不参与发帖量统计
+        insertActivityLog(userId, "POST_LIKE", Instant.parse("2031-01-02T10:00:00Z"));
+
+        Map<LocalDate, Long> actual = activityLogQuery.countDailyPostCreations(from, to, SHANGHAI);
+
+        assertEquals(Map.of(LocalDate.of(2031, 1, 1), 1L, LocalDate.of(2031, 1, 2), 2L), actual);
+        // 无任何发帖的窗口返回空 Map 而非补零日
+        assertEquals(
+                Map.of(),
+                activityLogQuery.countDailyPostCreations(
+                        Instant.parse("2031-05-01T00:00:00Z"), Instant.parse("2031-05-02T00:00:00Z"), SHANGHAI));
+    }
+
+    @Test
+    void countDailyPostCreations_rejectsInvalidArguments() {
+        Instant from = Instant.parse("2031-01-01T00:00:00Z");
+        Instant to = Instant.parse("2031-01-02T00:00:00Z");
+        assertThrows(NullPointerException.class, () -> activityLogQuery.countDailyPostCreations(null, to, SHANGHAI));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.countDailyPostCreations(from, null, SHANGHAI));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.countDailyPostCreations(from, to, null));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.countDailyPostCreations(to, to, SHANGHAI));
+        assertThrows(
+                IllegalArgumentException.class, () -> activityLogQuery.countDailyPostCreations(to, from, SHANGHAI));
+    }
+
+    @Test
+    void findTopActiveUsers_accumulatesActionsTiesByUserIdAndTruncatesByLimit() throws Exception {
+        UUID prolificA = registerUser("act_ta_");
+        UUID prolificB = registerUser("act_tb_");
+        UUID casual = registerUser("act_tc_");
+        UUID outsideWindow = registerUser("act_tz_");
+        Instant from = Instant.parse("2031-03-01T00:00:00Z");
+        Instant to = Instant.parse("2031-03-02T00:00:00Z");
+        // 两名用户各 3 次活跃行为：同票数必须按 user_id ASC 确定性排序
+        for (int i = 0; i < 3; i++) {
+            insertActivityLog(prolificA, "POST_CREATE", from.plusSeconds(i * 60L));
+            insertActivityLog(prolificB, "COMMENT_CREATE", from.plusSeconds(i * 120L));
+        }
+        insertActivityLog(casual, "POST_LIKE", from.plusSeconds(300L));
+        // 恰等于 toExclusive 的记录因右开边界不计入
+        insertActivityLog(prolificA, "LOGIN", to);
+        // 窗口外的多次活跃行为不参与排行
+        for (int i = 0; i < 5; i++) {
+            insertActivityLog(
+                    outsideWindow,
+                    "LOGIN",
+                    Instant.parse("2031-04-01T00:00:00Z").plusSeconds(i));
+        }
+
+        List<UUID> tiedOrder = List.of(prolificA, prolificB).stream()
+                .sorted(Comparator.naturalOrder())
+                .toList();
+
+        assertEquals(
+                List.of(
+                        new UserActivityCount(tiedOrder.get(0), 3L),
+                        new UserActivityCount(tiedOrder.get(1), 3L),
+                        new UserActivityCount(casual, 1L)),
+                activityLogQuery.findTopActiveUsers(from, to, 3));
+        // limit 截断：仅保留排行前 N 名
+        assertEquals(
+                List.of(new UserActivityCount(tiedOrder.get(0), 3L), new UserActivityCount(tiedOrder.get(1), 3L)),
+                activityLogQuery.findTopActiveUsers(from, to, 2));
+        // 无任何活跃记录的窗口返回空列表
+        assertEquals(
+                List.of(),
+                activityLogQuery.findTopActiveUsers(
+                        Instant.parse("2031-06-01T00:00:00Z"), Instant.parse("2031-06-02T00:00:00Z"), 5));
+    }
+
+    @Test
+    void findTopActiveUsers_rejectsInvalidArguments() {
+        Instant from = Instant.parse("2031-03-01T00:00:00Z");
+        Instant to = Instant.parse("2031-03-02T00:00:00Z");
+        assertThrows(NullPointerException.class, () -> activityLogQuery.findTopActiveUsers(null, to, 2));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.findTopActiveUsers(from, null, 2));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(to, to, 2));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(to, from, 2));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(from, to, 0));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(from, to, -1));
+    }
+
+    private void insertActivityLog(UUID userId, String actionType, Instant createdAt) {
+        jdbcTemplate.update(
+                "INSERT INTO user_activity_logs (id, user_id, action_type, created_at) VALUES (?, ?, ?, ?)",
+                UuidV7Generator.generate(),
+                userId,
+                actionType,
+                createdAt.atOffset(ZoneOffset.UTC));
+    }
+
+    private UUID registerUser(String usernamePrefix) throws Exception {
+        String username = usernamePrefix + suffix();
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", username, "email", username + "@landfall.dev", "password", "Pass123456"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        UUID userId = UUID.fromString(objectMapper
+                .readTree(result.getResponse().getContentAsString())
+                .at("/data/userId")
+                .asText());
+        createdUserIds.add(userId);
+        return userId;
+    }
+
+    private static String suffix() {
+        return UuidV7Generator.generate().toString().replace("-", "").substring(24);
+    }
+}

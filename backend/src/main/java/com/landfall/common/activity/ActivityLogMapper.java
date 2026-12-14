@@ -47,5 +47,37 @@ interface ActivityLogMapper extends BaseMapper<ActivityLogEntity> {
 
     record DailyCountRow(LocalDate statDate, long count) {}
 
+    @Select(
+            """
+            SELECT (created_at AT TIME ZONE #{zoneId})::date AS stat_date, COUNT(*) AS count
+            FROM user_activity_logs
+            WHERE action_type = 'POST_CREATE'
+              AND created_at >= #{fromInclusive}
+              AND created_at < #{toExclusive}
+            GROUP BY stat_date
+            ORDER BY stat_date
+            """)
+    List<DailyCountRow> selectDailyPostCreations(
+            @Param("fromInclusive") OffsetDateTime fromInclusive,
+            @Param("toExclusive") OffsetDateTime toExclusive,
+            @Param("zoneId") String zoneId);
+
+    @Select(
+            """
+            SELECT user_id, COUNT(*) AS action_count
+            FROM user_activity_logs
+            WHERE created_at >= #{fromInclusive}
+              AND created_at < #{toExclusive}
+            GROUP BY user_id
+            ORDER BY action_count DESC, user_id ASC
+            LIMIT #{limit}
+            """)
+    List<TopActiveUserRow> selectTopActiveUsers(
+            @Param("fromInclusive") OffsetDateTime fromInclusive,
+            @Param("toExclusive") OffsetDateTime toExclusive,
+            @Param("limit") int limit);
+
+    record TopActiveUserRow(UUID userId, long actionCount) {}
+
     record PostActivityRow(UUID targetId, ActivityAction actionType, OffsetDateTime createdAt) {}
 }
