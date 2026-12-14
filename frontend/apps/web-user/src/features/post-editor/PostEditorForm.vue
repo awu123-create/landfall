@@ -2,6 +2,7 @@
 import type { CreatePostReq, CreatePostReqVisibility } from "@landfall/shared";
 import { Button, Input, Label, Textarea } from "@landfall/ui";
 import { computed, ref } from "vue";
+import { AiPublishHelper, appendSummaryToContent, mergeAdoptedTags } from "@/features/ai-assist";
 import {
   FALLBACK_LIMITS,
   MediaUploader,
@@ -57,6 +58,24 @@ function parseTags(): string[] {
         .filter(Boolean),
     ),
   );
+}
+
+const parsedTags = computed(() => parseTags());
+
+function adoptAiTag(tag: string): void {
+  tagInput.value = mergeAdoptedTags(parsedTags.value, [tag]).join(", ");
+}
+
+function adoptAllAiTags(tags: string[]): void {
+  tagInput.value = mergeAdoptedTags(parsedTags.value, tags).join(", ");
+}
+
+function adoptAiPolish(polishedContent: string): void {
+  content.value = polishedContent;
+}
+
+function adoptAiSummary(summary: string): void {
+  content.value = appendSummaryToContent(content.value, summary);
 }
 
 function validateMedia(): string | null {
@@ -149,6 +168,17 @@ async function handleSubmit(): Promise<void> {
       <Input id="post-tags" v-model="tagInput" placeholder="例如：Java, 后端" />
       <p v-if="fieldErrors.tags" class="text-xs text-destructive">{{ fieldErrors.tags }}</p>
     </div>
+
+    <AiPublishHelper
+      :title="title"
+      :content="content"
+      :existing-tags="parsedTags"
+      :disabled="isSubmitting"
+      @adopt-tag="adoptAiTag"
+      @adopt-all-tags="adoptAllAiTags"
+      @adopt-polish="adoptAiPolish"
+      @adopt-summary="adoptAiSummary"
+    />
 
     <p v-if="submitError" role="alert" class="text-sm text-destructive">{{ submitError }}</p>
     <p v-if="isUploading" class="text-xs text-muted-foreground">素材上传中，完成后即可提交</p>

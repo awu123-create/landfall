@@ -10,7 +10,7 @@
 | :--- | :--- | :--- | :--- |
 | **PostgreSQL 16** | 唯一关系型业务真相：用户与 5 表树形 RBAC、作品与标签、媒体元数据与绑定态、关注/赞/藏/评分/两级评论、敏感词库、活跃流水 | `V001`~`V011` 共 16 张物理表（主键统一 RFC 9562 UUIDv7） | 不可丢失（依赖 PG 数据卷与事务持久化） |
 | **MinIO / S3** | 私有桶持久化原始图片/MP4 与客户端派生缩略图/视频首帧封面；直传与直读均经限时 SigV4 预签名 URL 直连对象存储 | 桶 `landfall-media`，对象键 `media/{assetId}/...` | 对象不可丢失；半途放弃或软删解绑产生的孤儿对象由 `MediaOrphanCleanupService` 定时幂等回收 |
-| **Redis 7** | Sa-Token `OpaqueToken` 会话、带 `rbac_version` 校验的用户权限快照缓存、DFA 敏感词库版本号 `landfall:moderation:words:version` | 内存键值（测试隔离使用 DB `15`） | **可自愈**：清空后在线用户重新登录即可，权限快照与敏感词前缀树下次请求自动从 PG 重建 |
+| **Redis 7** | Sa-Token `OpaqueToken` 会话、带 `rbac_version` 校验的用户权限快照缓存、DFA 敏感词库版本号 `landfall:moderation:words:version`、AI 用户每日限流计数 `landfall:ai:quota:user:*` | 内存键值（测试隔离使用 DB `15`） | **可自愈**：清空后在线用户重新登录即可，权限快照与敏感词前缀树下次请求自动从 PG 重建，每日 AI 限额按自然日重建 |
 
 ---
 
@@ -23,10 +23,10 @@
   - `module.auth`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`（公开门面：`AuthContext`、`UserDirectory`、`UserWriteGuard`、`UserRegistrationMetrics`、`UserSoftDeletedEvent`）；
   - `module.social`：`user_follows`（公开门面：`MutualFollowDirectory`、`UserFollowCleanupService`）；
   - `module.media`：`media_assets`（公开门面：`MediaAssetBinder`、`MediaAssetQuery`）；
-  - `module.post`：`posts`、`tags`、`post_tags`（公开门面：`PostAccessPolicy`、`PostInteractionSupport`、`PostStatMetrics`、`PostModerationService`、`TagModerationService`）；
-  - `module.interaction`：`post_likes`、`post_collects`、`post_ratings`、`comments`（公开门面：`PostViewerInteractionLookup`、`CommentModerationService`、`UserInteractionCleanupService`）；
+  - `module.post`：`posts`、`tags`、`post_tags`（公开门面：`PostAccessPolicy`、`PostInteractionSupport`、`PostAiContentQuery`、`PostStatMetrics`、`PostModerationService`、`TagModerationService`）；
+  - `module.interaction`：`post_likes`、`post_collects`、`post_ratings`、`comments`（公开门面：`PostViewerInteractionLookup`、`CommentAiContentQuery`、`CommentModerationService`、`UserInteractionCleanupService`）；
   - `module.moderation`：`sensitive_words`（公开门面：`SensitiveWordGuard`）；
-  - `module.recommendation`、`module.stat`、`module.admin`：**零自有物理表**，仅组合各模块公开门面完成个性化重排、看板聚合（`Asia/Shanghai` 自然日口径）与后台治理鉴权。
+  - `module.ai`、`module.recommendation`、`module.stat`、`module.admin`：**零自有物理表**，仅组合各模块公开门面完成 OpenAI 兼容创作助手与详情双总结（基于 `com.openai:openai-java`、`Asia/Shanghai` 自然日 Redis Lua 限流 `429 / 60001`、未配密钥/超时/异常 `503 / 60002` 降级，并经 `PostAiContentQuery` 与 `CommentAiContentQuery` 隔离无权作品与不可见评论）、个性化重排、看板聚合（`Asia/Shanghai` 自然日口径）与后台治理鉴权。
 
 前端（`frontend/`）采用四包工作区，分层依赖由 `frontend/oxlint.config.ts` 与 `tsconfig.base.json`（`strict` + `erasableSyntaxOnly`）硬约束：
 

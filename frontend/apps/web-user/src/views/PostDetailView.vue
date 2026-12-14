@@ -3,6 +3,7 @@ import { ArrowLeft, Heart, MessageCircle, Star } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage, Button, Skeleton } from "@landfall/ui";
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { AiSummaryCard } from "@/features/ai-assist";
 import { useCurrentUserQuery } from "@/features/auth";
 import { useOpenAuthorProfile, usePostDetailQuery } from "@/features/feed";
 import { ActionBar, CommentPanel, RatingBox } from "@/features/interaction";
@@ -154,6 +155,8 @@ function goBack(): void {
               {{ post.rating.avg.toFixed(1) }} 分（{{ post.rating.count }} 人评）
             </span>
           </div>
+
+          <AiSummaryCard :post-id="postId" />
 
           <!-- 包 4 的互动区：点赞/收藏（#18）、五星评分（#20）、两级评论（#19） -->
           <div class="flex flex-col gap-4" data-testid="interaction-mount">

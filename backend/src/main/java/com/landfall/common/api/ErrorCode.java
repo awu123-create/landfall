@@ -54,6 +54,10 @@ public enum ErrorCode {
     CANNOT_FOLLOW_SELF(50001, HttpStatus.BAD_REQUEST, "不能关注自己"),
     USER_NOT_FOUND(50002, HttpStatus.NOT_FOUND, "目标用户不存在"),
 
+    // 包 7 大模型创作助手与总结 (600xx)
+    AI_QUOTA_EXCEEDED(60001, HttpStatus.TOO_MANY_REQUESTS, "今日 AI 助手调用次数已达上限"),
+    AI_SERVICE_UNAVAILABLE(60002, HttpStatus.SERVICE_UNAVAILABLE, "AI 服务暂不可用，请稍后再试"),
+
     // 包 1 后台 RBAC 角色与权限树 (700xx)
     BUILTIN_ROLE_DELETE_FORBIDDEN(70001, HttpStatus.BAD_REQUEST, "内置角色不可删除"),
     ROLE_NOT_FOUND(70002, HttpStatus.NOT_FOUND, "角色不存在"),
