@@ -159,6 +159,9 @@ class AuthConfig {
                     .match("/api/v1/public/**")
                     .check(router -> authenticator.resolveOptional().ifPresent(AuthConfig::setCurrentSession))
                     .stop();
+            // 跨机 media-worker 携 X-Worker-Token 调用的内部接口绕过用户会话校验；
+            // 注意 SaRouter 精确到 /api/v1/internal 前缀，/api/v1/internal-other 等相似路径仍落入下方登录校验。
+            SaRouter.match("/api/v1/internal", "/api/v1/internal/**").stop();
             SaRouter.match("/api/v1/**").check(router -> {
                 boolean isLogout =
                         SaRouter.isMatchCurrMethod(POST_METHODS) && SaRouter.isMatchCurrURI("/api/v1/auth/logout");

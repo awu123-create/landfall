@@ -11,6 +11,8 @@ permissions:
 
 env:
   MAVEN_OPTS: -Daether.connector.http.retryHandler.count=5
+  MVNW_REPOURL: https://maven-central.storage-download.googleapis.com/maven2
+  MAVEN_MIRROR_URL: https://maven-central.storage-download.googleapis.com/maven2/
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -54,14 +56,35 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: maven
-          cache-dependency-path: backend/pom.xml
+
+      - name: Configure Maven Central cloud mirror
+        run: |
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml <<EOF
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>central-mirror</id>
+                <url>${MAVEN_MIRROR_URL}</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
+      - name: Cache Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-verify-${{ hashFiles('backend/pom.xml') }}
+          restore-keys: |
+            maven-repo-${{ runner.os }}-verify-
 
       - name: Cache Maven Wrapper distribution
         uses: actions/cache@v4
         with:
           path: ~/.m2/wrapper/dists
-          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
+          key: maven-wrapper-${{ runner.os }}-gcs-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -100,14 +123,36 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: maven
-          cache-dependency-path: backend/pom.xml
+
+      - name: Configure Maven Central cloud mirror
+        run: |
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml <<EOF
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>central-mirror</id>
+                <url>${MAVEN_MIRROR_URL}</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
+      - name: Cache Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-it-${{ hashFiles('backend/pom.xml') }}
+          restore-keys: |
+            maven-repo-${{ runner.os }}-it-
+            maven-repo-${{ runner.os }}-verify-
 
       - name: Cache Maven Wrapper distribution
         uses: actions/cache@v4
         with:
           path: ~/.m2/wrapper/dists
-          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
+          key: maven-wrapper-${{ runner.os }}-gcs-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: Start PostgreSQL 16, Redis 7, and MinIO
         run: make infra-up
