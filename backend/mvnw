@@ -25,6 +25,7 @@
 # -----------------
 #   JAVA_HOME - location of a JDK home dir, required when download maven via java source
 #   MVNW_REPOURL - repo url base for downloading maven distribution
+#   MVNW_FALLBACK_REPOURL - fallback repo url base tried when primary download fails (e.g. HTTP 429)
 #   MVNW_USERNAME/MVNW_PASSWORD - user and password for downloading maven
 #   MVNW_VERBOSE - true: enable verbose log; debug: trace the mvnw script; others: silence the output
 # ----------------------------------------------------------------------------
@@ -138,7 +139,20 @@ esac
 
 # apply MVNW_REPOURL and calculate MAVEN_HOME
 # maven home pattern: ~/.m2/wrapper/dists/{apache-maven-<version>,maven-mvnd-<version>-<platform>}/<hash>
+_MVNW_ORIG_URL="$distributionUrl"
 [ -z "${MVNW_REPOURL-}" ] || distributionUrl="$MVNW_REPOURL$_MVNW_REPO_PATTERN${distributionUrl#*"$_MVNW_REPO_PATTERN"}"
+if [ -n "${MVNW_FALLBACK_REPOURL-}" ]; then
+  fallbackDistributionUrl="$MVNW_FALLBACK_REPOURL$_MVNW_REPO_PATTERN${_MVNW_ORIG_URL#*"$_MVNW_REPO_PATTERN"}"
+elif [ -z "${MVNW_REPOURL-}" ]; then
+  case "$distributionUrl" in
+  https://repo.maven.apache.org/maven2/*)
+    fallbackDistributionUrl="https://maven-central.storage-download.googleapis.com/maven2$_MVNW_REPO_PATTERN${distributionUrl#*"$_MVNW_REPO_PATTERN"}"
+    ;;
+  *) fallbackDistributionUrl="" ;;
+  esac
+else
+  fallbackDistributionUrl=""
+fi
 distributionUrlName="${distributionUrl##*/}"
 distributionUrlNameMain="${distributionUrlName%.*}"
 distributionUrlNameMain="${distributionUrlNameMain%-bin}"
@@ -146,7 +160,7 @@ MAVEN_USER_HOME="${MAVEN_USER_HOME:-${HOME}/.m2}"
 MAVEN_HOME="${MAVEN_USER_HOME}/wrapper/dists/${distributionUrlNameMain-}/$(hash_string "$distributionUrl")"
 
 exec_maven() {
-  unset MVNW_VERBOSE MVNW_USERNAME MVNW_PASSWORD MVNW_REPOURL || :
+  unset MVNW_VERBOSE MVNW_USERNAME MVNW_PASSWORD MVNW_REPOURL MVNW_FALLBACK_REPOURL || :
   exec "$MAVEN_HOME/bin/$MVN_CMD" "$@" || die "cannot exec $MAVEN_HOME/bin/$MVN_CMD"
 }
 
@@ -178,6 +192,7 @@ verbose "Downloading to: $TMP_DOWNLOAD_DIR/$distributionUrlName"
 # select .zip or .tar.gz
 if ! command -v unzip >/dev/null; then
   distributionUrl="${distributionUrl%.zip}.tar.gz"
+  [ -z "$fallbackDistributionUrl" ] || fallbackDistributionUrl="${fallbackDistributionUrl%.zip}.tar.gz"
   distributionUrlName="${distributionUrl##*/}"
 fi
 
@@ -191,19 +206,20 @@ case "${MVNW_PASSWORD:+has-password}" in
 has-password) [ -n "${MVNW_USERNAME-}" ] || MVNW_USERNAME='' MVNW_PASSWORD='' ;;
 esac
 
-download_distribution() {
+download_from_url() {
+  downloadUrl="$1"
   targetZip="$TMP_DOWNLOAD_DIR/$distributionUrlName"
   rm -f -- "$targetZip"
   if [ -z "${MVNW_USERNAME-}" ] && command -v wget >/dev/null; then
     verbose "Found wget ... using wget"
-    if wget ${__MVNW_QUIET_WGET:+"$__MVNW_QUIET_WGET"} "$distributionUrl" -O "$targetZip" && [ -s "$targetZip" ]; then
+    if wget ${__MVNW_QUIET_WGET:+"$__MVNW_QUIET_WGET"} -T 20 -U "Apache-Maven-Wrapper/3.3.4" "$downloadUrl" -O "$targetZip" && [ -s "$targetZip" ]; then
       return 0
     fi
     rm -f -- "$targetZip"
   fi
   if [ -z "${MVNW_USERNAME-}" ] && command -v curl >/dev/null; then
     verbose "Found curl ... using curl"
-    if curl ${__MVNW_QUIET_CURL:+"$__MVNW_QUIET_CURL"} -f -L --connect-timeout 15 --max-time 120 -o "$targetZip" "$distributionUrl" && [ -s "$targetZip" ]; then
+    if curl ${__MVNW_QUIET_CURL:+"$__MVNW_QUIET_CURL"} -f -L -A "Apache-Maven-Wrapper/3.3.4" --connect-timeout 15 --max-time 120 -o "$targetZip" "$downloadUrl" && [ -s "$targetZip" ]; then
       return 0
     fi
     rm -f -- "$targetZip"
@@ -230,10 +246,23 @@ download_distribution() {
       verbose " - Compiling Downloader.java ..."
       "$(native_path "$JAVACCMD")" "$(native_path "$javaSource")" || return 1
       verbose " - Running Downloader.java ..."
-      if "$(native_path "$JAVACMD")" -cp "$(native_path "$TMP_DOWNLOAD_DIR")" Downloader "$distributionUrl" "$(native_path "$targetZip")" && [ -s "$targetZip" ]; then
+      if "$(native_path "$JAVACMD")" -cp "$(native_path "$TMP_DOWNLOAD_DIR")" Downloader "$downloadUrl" "$(native_path "$targetZip")" && [ -s "$targetZip" ]; then
         return 0
       fi
       rm -f -- "$targetZip"
+    fi
+  fi
+  return 1
+}
+
+download_distribution() {
+  if download_from_url "$distributionUrl"; then
+    return 0
+  fi
+  if [ -n "$fallbackDistributionUrl" ] && [ "$fallbackDistributionUrl" != "$distributionUrl" ]; then
+    printf "mvnw: primary download failed for %s; trying fallback mirror %s...\n" "$distributionUrl" "$fallbackDistributionUrl" >&2
+    if download_from_url "$fallbackDistributionUrl"; then
+      return 0
     fi
   fi
   return 1
