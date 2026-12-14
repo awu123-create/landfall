@@ -25,6 +25,7 @@ import {
 import { computed } from "vue";
 import EChartCanvas from "./EChartCanvas.vue";
 import {
+  buildActiveUsersChartOption,
   buildActivityTrendChartOption,
   buildContentTypePieOption,
   buildTopRatedPostsChartOption,
@@ -59,6 +60,9 @@ const topTagsBarOption = computed(() =>
 );
 const topRatedPostsOption = computed(() =>
   overview.value ? buildTopRatedPostsChartOption(overview.value.topRatedPosts) : null,
+);
+const activeUsersOption = computed(() =>
+  overview.value ? buildActiveUsersChartOption(overview.value.activeUsers) : null,
 );
 const updatedTimeLabel = computed(() => {
   const timestamp = overviewQuery.dataUpdatedAt.value;
@@ -248,15 +252,19 @@ function handleRefresh(): void {
           <div class="space-y-1">
             <div class="flex items-center gap-2">
               <TrendingUp class="size-4 text-muted-foreground" aria-hidden="true" />
-              <CardTitle>近 7 日注册与活跃趋势</CardTitle>
+              <CardTitle>近 7 日注册、发帖与活跃趋势</CardTitle>
             </div>
             <CardDescription>
-              按 Asia/Shanghai 自然日汇总最近 7 天新增注册与活跃用户数（DAU），缺失日自动补 0
+              按 Asia/Shanghai 自然日汇总最近 7
+              天新增注册、新增作品与活跃用户数（DAU），缺失日自动补 0
             </CardDescription>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">
               7 日新增 {{ formatCount(sevenDaySummary.totalNewUsers) }} 人
+            </Badge>
+            <Badge variant="secondary">
+              7 日新增作品 {{ formatCount(sevenDaySummary.totalNewPosts) }} 篇
             </Badge>
             <Badge variant="outline">
               峰值 DAU {{ formatCount(sevenDaySummary.peakDau) }} 人
@@ -267,7 +275,7 @@ function handleRefresh(): void {
           <EChartCanvas
             v-if="activityTrendOption"
             :option="activityTrendOption"
-            label="近 7 日新增注册与日活趋势图"
+            label="近 7 日新增注册、新增作品与日活趋势图"
           />
 
           <div class="overflow-x-auto rounded-lg border border-border">
@@ -276,6 +284,7 @@ function handleRefresh(): void {
                 <tr>
                   <th scope="col" class="px-4 py-2.5 font-medium">日期</th>
                   <th scope="col" class="px-4 py-2.5 text-right font-medium">新增注册</th>
+                  <th scope="col" class="px-4 py-2.5 text-right font-medium">新增作品</th>
                   <th scope="col" class="px-4 py-2.5 text-right font-medium">日活 (DAU)</th>
                 </tr>
               </thead>
@@ -289,6 +298,9 @@ function handleRefresh(): void {
                   </td>
                   <td class="px-4 py-2 text-right tabular-nums text-foreground">
                     {{ formatCount(point.newUsers) }}
+                  </td>
+                  <td class="px-4 py-2 text-right tabular-nums text-foreground">
+                    {{ formatCount(point.postCount) }}
                   </td>
                   <td class="px-4 py-2 text-right tabular-nums text-foreground">
                     {{ formatCount(point.dau) }}
@@ -445,6 +457,61 @@ function handleRefresh(): void {
             class="flex h-48 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
           >
             暂无已评分的已发布作品
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <Users class="size-4 text-muted-foreground" aria-hidden="true" />
+              <CardTitle>近 7 日活跃用户 Top 8</CardTitle>
+            </div>
+            <CardDescription>
+              按最近 7 天累计发帖、互动与登录活跃行为次数排行的有效用户（不含已软删账号）
+            </CardDescription>
+          </div>
+          <Badge variant="outline">Top {{ overview.activeUsers.length }}</Badge>
+        </CardHeader>
+        <CardContent class="space-y-5">
+          <template v-if="overview.activeUsers.length > 0 && activeUsersOption">
+            <EChartCanvas
+              :option="activeUsersOption"
+              label="近 7 日活跃用户排行图"
+              height-class="h-64"
+            />
+
+            <div class="overflow-x-auto rounded-lg border border-border">
+              <table class="w-full text-left text-sm" aria-label="近 7 日活跃用户排行榜">
+                <thead class="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" class="px-4 py-2.5 font-medium">排名</th>
+                    <th scope="col" class="px-4 py-2.5 font-medium">用户昵称</th>
+                    <th scope="col" class="px-4 py-2.5 text-right font-medium">活跃行为次数</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border">
+                  <tr v-for="(user, index) in overview.activeUsers" :key="user.userId">
+                    <td class="px-4 py-2 font-mono text-xs font-semibold text-muted-foreground">
+                      #{{ index + 1 }}
+                    </td>
+                    <td class="max-w-xs truncate px-4 py-2 font-medium text-foreground">
+                      {{ user.nickname }}
+                    </td>
+                    <td class="px-4 py-2 text-right tabular-nums text-foreground">
+                      {{ formatCount(user.actionCount) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <div
+            v-else
+            class="flex h-48 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
+          >
+            暂无近 7 日活跃用户数据
           </div>
         </CardContent>
       </Card>

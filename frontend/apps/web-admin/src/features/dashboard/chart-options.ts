@@ -1,6 +1,7 @@
 import {
   AUTH_ERROR_CODES,
   isApiError,
+  type ActiveUserStatResp,
   type ContentTypeStatResp,
   type DailyStatResp,
   type TagStatResp,
@@ -25,6 +26,7 @@ export type DashboardChartOption = ComposeOption<
 
 export interface SevenDaySummary {
   totalNewUsers: number;
+  totalNewPosts: number;
   peakDau: number;
 }
 
@@ -42,6 +44,7 @@ export interface OverviewErrorState {
 
 const SERIES_LABELS = {
   newUsers: "新增注册",
+  newPosts: "新增作品",
   dau: "日活 (DAU)",
 } as const;
 
@@ -59,6 +62,8 @@ const CONTENT_TYPE_COLORS: Readonly<Record<string, string>> = {
 
 const CHART_PALETTE = {
   newUsersBar: "#3b82f6",
+  newPostsLine: "#f59e0b",
+  activeUsersBar: "#6366f1",
   dauLine: "#0f766e",
   dauAreaTop: "rgba(15, 118, 110, 0.22)",
   dauAreaBottom: "rgba(15, 118, 110, 0.02)",
@@ -102,14 +107,16 @@ export function truncateChartLabel(text: string, maxLength = 12): string {
 
 export function summarizeSevenDayWindow(trends: readonly DailyStatResp[]): SevenDaySummary {
   let totalNewUsers = 0;
+  let totalNewPosts = 0;
   let peakDau = 0;
   for (const item of trends) {
     totalNewUsers += item.newUsers;
+    totalNewPosts += item.postCount;
     if (item.dau > peakDau) {
       peakDau = item.dau;
     }
   }
-  return { totalNewUsers, peakDau };
+  return { totalNewUsers, totalNewPosts, peakDau };
 }
 
 export function summarizeContentTypeDistribution(
@@ -135,10 +142,11 @@ export function buildActivityTrendChartOption(
   const fullDates = trends.map((item) => item.date);
   const axisLabels = fullDates.map(formatAxisDate);
   const newUsersSeries = trends.map((item) => item.newUsers);
+  const newPostsSeries = trends.map((item) => item.postCount);
   const dauSeries = trends.map((item) => item.dau);
 
   return {
-    color: [CHART_PALETTE.newUsersBar, CHART_PALETTE.dauLine],
+    color: [CHART_PALETTE.newUsersBar, CHART_PALETTE.newPostsLine, CHART_PALETTE.dauLine],
     tooltip: {
       trigger: "axis",
       axisPointer: {
@@ -156,7 +164,8 @@ export function buildActivityTrendChartOption(
           const marker = typeof entry.marker === "string" ? entry.marker : "";
           const label = escapeHtml(entry.seriesName ?? "");
           const count = typeof entry.value === "number" ? entry.value.toLocaleString("zh-CN") : "0";
-          return `${marker}${label}：<strong>${count}</strong> 人`;
+          const unit = entry.seriesName === SERIES_LABELS.newPosts ? "篇" : "人";
+          return `${marker}${label}：<strong>${count}</strong> ${unit}`;
         });
         return `<div style="font-weight:600;margin-bottom:4px;">${header}</div>${lines.join("<br/>")}`;
       },
@@ -164,7 +173,7 @@ export function buildActivityTrendChartOption(
     legend: {
       top: 0,
       right: 0,
-      data: [SERIES_LABELS.newUsers, SERIES_LABELS.dau],
+      data: [SERIES_LABELS.newUsers, SERIES_LABELS.newPosts, SERIES_LABELS.dau],
       textStyle: {
         color: CHART_PALETTE.axisLabel,
       },
@@ -198,6 +207,15 @@ export function buildActivityTrendChartOption(
           borderRadius: [6, 6, 0, 0],
         },
         data: newUsersSeries,
+      },
+      {
+        name: SERIES_LABELS.newPosts,
+        type: "line",
+        smooth: true,
+        symbol: "circle",
+        symbolSize: 7,
+        lineStyle: { width: 2.5 },
+        data: newPostsSeries,
       },
       {
         name: SERIES_LABELS.dau,
@@ -419,6 +437,77 @@ export function buildTopRatedPostsChartOption(
             typeof params.value === "number" ? params.value.toFixed(2) : "0.00",
         },
         data: scores,
+      },
+    ],
+  };
+}
+
+export function buildActiveUsersChartOption(
+  activeUsers: readonly ActiveUserStatResp[],
+): DashboardChartOption {
+  const axisLabels = activeUsers.map(
+    (user, index) => `${index + 1}. ${truncateChartLabel(user.nickname, 14)}`,
+  );
+  const values = activeUsers.map((user) => user.actionCount);
+
+  return {
+    color: [CHART_PALETTE.activeUsersBar],
+    tooltip: {
+      trigger: "axis",
+      axisPointer: {
+        type: "shadow",
+      },
+      formatter: (rawParams) => {
+        const items = Array.isArray(rawParams) ? rawParams : [rawParams];
+        const first = items[0];
+        if (!first) {
+          return "";
+        }
+        const index = typeof first.dataIndex === "number" ? first.dataIndex : -1;
+        const user = activeUsers[index];
+        if (!user) {
+          return "";
+        }
+        const marker = typeof first.marker === "string" ? first.marker : "";
+        const nickname = escapeHtml(user.nickname);
+        const count = user.actionCount.toLocaleString("zh-CN");
+        return `<div style="font-weight:600;margin-bottom:4px;">${nickname}</div>${marker}近 7 日活跃：<strong>${count}</strong> 次`;
+      },
+    },
+    grid: {
+      top: 12,
+      right: 44,
+      bottom: 12,
+      left: 12,
+      containLabel: true,
+    },
+    xAxis: {
+      type: "value",
+      minInterval: 1,
+      axisLabel: { color: CHART_PALETTE.axisLabel },
+      splitLine: { lineStyle: { color: CHART_PALETTE.splitLine, type: "dashed" } },
+    },
+    yAxis: {
+      type: "category",
+      inverse: true,
+      data: axisLabels,
+      axisLine: { lineStyle: { color: CHART_PALETTE.axisLine } },
+      axisLabel: { color: CHART_PALETTE.axisLabel },
+    },
+    series: [
+      {
+        name: "活跃次数",
+        type: "bar",
+        barMaxWidth: 22,
+        itemStyle: {
+          borderRadius: [0, 6, 6, 0],
+        },
+        label: {
+          show: true,
+          position: "right",
+          color: CHART_PALETTE.axisLabel,
+        },
+        data: values,
       },
     ],
   };

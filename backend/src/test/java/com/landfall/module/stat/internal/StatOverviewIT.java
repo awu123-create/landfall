@@ -105,6 +105,8 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.dailyTrends.length()").value(7))
+                .andExpect(jsonPath("$.data.dailyTrends[0].postCount").isNumber())
+                .andExpect(jsonPath("$.data.activeUsers").isArray())
                 .andExpect(jsonPath("$.data.contentTypeDistribution.length()").value(3));
     }
 
@@ -163,6 +165,11 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 historicalUserId,
                 "LOGIN",
                 oneDayAgo.atTime(23, 45).atZone(SHANGHAI).toInstant());
+        // 00:20 +08:00 跨 UTC 零点（UTC 为前一日 16:20），仍须归入 Asia/Shanghai 的 oneDayAgo 当日发帖数
+        insertActivityLog(
+                historicalUserId,
+                "POST_CREATE",
+                oneDayAgo.atTime(0, 20).atZone(SHANGHAI).toInstant());
 
         UUID outsideWindowUserId = registerUser("stat_old_");
         Instant eightDaysAgoNoon = eightDaysAgo.atTime(12, 0).atZone(SHANGHAI).toInstant();
@@ -171,6 +178,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 eightDaysAgoNoon.atOffset(ZoneOffset.UTC),
                 outsideWindowUserId);
         insertActivityLog(outsideWindowUserId, "LOGIN", eightDaysAgoNoon);
+        insertActivityLog(outsideWindowUserId, "POST_CREATE", eightDaysAgoNoon);
 
         OverviewSnapshot afterHistory = fetchOverview(adminToken);
         assertEquals(baseline.totalUsers() + 2, afterHistory.totalUsers());
@@ -189,6 +197,82 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 baselineByDate.get(oneDayAgo).dau() + 1,
                 actualByDate.get(oneDayAgo).dau());
         assertEquals(7, afterHistory.dailyTrends().size());
+
+        // 发帖趋势：仅 POST_CREATE 计入，按 Asia/Shanghai 归日，窗口外（8 天前）记录与其余日期保持不变
+        assertEquals(
+                baselineByDate.get(threeDaysAgo).postCount() + 1,
+                actualByDate.get(threeDaysAgo).postCount());
+        assertEquals(
+                baselineByDate.get(oneDayAgo).postCount() + 1,
+                actualByDate.get(oneDayAgo).postCount());
+        for (LocalDate date : baselineByDate.keySet()) {
+            if (!date.equals(threeDaysAgo) && !date.equals(oneDayAgo)) {
+                assertEquals(
+                        baselineByDate.get(date).postCount(),
+                        actualByDate.get(date).postCount(),
+                        "非目标日期发帖数不应变化: " + date);
+            }
+        }
+    }
+
+    @Test
+    void overview_ranksTopEightActiveUsersExcludesSoftDeletedAndBackfillsNextActiveUser() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+        OverviewSnapshot baseline = fetchOverview(adminToken);
+        LocalDate today = baseline.asOfDate();
+        // 全部 *IT 共享同一临时库，admin 等账号已有登录流水，测试用户行为数统一抬高到现有榜首之上。
+        int boost = (int) baseline.activeUsers().stream()
+                        .mapToLong(ActiveUserPoint::actionCount)
+                        .max()
+                        .orElse(0L)
+                + 5;
+
+        UUID deletedTop = registerUser("stat_rank_del_");
+        insertWindowActivityLogs(deletedTop, boost + 20, today);
+        jdbcTemplate.update("UPDATE sys_user SET deleted_at = now() WHERE id = ?", deletedTop);
+
+        List<UUID> ranked = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID userId = registerUser("stat_rank_" + i + "_");
+            insertWindowActivityLogs(userId, boost + 19 - i, today);
+            ranked.add(userId);
+        }
+        UUID tiedA = registerUser("stat_rank_ta_");
+        UUID tiedB = registerUser("stat_rank_tb_");
+        insertWindowActivityLogs(tiedA, boost + 12, today);
+        insertWindowActivityLogs(tiedB, boost + 12, today);
+        List<UUID> tiedOrder = new ArrayList<>(List.of(tiedA, tiedB));
+        tiedOrder.sort(UUID::compareTo);
+
+        UUID ninth = registerUser("stat_rank_9_");
+        insertWindowActivityLogs(ninth, boost + 10, today);
+        // 8 天前的窗口外流水不参与计数
+        Instant eightDaysAgoNoon =
+                today.minusDays(8).atTime(12, 0).atZone(SHANGHAI).toInstant();
+        for (int i = 0; i < 30; i++) {
+            insertActivityLog(ninth, "LOGIN", eightDaysAgoNoon.plusSeconds(i));
+        }
+
+        OverviewSnapshot actual = fetchOverview(adminToken);
+        List<ActiveUserPoint> expected = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            expected.add(new ActiveUserPoint(ranked.get(i), nicknameOf(ranked.get(i)), boost + 19 - i));
+        }
+        for (UUID tiedId : tiedOrder) {
+            expected.add(new ActiveUserPoint(tiedId, nicknameOf(tiedId), boost + 12));
+        }
+        assertEquals(8, actual.activeUsers().size());
+        assertFalse(actual.activeUsers().stream().anyMatch(item -> item.userId().equals(deletedTop)));
+        assertEquals(expected, actual.activeUsers());
+
+        // 再软删榜首后，第 9 名递补进入 Top 8，列表长度仍为 8
+        jdbcTemplate.update("UPDATE sys_user SET deleted_at = now() WHERE id = ?", ranked.getFirst());
+        OverviewSnapshot afterDelete = fetchOverview(adminToken);
+        assertEquals(8, afterDelete.activeUsers().size());
+        assertFalse(afterDelete.activeUsers().stream()
+                .anyMatch(item -> item.userId().equals(ranked.getFirst())));
+        ActiveUserPoint last = afterDelete.activeUsers().getLast();
+        assertEquals(new ActiveUserPoint(ninth, nicknameOf(ninth), boost + 10), last);
     }
 
     @Test
@@ -293,7 +377,15 @@ class StatOverviewIT extends AbstractIntegrationTest {
             trends.add(new DailyTrendPoint(
                     LocalDate.parse(item.path("date").asText()),
                     item.path("newUsers").asLong(),
-                    item.path("dau").asLong()));
+                    item.path("dau").asLong(),
+                    item.path("postCount").asLong()));
+        }
+        List<ActiveUserPoint> activeUsers = new ArrayList<>();
+        for (JsonNode item : data.path("activeUsers")) {
+            activeUsers.add(new ActiveUserPoint(
+                    UUID.fromString(item.path("userId").asText()),
+                    item.path("nickname").asText(),
+                    item.path("actionCount").asLong()));
         }
         List<TagPoint> topTags = new ArrayList<>();
         for (JsonNode item : data.path("topTags")) {
@@ -327,7 +419,8 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 data.path("totalPosts").asLong(),
                 topTags,
                 contentTypes,
-                topRatedPosts);
+                topRatedPosts,
+                activeUsers);
     }
 
     private UUID insertTag(String name) {
@@ -390,6 +483,18 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 UuidV7Generator.generate(),
                 postId,
                 tagId);
+    }
+
+    private void insertWindowActivityLogs(UUID userId, int count, LocalDate today) {
+        String[] actions = {"POST_CREATE", "LOGIN", "COMMENT_CREATE", "POST_LIKE"};
+        Instant base = today.atTime(12, 0).atZone(SHANGHAI).toInstant();
+        for (int i = 0; i < count; i++) {
+            insertActivityLog(userId, actions[i % actions.length], base.minusSeconds(i * 60L));
+        }
+    }
+
+    private String nicknameOf(UUID userId) {
+        return jdbcTemplate.queryForObject("SELECT nickname FROM sys_user WHERE id = ?", String.class, userId);
     }
 
     private UUID createRoleWithPermissions(String code, List<String> permissionCodes) {
@@ -496,9 +601,12 @@ class StatOverviewIT extends AbstractIntegrationTest {
             long totalPosts,
             List<TagPoint> topTags,
             List<ContentTypePoint> contentTypeDistribution,
-            List<TopRatedPoint> topRatedPosts) {}
+            List<TopRatedPoint> topRatedPosts,
+            List<ActiveUserPoint> activeUsers) {}
 
-    private record DailyTrendPoint(LocalDate date, long newUsers, long dau) {}
+    private record DailyTrendPoint(LocalDate date, long newUsers, long dau, long postCount) {}
+
+    private record ActiveUserPoint(UUID userId, String nickname, long actionCount) {}
 
     private record TagPoint(UUID tagId, String name, long postCount) {}
 
