@@ -146,7 +146,7 @@ class AiModuleIT extends AbstractIntegrationTest {
             return new MockLlmResponse(
                     200,
                     wrapCompletion(
-                            "{\"suggestedTags\":[\"#Travel\",\"QingDao\",\"travel\",\"超长标签超过二十个字符直接忽略不保留\"],\"polishedContent\":\"润色后的青岛海岸漫步记录。\",\"summary\":\"记录青岛栈桥海风与手冲咖啡。\"}"));
+                            "{\"suggestedTags\":[\"#Travel\",\"QingDao\",\"travel\",\"超长标签超过二十个字符直接忽略不保留而且超过上限\"],\"polishedContent\":\"润色后的青岛海岸漫步记录。\",\"summary\":\"记录青岛栈桥海风与手冲咖啡。\"}"));
         });
 
         // 4.1 上游非 2xx -> 503 / 60002，零自动重试
@@ -182,7 +182,7 @@ class AiModuleIT extends AbstractIntegrationTest {
             return new MockLlmResponse(
                     200,
                     wrapCompletion(
-                            "{\"suggestedTags\":[\"#Travel\",\"QingDao\",\"travel\",\"超长标签超过二十个字符直接忽略不保留\"],\"polishedContent\":\"润色后的青岛海岸漫步记录。\",\"summary\":\"记录青岛栈桥海风与手冲咖啡。\"}"));
+                            "{\"suggestedTags\":[\"#Travel\",\"QingDao\",\"travel\",\"超长标签超过二十个字符直接忽略不保留而且超过上限\"],\"polishedContent\":\"润色后的青岛海岸漫步记录。\",\"summary\":\"记录青岛栈桥海风与手冲咖啡。\"}"));
         });
         upstreamHits.set(0);
 
