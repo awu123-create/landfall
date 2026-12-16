@@ -7,6 +7,7 @@ import {
   WaterfallGrid,
   flattenPostPages,
   parseSearchCriteria,
+  useHotTagsQuery,
   useOpenAuthorProfile,
   useSearchQuery,
   type PostCardItem,
@@ -23,10 +24,29 @@ const contentType = ref(parsedCriteria.value.criteria.contentType ?? "");
 const sort = ref(parsedCriteria.value.criteria.sort ?? "LATEST");
 const from = ref(parsedCriteria.value.criteria.from ?? "");
 const to = ref(parsedCriteria.value.criteria.to ?? "");
+const selectedTagIds = ref<string[]>(parsedCriteria.value.criteria.tagIds ?? []);
+
+const hotTagsQuery = useHotTagsQuery(50);
+const hotTags = computed(() => hotTagsQuery.data.value ?? []);
+
+/** 多选：再次点击已选标签即取消；多个标签之间是「同时包含」的 AND 语义。 */
+function toggleTag(tagId: string): void {
+  const next = selectedTagIds.value.includes(tagId)
+    ? selectedTagIds.value.filter((id) => id !== tagId)
+    : [...selectedTagIds.value, tagId];
+  selectedTagIds.value = next;
+  submit();
+}
 
 const hasFilter = computed(() => {
   const criteria = parsedCriteria.value.criteria;
-  return Boolean(criteria.keyword || criteria.contentType || criteria.from || criteria.to);
+  return Boolean(
+    criteria.keyword ||
+    criteria.contentType ||
+    criteria.from ||
+    criteria.to ||
+    criteria.tagIds?.length,
+  );
 });
 const hasDateRangeError = computed(() => parsedCriteria.value.hasDateRangeError);
 const searchQuery = useSearchQuery(
@@ -43,6 +63,7 @@ watch(parsedCriteria, ({ criteria }) => {
   sort.value = criteria.sort ?? "LATEST";
   from.value = criteria.from ?? "";
   to.value = criteria.to ?? "";
+  selectedTagIds.value = criteria.tagIds ?? [];
 });
 
 function submit(): void {
@@ -50,6 +71,7 @@ function submit(): void {
     name: "search",
     query: {
       ...(keyword.value.trim() ? { keyword: keyword.value.trim() } : {}),
+      ...(selectedTagIds.value.length > 0 ? { tagIds: selectedTagIds.value } : {}),
       ...(contentType.value ? { type: contentType.value } : {}),
       ...(from.value ? { from: from.value } : {}),
       ...(to.value ? { to: to.value } : {}),
@@ -142,6 +164,21 @@ function openPost(postId: string): void {
             />
           </label>
         </div>
+
+        <div v-if="hotTags.length > 0" class="flex flex-wrap items-center gap-2 text-sm">
+          <span class="text-muted-foreground">热门标签</span>
+          <button
+            v-for="tag in hotTags"
+            :key="tag.tagId"
+            type="button"
+            :aria-pressed="selectedTagIds.includes(tag.tagId)"
+            class="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted aria-[pressed=true]:border-brand aria-[pressed=true]:bg-brand-soft aria-[pressed=true]:font-medium aria-[pressed=true]:text-brand"
+            @click="toggleTag(tag.tagId)"
+          >
+            #{{ tag.name }}
+            <span class="text-[10px] opacity-70">{{ tag.postCount }}</span>
+          </button>
+        </div>
       </form>
 
       <p
@@ -158,8 +195,8 @@ function openPost(postId: string): void {
         data-testid="search-hint"
         role="status"
       >
-        <p class="text-sm font-medium text-foreground">输入关键词或选择内容形态开始检索</p>
-        <p class="text-xs text-muted-foreground">标签筛选待接入（需要公开标签列表接口）</p>
+        <p class="text-sm font-medium text-foreground">输入关键词、选择标签或内容形态开始检索</p>
+        <p class="text-xs text-muted-foreground">多个标签之间是「同时包含」的筛选关系</p>
       </div>
 
       <WaterfallGrid

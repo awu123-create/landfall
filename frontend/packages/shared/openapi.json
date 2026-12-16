@@ -544,6 +544,36 @@
         ],
         "type": "object"
       },
+      "ApiResponseListPublicTagResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "description": "业务数据载荷",
+            "items": {
+              "$ref": "#/components/schemas/PublicTagResp"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseLoginResp": {
         "properties": {
           "code": {
@@ -2812,6 +2842,29 @@
           "headers",
           "method",
           "url"
+        ],
+        "type": "object"
+      },
+      "PublicTagResp": {
+        "description": "公开热门标签",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "postCount": {
+            "description": "关联的已发布公开作品数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tagId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "postCount",
+          "tagId"
         ],
         "type": "object"
       },
@@ -5902,6 +5955,40 @@
         ]
       }
     },
+    "/api/v1/public/tags": {
+      "get": {
+        "description": "按关联的已发布公开作品数倒序；默认 30 条，最多 50 条",
+        "operationId": "listHotTags",
+        "parameters": [
+          {
+            "description": "返回条数，默认 30，取值收敛到 1~50",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseListPublicTagResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "公开热门标签",
+        "tags": [
+          "public-tag"
+        ]
+      }
+    },
     "/api/v1/public/users/{userId}/followers": {
       "get": {
         "operationId": "followers",
@@ -6163,6 +6250,10 @@
     {
       "description": "作品公开读取",
       "name": "public-post"
+    },
+    {
+      "description": "公开标签读取",
+      "name": "public-tag"
     },
     {
       "description": "社交关注关系与用户主页",

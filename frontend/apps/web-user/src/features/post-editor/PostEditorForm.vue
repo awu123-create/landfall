@@ -3,6 +3,7 @@ import type { CreatePostReq, CreatePostReqVisibility } from "@landfall/shared";
 import { Button, Input, Label, Textarea } from "@landfall/ui";
 import { computed, ref } from "vue";
 import { AiPublishHelper, appendSummaryToContent, mergeAdoptedTags } from "@/features/ai-assist";
+import { useHotTagsQuery } from "@/features/feed";
 import {
   FALLBACK_LIMITS,
   MediaUploader,
@@ -30,6 +31,15 @@ const submitError = ref<string | null>(null);
 const limitsQuery = useUploadLimitsQuery();
 const limits = computed(() => limitsQuery.data.value ?? FALLBACK_LIMITS);
 const mutation = useSavePostMutation();
+
+/** 热门标签快捷点选：与已填标签去重，并受「最多 10 个标签」限制。 */
+const hotTagsQuery = useHotTagsQuery(20);
+const hotTags = computed(() => hotTagsQuery.data.value ?? []);
+
+function adoptHotTag(name: string): void {
+  const merged = mergeAdoptedTags(parsedTags.value, [name]).slice(0, 10);
+  tagInput.value = merged.join(", ");
+}
 const isSubmitting = computed(() => mutation.isPending.value || isUploading.value);
 const submitLabel = computed(() => {
   if (mutation.isPending.value) return props.mode === "edit" ? "保存中…" : "发布中…";
@@ -166,6 +176,19 @@ async function handleSubmit(): Promise<void> {
     <div class="flex flex-col gap-1.5">
       <Label for="post-tags">标签（可选，用逗号分隔）</Label>
       <Input id="post-tags" v-model="tagInput" placeholder="例如：Java, 后端" />
+      <div v-if="hotTags.length > 0" class="flex flex-wrap items-center gap-1.5">
+        <span class="text-xs text-muted-foreground">热门标签</span>
+        <button
+          v-for="tag in hotTags"
+          :key="tag.tagId"
+          type="button"
+          class="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted"
+          :aria-label="`添加标签 ${tag.name}`"
+          @click="adoptHotTag(tag.name)"
+        >
+          +{{ tag.name }}
+        </button>
+      </div>
       <p v-if="fieldErrors.tags" class="text-xs text-destructive">{{ fieldErrors.tags }}</p>
     </div>
 

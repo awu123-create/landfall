@@ -343,4 +343,39 @@ class PostReadIT extends AbstractIntegrationTest {
                 postId.toString(),
                 tagId.toString());
     }
+
+    @Test
+    void hotTagsOnlyCountPublishedPublicPosts() throws Exception {
+        UUID author = createUser("标签作者");
+        UUID publicTag =
+                createTag("公开标签" + UuidV7Generator.generate().toString().substring(0, 6));
+        UUID privateTag =
+                createTag("私密标签" + UuidV7Generator.generate().toString().substring(0, 6));
+
+        UUID publicPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
+        UUID privatePost = createPost(author, PostVisibility.PRIVATE, "PUBLISHED");
+        attachTag(publicPost, publicTag);
+        attachTag(privatePost, privateTag);
+
+        // 游客访问即可拿到列表，且只包含公开作品用过的标签
+        mockMvc.perform(get("/api/v1/public/tags").param("limit", "50"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[?(@.tagId == '" + publicTag + "')]").exists())
+                .andExpect(
+                        jsonPath("$.data[?(@.tagId == '" + privateTag + "')]").doesNotExist());
+    }
+
+    @Test
+    void hotTagsClampLimitIntoRange() throws Exception {
+        // 超出上限按 50 条返回，不报错
+        mockMvc.perform(get("/api/v1/public/tags").param("limit", "999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        // 非正数收敛到 1
+        mockMvc.perform(get("/api/v1/public/tags").param("limit", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+    }
 }
