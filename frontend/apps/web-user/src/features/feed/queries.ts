@@ -32,6 +32,7 @@ export const feedKeys = {
   details: () => [...feedKeys.all, "detail"] as const,
   detail: (postId: string) => [...feedKeys.details(), postId] as const,
   mine: () => [...feedKeys.all, "mine"] as const,
+  searches: () => [...feedKeys.all, "search"] as const,
   search: (criteria: PostSearchCriteria) => [...feedKeys.all, "search", criteria] as const,
 };
 

@@ -11,6 +11,7 @@ import {
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { authKeys } from "@/features/auth";
 import { feedKeys } from "@/features/feed";
+import { interactionKeys } from "@/features/interaction";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 
 export type FollowListMode = "followers" | "following";
@@ -75,6 +76,9 @@ export function useSetFollowMutation(userId: MaybeRefOrGetter<string>) {
       // 详情页/关注流的关注按钮同样依赖服务端 viewerState，一次失效即可同步。
       void queryClient.invalidateQueries({ queryKey: feedKeys.details() });
       void queryClient.invalidateQueries({ queryKey: feedKeys.lists() });
+      // 关注关系变化会影响检索结果和「我的收藏」里 FRIENDS 作品的可访问性。
+      void queryClient.invalidateQueries({ queryKey: feedKeys.searches() });
+      void queryClient.invalidateQueries({ queryKey: interactionKeys.collectionsAll() });
     },
   });
 }
