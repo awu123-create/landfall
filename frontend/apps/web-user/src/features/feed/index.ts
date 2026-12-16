@@ -7,6 +7,7 @@ export {
   useAuthorPostsQuery,
   useDiscoverQuery,
   useFollowingFeedQuery,
+  useHotTagsQuery,
   useMyPostsQuery,
   usePostDetailQuery,
   useSearchQuery,

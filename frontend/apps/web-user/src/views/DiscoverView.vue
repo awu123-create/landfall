@@ -24,8 +24,8 @@ const openAuthorProfile = useOpenAuthorProfile();
 
 /** 排序档位来自 URL，刷新与分享链接都能还原。 */
 const sort = computed<PostSortKey>(() => {
-  const raw = String(route.query.sort ?? "LATEST");
-  return SORT_OPTIONS.some((option) => option.key === raw) ? (raw as PostSortKey) : "LATEST";
+  const raw = String(route.query.sort ?? "RECOMMEND");
+  return SORT_OPTIONS.some((option) => option.key === raw) ? (raw as PostSortKey) : "RECOMMEND";
 });
 
 const feedQuery = useDiscoverQuery(sort);
@@ -41,7 +41,7 @@ function loadMore(): void {
 
 function changeSort(key: PostSortKey): void {
   if (key === sort.value) return;
-  void router.replace({ name: "discover", query: key === "LATEST" ? {} : { sort: key } });
+  void router.replace({ name: "discover", query: key === "RECOMMEND" ? {} : { sort: key } });
 }
 
 function openPost(postId: string): void {

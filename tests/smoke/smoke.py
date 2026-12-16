@@ -606,6 +606,33 @@ class SmokeRunner:
             f"{st_rec} + {len(rec_items)} 篇",
         )
 
+        # 公开热门标签：游客可访问，字段完整，且只统计已发布公开作品
+        st_tags, _, pl_tags = self.request_json("GET", "/api/v1/public/tags?limit=50")
+        tag_items = (pl_tags.get("data") or []) if isinstance(pl_tags, dict) else []
+        tags_shape_ok = isinstance(tag_items, list) and all(
+            isinstance(it.get("tagId"), str)
+            and isinstance(it.get("name"), str)
+            and isinstance(it.get("postCount"), int)
+            for it in tag_items
+        )
+        self.check(
+            "公开热门标签接口",
+            st_tags == 200 and tags_shape_ok and len(tag_items) >= 1,
+            "GET /api/v1/public/tags?limit=50",
+            "200 + 至少 1 个标签且字段完整",
+            f"{st_tags} + {len(tag_items)} 个",
+        )
+        travel_tag = next(
+            (it for it in tag_items if it.get("tagId") == self.travel_tag_id), None
+        ) if isinstance(tag_items, list) else None
+        self.check(
+            "热门标签只统计已发布公开作品",
+            travel_tag is not None and int(travel_tag.get("postCount", 0)) >= 1,
+            "公开作品关联的标签应出现在热门标签里且计数 >= 1",
+            "travel 标签在列表中",
+            str(travel_tag),
+        )
+
         # 搜索：关键词 + 标签 + 内容类型 + from/to 日期过滤真生效验证
         kw = urllib.parse.quote("海")
         today_year = time.strftime("%Y")

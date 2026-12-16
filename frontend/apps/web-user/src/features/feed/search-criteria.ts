@@ -37,6 +37,23 @@ function parseSort(raw: string): PostSearchCriteria["sort"] {
   return raw === "HOT" || raw === "TOP_RATED" ? raw : "LATEST";
 }
 
+/** UUID 形如 8-4-4-4-12 的十六进制串；URL 里出现的非法值直接丢弃，不进入请求。 */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 解析 URL 中的 `tagIds`：既支持重复参数（`?tagIds=a&tagIds=b`），也支持逗号分隔
+ * （`?tagIds=a,b`）。去重、小写归一后只保留合法 UUID。
+ */
+function parseTagIds(value: LocationQuery[keyof LocationQuery]): string[] | undefined {
+  const rawValues = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  const ids = rawValues
+    .flatMap((item) => String(item).split(","))
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => UUID_PATTERN.test(item));
+  const unique = [...new Set(ids)];
+  return unique.length > 0 ? unique : undefined;
+}
+
 /** URL 是外部输入：在这里一次完成裁剪、白名单校验与日期归一化。 */
 export function parseSearchCriteria(query: LocationQuery): ParsedSearchCriteria {
   const keyword = queryValue(query.keyword).trim();
@@ -48,6 +65,7 @@ export function parseSearchCriteria(query: LocationQuery): ParsedSearchCriteria 
   return {
     criteria: {
       keyword: keyword || undefined,
+      tagIds: parseTagIds(query.tagIds),
       contentType: parseContentType(queryValue(query.type)),
       from,
       to,

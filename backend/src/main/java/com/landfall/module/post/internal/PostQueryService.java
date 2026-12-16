@@ -82,6 +82,22 @@ public class PostQueryService {
 
     private static final String COUNT_SQL_TEMPLATE = "SELECT count(*) FROM posts p WHERE %s";
 
+    /**
+     * 公开热门标签聚合：只统计 {@code PUBLISHED + PUBLIC} 作品上的标签引用，
+     * 私密、仅好友可见、已下架与已删除作品一概不计，避免借标签暴露非公开内容。
+     */
+    private static final String HOT_TAGS_SQL =
+            """
+            SELECT t.id, t.name, count(*) AS post_count
+              FROM post_tags pt
+              JOIN tags t ON t.id = pt.tag_id
+              JOIN posts p ON p.id = pt.post_id
+             WHERE p.status = 'PUBLISHED' AND p.visibility = 'PUBLIC'
+             GROUP BY t.id, t.name
+             ORDER BY post_count DESC, t.name ASC
+             LIMIT ?
+            """;
+
     private static final String MINE_WHERE = "p.author_id = ?::uuid AND p.status <> 'DELETED'";
 
     private static final String MINE_COUNT_SQL = "SELECT count(*) FROM posts p WHERE " + MINE_WHERE;
@@ -301,6 +317,16 @@ public class PostQueryService {
      * 统一分页入口：{@code TOP_RATED} 在此统一降级——当前筛选下评分人数 {@code >= 3} 的作品数为 0 时
      * 自动去掉门槛限制，保证发现流、关注流与检索三条链路行为一致，不返回空列表。
      */
+    /** 公开热门标签：按关联的已发布公开作品数倒序，同数按标签名升序。 */
+    @Transactional(readOnly = true)
+    public List<PublicTagResp> listHotTags(int limit) {
+        return jdbcTemplate.query(
+                HOT_TAGS_SQL,
+                (rs, rowNum) -> new PublicTagResp(
+                        rs.getObject("id", UUID.class), rs.getString("name"), rs.getLong("post_count")),
+                limit);
+    }
+
     private PageResult<PostSummaryResp> queryPage(
             UUID viewerId, String where, List<Object> whereArgs, PageQuery pageQuery, PostSort sort) {
         if (sort == PostSort.TOP_RATED) {

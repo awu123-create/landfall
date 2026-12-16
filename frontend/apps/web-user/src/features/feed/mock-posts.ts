@@ -32,6 +32,14 @@ const NICKNAMES = ["阿屿", "Momo", "南山", "小满", "林间", "Juno", "一�
 
 const TAGS = ["旅行", "日常", "摄影", "美食", "手工", "阅读", "露营", "胶片"];
 
+/**
+ * 演示用的标签 ID：保持 UUID 形态，这样从 URL 的 `tagIds` 解析时不会被
+ * {@link parseSearchCriteria} 的合法性校验丢弃，点标签能真正触发筛选。
+ */
+export function mockTagId(index: number): string {
+  return `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+}
+
 const EXCERPTS = [
   "它翻身的时候我以为它要醒了，结果只是换了个姿势继续睡。",
   "最近在练习一件事：把一天里最难的那件事挪到早上第一个做。",
@@ -85,7 +93,7 @@ function buildCard(index: number): PostCardItem {
       nickname: pick(NICKNAMES, index, "匿名用户"),
       avatarUrl: null,
     },
-    tags: [{ tagId: `tag-${index % TAGS.length}`, name: pick(TAGS, index, "日常") }],
+    tags: [{ tagId: mockTagId(index % TAGS.length), name: pick(TAGS, index, "日常") }],
     stats: {
       likeCount: 380 + index * 264,
       collectCount: 12 + index,
@@ -204,6 +212,31 @@ const MY_STATUS = [
   "TAKEDOWN",
   "PUBLISHED",
 ] as const;
+
+/**
+ * 演示用的公开热门标签：从演示作品里聚合出现次数，保证与搜索的 tagIds 过滤口径一致。
+ */
+export async function fetchHotTags(
+  limit: number,
+): Promise<{ tagId: string; name: string; postCount: number }[]> {
+  const posts = Array.from({ length: 10 }, (_, index) => buildCard(index));
+  const counts = new Map<string, { tagId: string; name: string; postCount: number }>();
+
+  posts.forEach((post) => {
+    post.tags?.forEach((tag) => {
+      const existing = counts.get(tag.tagId);
+      if (existing) {
+        existing.postCount += 1;
+      } else {
+        counts.set(tag.tagId, { tagId: tag.tagId, name: tag.name, postCount: 1 });
+      }
+    });
+  });
+
+  return [...counts.values()]
+    .sort((a, b) => b.postCount - a.postCount || a.name.localeCompare(b.name, "zh-Hans-CN"))
+    .slice(0, limit);
+}
 
 /** 「我的作品」的临时数据：包含私密、仅好友与被下架的作品，用来验证状态展示。 */
 export async function fetchMyPosts(): Promise<MyPostItem[]> {

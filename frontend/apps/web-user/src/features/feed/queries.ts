@@ -3,6 +3,7 @@ import {
   isApiError,
   listFeed,
   listFollowingFeed,
+  listHotTags,
   listMine,
   search,
 } from "@landfall/shared";
@@ -10,7 +11,13 @@ import { useInfiniteQuery, useQuery } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { useAuthSessionStore } from "@/stores/auth-session";
 import { toCardItems, toDetailItem, toMyPostItems } from "./api-adapters";
-import { fetchDiscoverFeed, fetchMyPosts, fetchPostDetail, fetchSearch } from "./mock-posts";
+import {
+  fetchDiscoverFeed,
+  fetchHotTags,
+  fetchMyPosts,
+  fetchPostDetail,
+  fetchSearch,
+} from "./mock-posts";
 import { isMockFeedEnabled } from "./mock-switch";
 import type { PostCardItem, PostDetailItem, PostSortKey } from "./models";
 import type { PostSearchCriteria } from "./search-criteria";
@@ -161,6 +168,21 @@ export function useAuthorPostsQuery(authorId: MaybeRefOrGetter<string>) {
     },
     getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length + 1 : undefined),
     enabled: computed(() => Boolean(toValue(authorId))),
+  });
+}
+
+/** 公开热门标签：搜索页筛选与发布页快捷点选用。 */
+export function useHotTagsQuery(limit = 30) {
+  return useQuery<{ tagId: string; name: string; postCount: number }[]>({
+    queryKey: [...feedKeys.all, "hot-tags", limit] as const,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      if (isMockFeedEnabled()) {
+        return fetchHotTags(limit);
+      }
+      const tags = await listHotTags({ limit });
+      return tags.map((tag) => ({ tagId: tag.tagId, name: tag.name, postCount: tag.postCount }));
+    },
   });
 }
 
