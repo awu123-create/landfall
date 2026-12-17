@@ -30,6 +30,7 @@ function createComment(overrides: Partial<CommentAdminSummary> = {}): CommentAdm
     createdAt: "2026-12-08T06:00:00Z",
     nickname: "潮汐记录员",
     postId: "019ac0d6-d400-7000-8000-000000000101",
+    reportCount: 0,
     status: "NORMAL",
     userId: "019ac0d6-d400-7000-8000-000000000201",
     ...overrides,

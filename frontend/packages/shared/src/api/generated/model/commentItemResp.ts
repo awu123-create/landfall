@@ -11,6 +11,10 @@ export interface CommentItemResp {
   commentId: string;
   content: string;
   createdAt: string;
+  /** 评论点赞数 */
+  likeCount: number;
+  /** 当前访问者是否已点赞该评论；游客恒为 false */
+  liked: boolean;
   nickname: string;
   postId: string;
   replies?: CommentItemResp[];

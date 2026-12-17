@@ -373,6 +373,33 @@
         ],
         "type": "object"
       },
+      "ApiResponseCommentLikeStateResp": {
+        "properties": {
+          "code": {
+            "description": "业务状态码，0 表示成功",
+            "format": "int32",
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CommentLikeStateResp",
+            "description": "业务数据载荷"
+          },
+          "message": {
+            "description": "人类可读提示信息",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "全链路追踪 ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "traceId"
+        ],
+        "type": "object"
+      },
       "ApiResponseCreateMediaUploadResp": {
         "properties": {
           "code": {
@@ -1348,12 +1375,21 @@
             "format": "date-time",
             "type": "string"
           },
+          "latestReportReason": {
+            "description": "最近一条举报原因；未被举报时为 null",
+            "type": "string"
+          },
           "nickname": {
             "type": "string"
           },
           "postId": {
             "format": "uuid",
             "type": "string"
+          },
+          "reportCount": {
+            "description": "被举报次数；0 表示未被举报",
+            "format": "int32",
+            "type": "integer"
           },
           "rootId": {
             "format": "uuid",
@@ -1373,6 +1409,7 @@
           "createdAt",
           "nickname",
           "postId",
+          "reportCount",
           "status",
           "userId"
         ],
@@ -1393,6 +1430,15 @@
           "createdAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "likeCount": {
+            "description": "评论点赞数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "liked": {
+            "description": "当前访问者是否已点赞该评论；游客恒为 false",
+            "type": "boolean"
           },
           "nickname": {
             "type": "string"
@@ -1427,9 +1473,29 @@
           "commentId",
           "content",
           "createdAt",
+          "likeCount",
+          "liked",
           "nickname",
           "postId",
           "userId"
+        ],
+        "type": "object"
+      },
+      "CommentLikeStateResp": {
+        "properties": {
+          "likeCount": {
+            "description": "评论点赞总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "liked": {
+            "description": "当前访问者是否已点赞该评论",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "likeCount",
+          "liked"
         ],
         "type": "object"
       },
@@ -2949,6 +3015,20 @@
         ],
         "type": "object"
       },
+      "ReportCommentReq": {
+        "properties": {
+          "reason": {
+            "description": "举报原因，最长 200 字",
+            "maxLength": 200,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "ResetPasswordResp": {
         "properties": {
           "temporaryPassword": {
@@ -3510,6 +3590,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "只看被举报过的评论，并按举报次数倒序",
+            "in": "query",
+            "name": "reportedOnly",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -4926,6 +5015,125 @@
         ]
       }
     },
+    "/api/v1/comments/{commentId}/likes": {
+      "delete": {
+        "operationId": "unlikeComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseCommentLikeStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "取消点赞评论（幂等，未点赞时同样返回成功）",
+        "tags": [
+          "interaction"
+        ]
+      },
+      "post": {
+        "operationId": "likeComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseCommentLikeStateResp"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "点赞评论（幂等，重复点赞不重复计数）",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
+    "/api/v1/comments/{commentId}/reports": {
+      "post": {
+        "operationId": "reportComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportCommentReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "举报评论（同一用户对同一评论只记一次，不能举报自己的评论）",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
     "/api/v1/me/collections": {
       "get": {
         "operationId": "myCollections",
@@ -5856,6 +6064,14 @@
           },
           {
             "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": false,
             "schema": {
@@ -5885,7 +6101,7 @@
             "description": "OK"
           }
         },
-        "summary": "评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复",
+        "summary": "评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复；sort 支持 LATEST / HOT",
         "tags": [
           "interaction"
         ]

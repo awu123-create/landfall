@@ -44,10 +44,11 @@ class AdminCommentController {
                     @RequestParam(required = false)
                     String status,
             @Parameter(description = "按评论正文关键词模糊搜索") @RequestParam(required = false) String keyword,
+            @Parameter(description = "只看被举报过的评论，并按举报次数倒序") @RequestParam(required = false) Boolean reportedOnly,
             @Parameter(description = "页码，从 1 起算") @RequestParam(required = false) Integer page,
             @Parameter(description = "每页条数") @RequestParam(required = false) Integer pageSize) {
-        return ApiResponse.ok(
-                commentModerationService.page(new CommentAdminQuery(postId, status, keyword, page, pageSize)));
+        return ApiResponse.ok(commentModerationService.page(
+                new CommentAdminQuery(postId, status, keyword, reportedOnly, page, pageSize)));
     }
 
     @Operation(summary = "下架评论（用户自删的评论不可下架）")

@@ -21,6 +21,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -59,16 +60,19 @@ class PostCommentService {
             """;
 
     private static final String SELECT_COMMENT_COLUMNS =
-            "SELECT c.id, c.post_id, c.user_id, c.root_id, c.parent_id, c.reply_to_user_id, c.content, c.status, c.created_at";
+            "SELECT c.id, c.post_id, c.user_id, c.root_id, c.parent_id, c.reply_to_user_id, c.content, c.status, c.created_at, c.like_count";
 
     private static final String COUNT_VISIBLE_ROOTS_SQL =
             "SELECT COUNT(*) FROM comments c WHERE c.post_id = ?::uuid AND c.root_id IS NULL AND "
                     + VIEWER_VISIBLE_PREDICATE;
 
-    private static final String SELECT_VISIBLE_ROOTS_SQL = SELECT_COMMENT_COLUMNS
+    private static final String SELECT_VISIBLE_ROOTS_PREFIX = SELECT_COMMENT_COLUMNS
             + " FROM comments c WHERE c.post_id = ?::uuid AND c.root_id IS NULL AND "
-            + VIEWER_VISIBLE_PREDICATE
-            + " ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?";
+            + VIEWER_VISIBLE_PREDICATE;
+
+    private static final String ROOTS_ORDER_LATEST = " ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?";
+    private static final String ROOTS_ORDER_HOT =
+            " ORDER BY c.like_count DESC, c.created_at DESC, c.id DESC LIMIT ? OFFSET ?";
 
     /**
      * 单条窗口函数 SQL 同时取每楼可见回复总数与前 2 条预览明细，合并原「回复计数 + 逐楼预览」两条查询。
@@ -77,7 +81,7 @@ class PostCommentService {
             ("""
             WITH filtered AS (
                 SELECT c.id, c.post_id, c.user_id, c.root_id, c.parent_id, c.reply_to_user_id,
-                       c.content, c.status, c.created_at,
+                       c.content, c.status, c.created_at, c.like_count,
                        COUNT(*) OVER (PARTITION BY c.root_id) AS total_replies,
                        ROW_NUMBER() OVER (PARTITION BY c.root_id ORDER BY c.created_at ASC, c.id ASC) AS rn
                 FROM comments c
@@ -85,7 +89,7 @@ class PostCommentService {
                   AND c.root_id = ANY(?::uuid[])
                   AND %s
             )
-            SELECT id, post_id, user_id, root_id, parent_id, reply_to_user_id, content, status, created_at, total_replies
+            SELECT id, post_id, user_id, root_id, parent_id, reply_to_user_id, content, status, created_at, like_count, total_replies
             FROM filtered
             WHERE rn <= ?
             ORDER BY created_at ASC, id ASC
@@ -176,20 +180,33 @@ class PostCommentService {
             // 回读拿数据库时间戳并在事务内批量组装评论者与被回复人昵称头像。
             CommentEntity inserted = commentMapper.selectById(entity.getId());
             Map<UUID, UserSummary> users = batchUsers(List.of(inserted), List.of());
-            return toItem(inserted, users, null, List.of());
+            return toItem(inserted, users, null, List.of(), Set.of());
         });
     }
 
     /** 游客可读：一级评论分页（带前 2 条回复预览与每楼回复总数），或按 rootId 展开该一级评论的回复。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    PageResult<CommentItemResp> list(UUID viewerId, UUID postId, UUID rootId, Integer page, Integer pageSize) {
+    PageResult<CommentItemResp> list(
+            UUID viewerId, UUID postId, UUID rootId, String sort, Integer page, Integer pageSize) {
         // 私密/非互关/下架/已删作品统一 30001，评论列表不泄漏任何作品存在性。
         postInteractionSupport.requireViewableCounts(viewerId, postId);
+        String normalizedSort = normalizeSort(sort);
         PageQuery query = paginationProperties.resolve(page, pageSize);
         if (rootId == null) {
-            return listRoots(viewerId, postId, query);
+            return listRoots(viewerId, postId, query, normalizedSort);
         }
         return listReplies(viewerId, postId, rootId, query);
+    }
+
+    private static String normalizeSort(String sort) {
+        if (sort == null || sort.isBlank()) {
+            return "LATEST";
+        }
+        String normalized = sort.strip().toUpperCase(java.util.Locale.ROOT);
+        return switch (normalized) {
+            case "LATEST", "HOT" -> normalized;
+            default -> throw new BusinessException(ErrorCode.BAD_REQUEST, "sort 仅支持 LATEST / HOT");
+        };
     }
 
     /** 前台仅评论作者本人自删：置 {@code DELETED} 终态并同事务重算公开评论数。 */
@@ -235,15 +252,16 @@ class PostCommentService {
         return true;
     }
 
-    private PageResult<CommentItemResp> listRoots(UUID viewerId, UUID postId, PageQuery query) {
+    private PageResult<CommentItemResp> listRoots(UUID viewerId, UUID postId, PageQuery query, String sort) {
         Long counted = jdbcTemplate.queryForObject(
                 COUNT_VISIBLE_ROOTS_SQL, Long.class, postId.toString(), toViewer(viewerId), toViewer(viewerId));
         long total = counted == null ? 0L : counted;
         if (total == 0) {
             return PageResult.of(List.of(), query, 0);
         }
+        String orderSql = "HOT".equals(sort) ? ROOTS_ORDER_HOT : ROOTS_ORDER_LATEST;
         List<CommentEntity> roots = jdbcTemplate.query(
-                SELECT_VISIBLE_ROOTS_SQL,
+                SELECT_VISIBLE_ROOTS_PREFIX + orderSql,
                 (rs, rowNum) -> mapComment(rs),
                 postId.toString(),
                 toViewer(viewerId),
@@ -261,19 +279,53 @@ class PostCommentService {
             replyCounts.putIfAbsent(preview.rootId(), preview.totalReplies());
         }
         Map<UUID, UserSummary> users = batchUsers(roots, previews);
+        Set<UUID> likedIds = likedCommentIds(viewerId, collectCommentIds(roots, previews));
         for (ReplyPreviewRow preview : previews) {
             previewByRoot
                     .computeIfAbsent(preview.rootId(), key -> new ArrayList<>())
-                    .add(toItem(preview.toEntity(), users, null, List.of()));
+                    .add(toItem(preview.toEntity(), users, null, List.of(), likedIds));
         }
         List<CommentItemResp> items = roots.stream()
                 .map(root -> toItem(
                         root,
                         users,
                         replyCounts.getOrDefault(root.getId(), 0L),
-                        previewByRoot.getOrDefault(root.getId(), List.of())))
+                        previewByRoot.getOrDefault(root.getId(), List.of()),
+                        likedIds))
                 .toList();
         return PageResult.of(items, query, total);
+    }
+
+    /** 当前页涉及的全部评论 ID（根评论 + 预览回复），供一次 IN 查询批量判定「我是否已赞」。 */
+    private static List<UUID> collectCommentIds(List<CommentEntity> roots, List<ReplyPreviewRow> previews) {
+        List<UUID> ids = new ArrayList<>(roots.size() + previews.size());
+        for (CommentEntity root : roots) {
+            ids.add(root.getId());
+        }
+        for (ReplyPreviewRow preview : previews) {
+            ids.add(preview.id());
+        }
+        return ids;
+    }
+
+    /** 当前访问者对这批评论的点赞集合：一条 IN 查询批量取，避免逐条查库；游客直接空集。 */
+    private Set<UUID> likedCommentIds(UUID viewerId, Collection<UUID> commentIds) {
+        if (viewerId == null || commentIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<UUID> liked = new java.util.LinkedHashSet<>();
+        jdbcTemplate.query(
+                con -> {
+                    PreparedStatement ps = con.prepareStatement(
+                            "SELECT comment_id FROM comment_likes WHERE user_id = ?::uuid AND comment_id = ANY(?::uuid[])");
+                    ps.setString(1, viewerId.toString());
+                    ps.setArray(2, con.createArrayOf("uuid", commentIds.toArray()));
+                    return ps;
+                },
+                rs -> {
+                    liked.add(rs.getObject("comment_id", UUID.class));
+                });
+        return liked;
     }
 
     private PageResult<CommentItemResp> listReplies(UUID viewerId, UUID postId, UUID rootId, PageQuery query) {
@@ -306,8 +358,10 @@ class PostCommentService {
                 query.pageSize(),
                 query.offset());
         Map<UUID, UserSummary> users = batchUsers(replies, List.of());
+        Set<UUID> likedIds = likedCommentIds(
+                viewerId, replies.stream().map(CommentEntity::getId).toList());
         List<CommentItemResp> items = replies.stream()
-                .map(reply -> toItem(reply, users, null, List.of()))
+                .map(reply -> toItem(reply, users, null, List.of(), likedIds))
                 .toList();
         return PageResult.of(items, query, total);
     }
@@ -333,6 +387,7 @@ class PostCommentService {
                         rs.getObject("reply_to_user_id", UUID.class),
                         rs.getString("content"),
                         rs.getString("status"),
+                        rs.getLong("like_count"),
                         rs.getObject("created_at", OffsetDateTime.class),
                         rs.getLong("total_replies")));
     }
@@ -372,7 +427,11 @@ class PostCommentService {
     }
 
     private CommentItemResp toItem(
-            CommentEntity comment, Map<UUID, UserSummary> users, Long replyCount, List<CommentItemResp> replies) {
+            CommentEntity comment,
+            Map<UUID, UserSummary> users,
+            Long replyCount,
+            List<CommentItemResp> replies,
+            Set<UUID> likedIds) {
         UserSummary author = users.get(comment.getUserId());
         String nickname = author == null ? DELETED_USER_NICKNAME : author.nickname();
         String avatarUrl = author == null ? null : author.avatarUrl();
@@ -392,6 +451,8 @@ class PostCommentService {
                 comment.getRootId(),
                 replyToNickname,
                 replyCount,
+                comment.getLikeCount(),
+                likedIds.contains(comment.getId()),
                 replies);
     }
 
@@ -405,6 +466,7 @@ class PostCommentService {
         entity.replyToUserId = rs.getObject("reply_to_user_id", UUID.class);
         entity.content = rs.getString("content");
         entity.status = rs.getString("status");
+        entity.likeCount = rs.getLong("like_count");
         OffsetDateTime createdAt = rs.getObject("created_at", OffsetDateTime.class);
         entity.createdAt = createdAt == null ? null : createdAt.toInstant();
         return entity;
@@ -424,6 +486,7 @@ class PostCommentService {
             UUID replyToUserId,
             String content,
             String status,
+            long likeCount,
             OffsetDateTime createdAt,
             long totalReplies) {
 
@@ -437,6 +500,7 @@ class PostCommentService {
             entity.replyToUserId = replyToUserId;
             entity.content = content;
             entity.status = status;
+            entity.likeCount = likeCount;
             entity.createdAt = createdAt == null ? null : createdAt.toInstant();
             return entity;
         }

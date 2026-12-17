@@ -29,14 +29,15 @@ class PublicCommentController {
         this.authContext = authContext;
     }
 
-    @Operation(summary = "评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复")
+    @Operation(summary = "评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复；sort 支持 LATEST / HOT")
     @GetMapping("/{postId}/comments")
     ApiResponse<PageResult<CommentItemResp>> listComments(
             @PathVariable UUID postId,
             @RequestParam(required = false) UUID rootId,
+            @RequestParam(required = false) String sort,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer pageSize) {
-        return ApiResponse.ok(
-                postCommentService.list(authContext.currentUserId().orElse(null), postId, rootId, page, pageSize));
+        return ApiResponse.ok(postCommentService.list(
+                authContext.currentUserId().orElse(null), postId, rootId, sort, page, pageSize));
     }
 }

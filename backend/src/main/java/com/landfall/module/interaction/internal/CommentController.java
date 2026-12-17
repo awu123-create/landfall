@@ -21,10 +21,15 @@ import org.springframework.web.bind.annotation.RestController;
 class CommentController {
 
     private final PostCommentService postCommentService;
+    private final CommentEngagementService commentEngagementService;
     private final AuthContext authContext;
 
-    CommentController(PostCommentService postCommentService, AuthContext authContext) {
+    CommentController(
+            PostCommentService postCommentService,
+            CommentEngagementService commentEngagementService,
+            AuthContext authContext) {
         this.postCommentService = postCommentService;
+        this.commentEngagementService = commentEngagementService;
         this.authContext = authContext;
     }
 
@@ -40,6 +45,28 @@ class CommentController {
     @DeleteMapping("/comments/{commentId}")
     ApiResponse<Void> deleteComment(@PathVariable UUID commentId) {
         postCommentService.delete(authContext.requireUserId(), commentId);
+        return ApiResponse.ok();
+    }
+
+    @Operation(summary = "点赞评论（幂等，重复点赞不重复计数）")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
+    @PostMapping("/comments/{commentId}/likes")
+    ApiResponse<CommentLikeStateResp> likeComment(@PathVariable UUID commentId) {
+        return ApiResponse.ok(commentEngagementService.like(authContext.requireUserId(), commentId));
+    }
+
+    @Operation(summary = "取消点赞评论（幂等，未点赞时同样返回成功）")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
+    @DeleteMapping("/comments/{commentId}/likes")
+    ApiResponse<CommentLikeStateResp> unlikeComment(@PathVariable UUID commentId) {
+        return ApiResponse.ok(commentEngagementService.unlike(authContext.requireUserId(), commentId));
+    }
+
+    @Operation(summary = "举报评论（同一用户对同一评论只记一次，不能举报自己的评论）")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
+    @PostMapping("/comments/{commentId}/reports")
+    ApiResponse<Void> reportComment(@PathVariable UUID commentId, @Valid @RequestBody ReportCommentReq req) {
+        commentEngagementService.report(authContext.requireUserId(), commentId, req.reason());
         return ApiResponse.ok();
     }
 }

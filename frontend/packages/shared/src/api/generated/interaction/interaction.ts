@@ -9,6 +9,7 @@ import type {
   BatchInteractionStateResp,
   BatchStatesParams,
   CommentItemResp,
+  CommentLikeStateResp,
   CreateCommentReq,
   ListCommentsParams,
   MyCollectionsParams,
@@ -17,6 +18,7 @@ import type {
   PostInteractionStateResp,
   PostRatingStateResp,
   RatePostReq,
+  ReportCommentReq,
 } from "../model";
 
 import { customInstance } from "../../../http/mutator.ts";
@@ -31,6 +33,48 @@ export const deleteComment = (
   options?: SecondParameter<typeof customInstance<void>>,
 ) => {
   return customInstance<void>({ url: `/api/v1/comments/${commentId}`, method: "DELETE" }, options);
+};
+/**
+ * @summary 取消点赞评论（幂等，未点赞时同样返回成功）
+ */
+export const unlikeComment = (
+  commentId: string,
+  options?: SecondParameter<typeof customInstance<CommentLikeStateResp>>,
+) => {
+  return customInstance<CommentLikeStateResp>(
+    { url: `/api/v1/comments/${commentId}/likes`, method: "DELETE" },
+    options,
+  );
+};
+/**
+ * @summary 点赞评论（幂等，重复点赞不重复计数）
+ */
+export const likeComment = (
+  commentId: string,
+  options?: SecondParameter<typeof customInstance<CommentLikeStateResp>>,
+) => {
+  return customInstance<CommentLikeStateResp>(
+    { url: `/api/v1/comments/${commentId}/likes`, method: "POST" },
+    options,
+  );
+};
+/**
+ * @summary 举报评论（同一用户对同一评论只记一次，不能举报自己的评论）
+ */
+export const reportComment = (
+  commentId: string,
+  reportCommentReq: ReportCommentReq,
+  options?: SecondParameter<typeof customInstance<void>>,
+) => {
+  return customInstance<void>(
+    {
+      url: `/api/v1/comments/${commentId}/reports`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: reportCommentReq,
+    },
+    options,
+  );
 };
 /**
  * @summary 我的收藏作品分页（仅本人，按收藏时间倒序）
@@ -141,7 +185,7 @@ export const batchStates = (
   );
 };
 /**
- * @summary 评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复
+ * @summary 评论分页：不传 rootId 取一级评论（带回复预览），传 rootId 展开该评论的回复；sort 支持 LATEST / HOT
  */
 export const listComments = (
   postId: string,
@@ -183,6 +227,9 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 export type DeleteCommentResult = NonNullable<Awaited<ReturnType<typeof deleteComment>>>;
+export type UnlikeCommentResult = NonNullable<Awaited<ReturnType<typeof unlikeComment>>>;
+export type LikeCommentResult = NonNullable<Awaited<ReturnType<typeof likeComment>>>;
+export type ReportCommentResult = NonNullable<Awaited<ReturnType<typeof reportComment>>>;
 export type MyCollectionsResult = NonNullable<Awaited<ReturnType<typeof myCollections>>>;
 export type UncollectResult = NonNullable<Awaited<ReturnType<typeof uncollect>>>;
 export type CollectResult = NonNullable<Awaited<ReturnType<typeof collect>>>;

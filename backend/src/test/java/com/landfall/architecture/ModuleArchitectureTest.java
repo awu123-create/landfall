@@ -62,7 +62,9 @@ class ModuleArchitectureTest {
             Map.entry("post_likes", "interaction"),
             Map.entry("post_collects", "interaction"),
             Map.entry("post_ratings", "interaction"),
-            Map.entry("comments", "interaction"));
+            Map.entry("comments", "interaction"),
+            Map.entry("comment_likes", "interaction"),
+            Map.entry("comment_reports", "interaction"));
 
     /** 扫描根：module/<m> 归属 <m>，common 归属 common，storage 归属 storage，其余不归属不检查。 */
     private static final Path PRODUCTION_SOURCE_ROOT = Path.of("src", "main", "java", "com", "landfall");

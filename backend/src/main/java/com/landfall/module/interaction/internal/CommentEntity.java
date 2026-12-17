@@ -23,6 +23,7 @@ class CommentEntity {
     String content;
     String status;
     Instant createdAt;
+    long likeCount;
 
     static CommentEntity root(UUID postId, UUID userId, String content, String status) {
         CommentEntity comment = new CommentEntity();
@@ -80,5 +81,9 @@ class CommentEntity {
 
     Instant getCreatedAt() {
         return createdAt;
+    }
+
+    long getLikeCount() {
+        return likeCount;
     }
 }

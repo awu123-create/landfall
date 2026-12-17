@@ -10,8 +10,12 @@ export interface CommentAdminSummary {
   commentId: string;
   content: string;
   createdAt: string;
+  /** 最近一条举报原因；未被举报时为 null */
+  latestReportReason?: string;
   nickname: string;
   postId: string;
+  /** 被举报次数；0 表示未被举报 */
+  reportCount: number;
   rootId?: string;
   status: string;
   userId: string;
