@@ -47,7 +47,7 @@ infra-up:
 	docker compose up -d --wait postgres redis minio
 
 down:
-	docker compose down
+	docker compose --profile worker down
 
 worker:
 	docker compose --profile worker up -d --build media-worker
@@ -55,17 +55,18 @@ worker:
 worker-logs:
 	docker compose --profile worker logs -f media-worker
 
-seed:	$(PYTHON) scripts/seed.py
+seed:
+	$(PYTHON) scripts/seed.py
 
 smoke:
-	$(PYTHON) tests/smoke/smoke.py
+	$(PYTHON) tests/smoke/smoke.py $(SMOKE_FLAGS)
 
 verify: up worker
 	$(PYTHON) scripts/seed.py
 	$(PYTHON) tests/smoke/smoke.py --require-hls
 
 reset:
-	docker compose down -v
+	docker compose --profile worker down -v
 	docker compose up -d --build --wait
 	$(PYTHON) scripts/seed.py
 
