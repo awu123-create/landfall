@@ -9,6 +9,7 @@ export interface CommentFilters {
   keyword: string;
   status: CommentStatusFilter;
   postId: string;
+  reportedOnly: boolean;
   page: number;
   pageSize: number;
 }
@@ -42,6 +43,7 @@ export function parseCommentFiltersFromQuery(query: LocationQuery): CommentFilte
     keyword: readSingleQuery(query.keyword).trim(),
     status,
     postId: readSingleQuery(query.postId).trim(),
+    reportedOnly: readSingleQuery(query.reportedOnly).trim().toLowerCase() === "true",
     page,
     pageSize: COMMENT_PAGE_SIZE,
   };
@@ -58,6 +60,9 @@ export function buildCommentQueryFromFilters(filters: CommentFilters): LocationQ
   if (filters.postId) {
     query.postId = filters.postId;
   }
+  if (filters.reportedOnly) {
+    query.reportedOnly = "true";
+  }
   if (filters.page > 1) {
     query.page = String(filters.page);
   }
@@ -69,6 +74,7 @@ export function toListComments1Params(filters: CommentFilters): ListComments1Par
     keyword: filters.keyword || undefined,
     status: filters.status || undefined,
     postId: filters.postId || undefined,
+    reportedOnly: filters.reportedOnly || undefined,
     page: filters.page,
     pageSize: filters.pageSize,
   };

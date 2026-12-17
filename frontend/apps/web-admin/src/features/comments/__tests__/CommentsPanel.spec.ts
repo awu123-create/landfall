@@ -1,6 +1,7 @@
 import {
   ApiError,
   type CommentAdminSummary,
+  type ListComments1Params,
   type PageResultCommentAdminSummary,
 } from "@landfall/shared";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
@@ -9,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import CommentsPanel from "../CommentsPanel.vue";
 
-const listCommentsMock = vi.fn<() => Promise<PageResultCommentAdminSummary>>();
+const listCommentsMock =
+  vi.fn<
+    (params?: ListComments1Params, options?: unknown) => Promise<PageResultCommentAdminSummary>
+  >();
 const takedownCommentMock = vi.fn<() => Promise<void>>();
 const restoreCommentMock = vi.fn<() => Promise<void>>();
 
@@ -17,7 +21,8 @@ vi.mock("@landfall/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@landfall/shared")>();
   return {
     ...actual,
-    listComments1: (...args: unknown[]) => listCommentsMock(...(args as [])),
+    listComments1: (...args: unknown[]) =>
+      listCommentsMock(...(args as [params?: ListComments1Params, options?: unknown])),
     takedownComment: (...args: unknown[]) => takedownCommentMock(...(args as [])),
     restoreComment: (...args: unknown[]) => restoreCommentMock(...(args as [])),
   };
@@ -146,5 +151,49 @@ describe("CommentsPanel", () => {
       expect(router.currentRoute.value.query.page).toBe("2");
     });
     expect(await findByText("第 2 页有效评论")).toBeTruthy();
+  });
+
+  it("展示举报次数与最近举报原因，并按 reportedOnly=true 请求列表", async () => {
+    listCommentsMock.mockResolvedValue(
+      createPage([
+        createComment({
+          commentId: "comment-reported",
+          reportCount: 3,
+          latestReportReason: "垃圾广告",
+        }),
+        createComment({ commentId: "comment-clean", reportCount: 0 }),
+      ]),
+    );
+
+    const { findByRole, findByText, queryByText } = await renderPanel(
+      "/comments?reportedOnly=true",
+    );
+
+    const checkbox = (await findByRole("checkbox", { name: "只看被举报" })) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(await findByText("3 次举报")).toBeTruthy();
+    expect(await findByText("垃圾广告")).toBeTruthy();
+    expect(queryByText("0 次举报")).toBeNull();
+    expect(listCommentsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ reportedOnly: true, page: 1 }),
+      expect.anything(),
+    );
+  });
+
+  it("切换只看被举报开关会同步到 URL 并重新请求", async () => {
+    listCommentsMock.mockResolvedValue(createPage([createComment()]));
+
+    const { findByRole, router } = await renderPanel("/comments");
+    await fireEvent.click(await findByRole("checkbox", { name: "只看被举报" }));
+
+    await waitFor(() => {
+      expect(router.currentRoute.value.query.reportedOnly).toBe("true");
+    });
+    await waitFor(() => {
+      expect(listCommentsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ reportedOnly: true, page: 1 }),
+        expect.anything(),
+      );
+    });
   });
 });
