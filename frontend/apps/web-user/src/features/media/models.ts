@@ -45,11 +45,20 @@ export interface MediaUploadTask {
   error: string | null;
 }
 
+/** hls.js 上报的错误载荷（只声明组件实际读取的字段）。 */
+export interface HlsErrorData {
+  fatal?: boolean;
+  type?: string;
+  details?: string;
+}
+
 /** hls.js 的最小可用形状；组件通过 `hlsLoader` 注入，单测可替换为替身。 */
 export interface HlsInstance {
   attachMedia: (element: HTMLVideoElement) => void;
   loadSource: (source: string) => void;
   destroy: () => void;
+  /** hls.js 事件订阅；替身可省略，组件按可选处理。 */
+  on?: (event: string, callback: (event: string, data: HlsErrorData) => void) => void;
 }
 
 export interface HlsModule {

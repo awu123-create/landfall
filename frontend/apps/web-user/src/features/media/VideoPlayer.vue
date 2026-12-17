@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@landfall/ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { HlsInstance, HlsModule, PlayableMedia } from "./models";
+import type { HlsErrorData, HlsInstance, HlsModule, PlayableMedia } from "./models";
 
 const props = defineProps<{
   media: PlayableMedia;
@@ -28,6 +28,9 @@ const sourceUrl = computed(() => (isHls.value ? (props.media.hlsUrl ?? "") : pro
 const posterUrl = computed(() => props.media.coverUrl ?? undefined);
 
 let hlsInstance: HlsInstance | null = null;
+/** 同一地址的致命错误次数与「已自动请求重签」标记：签名过期只自动兜底一次，避免无限重试。 */
+let fatalErrorCount = 0;
+let recoveryRequested = false;
 
 function destroyHls(): void {
   hlsInstance?.destroy();
@@ -51,10 +54,25 @@ async function attachHls(): Promise<void> {
     const instance = new Hls({ enableWorker: true });
     instance.loadSource(props.media.hlsUrl ?? "");
     instance.attachMedia(element);
+    // hls.js 的致命错误不会冒泡成 <video> 的 error 事件（Chrome/Edge/Firefox 尤其），必须显式订阅
+    instance.on?.("hlsError", (_event, data) => handleHlsError(data));
     hlsInstance = instance;
   } catch {
     playerError.value = "视频加载失败，请稍后重试";
   }
+}
+
+function handleHlsError(data: HlsErrorData): void {
+  if (!data?.fatal) return;
+  fatalErrorCount += 1;
+  if (fatalErrorCount === 1 && !recoveryRequested) {
+    // 首次致命错误多为播放列表签名过期（TTL 10 分钟）：先请上层重取详情换新签名
+    recoveryRequested = true;
+    playerError.value = "视频加载失败，正在重新获取播放地址…";
+    emit("reload");
+    return;
+  }
+  playerError.value = "视频加载失败，请稍后重试";
 }
 
 function handleReload(): void {
@@ -76,6 +94,8 @@ onMounted(() => {
 watch(
   () => [props.media.assetId, props.media.playMode, props.media.hlsUrl, props.media.rawUrl],
   () => {
+    fatalErrorCount = 0;
+    recoveryRequested = false;
     void attachHls();
   },
 );
