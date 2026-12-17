@@ -408,6 +408,57 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void reportedOnlyFilter_returnsReportedCommentsByCountAndIsolatesPrivatePosts() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+        UUID author = registerUser("rp_author_");
+        UUID commenter = registerUser("rp_commenter_");
+        UUID reporter = registerUser("rp_reporter_");
+        UUID publicPost = insertPost(author, "PUBLIC");
+        UUID privatePost = insertPost(author, "PRIVATE");
+        String commenterToken = login(accountOf(commenter));
+        String authorToken = login(accountOf(author));
+
+        UUID lowReported = createComment(commenterToken, publicPost, "被举报一次的评论");
+        UUID highReported = createComment(commenterToken, publicPost, "被举报两次的评论");
+        createComment(commenterToken, publicPost, "从未被举报的评论");
+        // 私密作品只有作者本人可见与评论，因此由作者发表这条评论
+        UUID privateReported = createComment(authorToken, privatePost, "私密作品下的被举报评论");
+
+        seedCommentReport(lowReported, author, "广告营销", 30);
+        seedCommentReport(highReported, author, "较旧原因", 20);
+        seedCommentReport(highReported, reporter, "最新举报原因", 5);
+        seedCommentReport(privateReported, reporter, "私密评论原因", 10);
+
+        // reportedOnly=true：只返回被举报评论，按举报次数倒序，并带出最近一条举报原因
+        mockMvc.perform(get("/api/v1/admin/comments")
+                        .param("reportedOnly", "true")
+                        .param("postId", publicPost.toString())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.items[0].commentId").value(highReported.toString()))
+                .andExpect(jsonPath("$.data.items[0].reportCount").value(2))
+                .andExpect(jsonPath("$.data.items[0].latestReportReason").value("最新举报原因"))
+                .andExpect(jsonPath("$.data.items[1].commentId").value(lowReported.toString()))
+                .andExpect(jsonPath("$.data.items[1].reportCount").value(1))
+                .andExpect(jsonPath("$.data.items[1].latestReportReason").value("广告营销"));
+
+        // 私密作品下的被举报评论在全局列表与精确作品过滤中都被彻底隔离
+        mockMvc.perform(get("/api/v1/admin/comments")
+                        .param("reportedOnly", "true")
+                        .param("keyword", "私密作品下的被举报评论")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+        mockMvc.perform(get("/api/v1/admin/comments")
+                        .param("reportedOnly", "true")
+                        .param("postId", privatePost.toString())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test
     void rootCommentPagination_keepsCommentsSqlBudgetConstantRegardlessOfRows() throws Exception {
         UUID author = registerUser("budget_author_");
         UUID postId = insertPost(author, "PUBLIC");
@@ -589,6 +640,28 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
         Integer rows =
                 jdbcTemplate.queryForObject("SELECT comment_count FROM posts WHERE id = ?", Integer.class, postId);
         return rows == null ? 0 : rows;
+    }
+
+    /** 直接写入一条举报明细并同步 comments.report_count，模拟前台举报接口落库后的状态。 */
+    private void seedCommentReport(UUID commentId, UUID reporterId, String reason, int minutesAgo) {
+        jdbcTemplate.update(
+                """
+                INSERT INTO comment_reports (id, comment_id, reporter_id, reason, created_at)
+                VALUES (?, ?, ?, ?, now() - (? * interval '1 minute'))
+                """,
+                UuidV7Generator.generate(),
+                commentId,
+                reporterId,
+                reason,
+                minutesAgo);
+        jdbcTemplate.update(
+                """
+                UPDATE comments
+                   SET report_count = (SELECT COUNT(*) FROM comment_reports WHERE comment_id = ?)
+                 WHERE id = ?
+                """,
+                commentId,
+                commentId);
     }
 
     private UUID insertPost(UUID authorId, String visibility) {

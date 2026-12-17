@@ -95,12 +95,17 @@ function applySearch(): void {
 function resetFilters(): void {
   keywordDraft.value = "";
   postIdDraft.value = "";
-  applyFilters({ keyword: "", status: "", postId: "", page: 1 });
+  applyFilters({ keyword: "", status: "", postId: "", reportedOnly: false, page: 1 });
 }
 
 function changeStatus(event: Event): void {
   const status = (event.target as HTMLSelectElement).value as CommentStatusFilter;
   applyFilters({ status, page: 1 });
+}
+
+function changeReportedOnly(event: Event): void {
+  const reportedOnly = (event.target as HTMLInputElement).checked;
+  applyFilters({ reportedOnly, page: 1 });
 }
 
 function goToPage(next: number): void {
@@ -196,7 +201,7 @@ function formatTime(iso: string): string {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle class="text-base">全站评论</CardTitle>
-            <CardDescription>按正文关键词、状态与作品 UUID 组合筛选</CardDescription>
+            <CardDescription>按正文关键词、状态、作品 UUID 与是否被举报组合筛选</CardDescription>
           </div>
           <Badge v-if="pageData && !isPostIdInvalid" variant="secondary">
             共 {{ pageData.total }} 条
@@ -239,6 +244,19 @@ function formatTime(iso: string): string {
               <option value="DELETED">已删除</option>
             </select>
           </div>
+          <label
+            for="comments-filter-reported-only"
+            class="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+          >
+            <input
+              id="comments-filter-reported-only"
+              type="checkbox"
+              class="size-4"
+              :checked="filters.reportedOnly"
+              @change="changeReportedOnly"
+            />
+            只看被举报
+          </label>
           <div class="flex items-center gap-2">
             <Button type="submit" variant="secondary">
               <Search class="size-4" aria-hidden="true" />
@@ -300,6 +318,7 @@ function formatTime(iso: string): string {
                     <th scope="col" class="px-4 py-2.5 font-medium">作者</th>
                     <th scope="col" class="px-4 py-2.5 font-medium">所属作品</th>
                     <th scope="col" class="px-4 py-2.5 font-medium">状态</th>
+                    <th scope="col" class="px-4 py-2.5 font-medium">举报</th>
                     <th scope="col" class="px-4 py-2.5 font-medium">发布时间</th>
                     <th scope="col" class="px-4 py-2.5 text-right font-medium">操作</th>
                   </tr>
@@ -343,6 +362,18 @@ function formatTime(iso: string): string {
                       >
                         {{ STATUS_LABELS[comment.status] ?? comment.status }}
                       </Badge>
+                    </td>
+                    <td class="max-w-56 px-4 py-2.5">
+                      <template v-if="comment.reportCount > 0">
+                        <Badge variant="destructive">{{ comment.reportCount }} 次举报</Badge>
+                        <p
+                          class="mt-1 truncate text-xs text-muted-foreground"
+                          :title="comment.latestReportReason ?? ''"
+                        >
+                          {{ comment.latestReportReason || "未填写原因" }}
+                        </p>
+                      </template>
+                      <span v-else class="text-xs text-muted-foreground">—</span>
                     </td>
                     <td class="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
                       {{ formatTime(comment.createdAt) }}
