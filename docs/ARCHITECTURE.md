@@ -22,7 +22,7 @@
 - **业务模块与 16 张物理表独占归属**：
   - `module.auth`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`（公开门面：`AuthContext`、`UserDirectory`、`UserWriteGuard`、`UserRegistrationMetrics`、`UserSoftDeletedEvent`）；
   - `module.social`：`user_follows`（公开门面：`MutualFollowDirectory`、`UserFollowCleanupService`）；
-  - `module.media`：`media_assets`（公开门面：`MediaAssetBinder`、`MediaAssetQuery`）；
+  - `module.media`：`media_assets`（公开门面：`MediaAssetBinder`、`MediaAssetQuery`；另含 `@Hidden` 的内部转码编排接口 `/api/v1/internal/media/jobs/**`，仅供 `tools/media-worker` 容器凭 `X-Worker-Token` 调用）；
   - `module.post`：`posts`、`tags`、`post_tags`（公开门面：`PostAccessPolicy`、`PostInteractionSupport`、`PostAiContentQuery`、`PostStatMetrics`、`PostModerationService`、`TagModerationService`）；
   - `module.interaction`：`post_likes`、`post_collects`、`post_ratings`、`comments`（公开门面：`PostViewerInteractionLookup`、`CommentAiContentQuery`、`CommentModerationService`、`UserInteractionCleanupService`）；
   - `module.moderation`：`sensitive_words`（公开门面：`SensitiveWordGuard`）；
@@ -43,6 +43,8 @@
 3. **可见性与治理正交及 `PRIVATE` 绝对隐私隔离**：作品 `visibility`（`PUBLIC` / `FRIENDS` / `PRIVATE`）与 `status`（`PUBLISHED` / `TAKEDOWN` / `DELETED`）相互独立。`PostAccessPolicy` 与查询 SQL 谓词保持严格等价（`PostReadIT` 与 `CommunityStatefulFuzzIT` 对拍验证）；`PRIVATE` 作品仅作者本人可见，完全排除在后台作品检索、后台下架/恢复/删除（一律返 `404 / 30001`）、后台评论治理、后台标签统计与看板计数之外。
 4. **两级评论根支配子树与阿瓦隆影子隐藏**：作品发布/编辑与个人资料修改命中任意启用敏感词直接拒绝（`400 / 30004`）；评论命中 `HIGH` 敏感词直接拒绝（`400 / 30004`），命中 `NORMAL` 敏感词正常返回 `200` 并落为 `SHADOW_HIDDEN`（仅发评人本人与后台可见）。作品公开 `comment_count` 严格等于「自身 `NORMAL` 且所属根评论亦为 `NORMAL`」的评论数；根评论处于 `SHADOW_HIDDEN` / `TAKEDOWN` / `DELETED` 时对普通访问者隐藏整棵子树并拒绝新增子回复（`40003`），根评论下架与恢复同步重算有效子树计数。个人收藏列表在作品变为不可见时保留固定分页槽位并以 `available = false` 置空全部元数据防侧信道泄露。
 5. **媒体两步预签名直传与校验边界**：`createUpload` 校验扩展名/MIME/大小后将 `Content-Type` 与文件 `SHA-256` 签入 `S3Presigner`（基于浏览器可达的 `publicEndpoint` 离线签名）并插入未完成意向行；客户端直传对象存储后调用 `completeUpload`，服务端在数据库事务外经内网 `endpoint` 执行 `HEAD` 元数据对账与 `Range: bytes=0-31` 首部魔数核验（含 PNG IHDR 8000 万像素炸弹拦截），通过后置 `uploaded_at = now()`，违规对象当场删除。短视频 60 秒时长上限仅由前端 `probeVideoDuration` 做交互预检，服务端只核验字节大小、MIME 与容器魔数。
+
+6. **视频转码编排的两段式产出与状态机单调性**：`/api/v1/internal/**` 在鉴权配置中被整体放行，登录态与 Sa-Token 注解在该前缀上均不生效，因此内部接口的唯一防线是 Controller 内的 `X-Worker-Token` 校验（两侧 SHA-256 后 `MessageDigest.isEqual`，服务端未配置密钥时拒绝一切调用），并以 `@Hidden` 排除在 OpenAPI 契约之外——领单的「无任务」是 `204` 空响应，与「`200` 必须 `ApiResponse` 信封」的契约不变量冲突。`claim` 用 `FOR UPDATE SKIP LOCKED` 原子领取 `FALLBACK_READY` 或超时 `PROCESSING` 行并累加 `metadata.transcodeAttempts`；输出对象的上传凭证不随领单下发，而是转码后凭 `stream.ts` 的 SHA-256 走 `upload-target` 单独签发——以保住「预签名 PUT 必绑摘要」的统一完整性基线，不为省一次内网调用开例外。`complete` / `fail` 都是 `WHERE transcode_status = 'PROCESSING'` 的条件更新，重复或迟到回报一律 `404 / 30114`，不会覆盖新状态；`complete` 先校验 m3u8 文本（`#EXTM3U` 头、≤64KB）再 `HEAD` 核验切片对象（缺失 `30112`、大小或类型不符 `30113`），通过后一次更新写入 `play_mode = 'HLS'`、`transcode_status = 'READY'`、`hls_key` 与 `metadata.playlist`；`fail` 只改转码状态（未达上限回 `FALLBACK_READY`、达到上限标 `FAILED`），**任何失败路径都不触碰 `play_mode`**，视频始终可退回 HTTP Range 播放。
 
 ---
 

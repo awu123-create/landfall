@@ -26,6 +26,8 @@ class MediaTranscodeControllerTest {
 
     private static final String TOKEN = "local-dev-token";
     private static final String CLAIM_PATH = "/api/v1/internal/media/jobs/claim";
+    private static final String COMPLETE_PATH = "/api/v1/internal/media/jobs/{assetId}/complete";
+    private static final String FAIL_PATH = "/api/v1/internal/media/jobs/{assetId}/fail";
 
     private MediaTranscodeService service;
     private MockMvc mockMvc;
@@ -99,6 +101,95 @@ class MediaTranscodeControllerTest {
                 .andExpect(jsonPath("$.code").value(10400));
 
         verify(service, never()).presignStreamUpload(any(), any());
+    }
+
+    @Test
+    void complete_whenValid_returns204() throws Exception {
+        UUID assetId = UUID.randomUUID();
+
+        mockMvc.perform(post(COMPLETE_PATH, assetId)
+                        .header(WorkerTokenGuard.HEADER_NAME, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(completeBody()))
+                .andExpect(status().isNoContent());
+
+        verify(service).complete(any(), any());
+    }
+
+    @Test
+    void complete_withoutWorkerToken_returns403AndSkipsService() throws Exception {
+        mockMvc.perform(post(COMPLETE_PATH, UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(completeBody()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(30118));
+
+        verify(service, never()).complete(any(), any());
+    }
+
+    @Test
+    void complete_withMalformedDigest_returns400() throws Exception {
+        mockMvc.perform(post(COMPLETE_PATH, UUID.randomUUID())
+                        .header(WorkerTokenGuard.HEADER_NAME, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"playlist\":\"#EXTM3U\\n\",\"sizeBytes\":10,\"sha256\":\"not-a-digest\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+
+        verify(service, never()).complete(any(), any());
+    }
+
+    @Test
+    void complete_withBlankPlaylist_returns400() throws Exception {
+        mockMvc.perform(post(COMPLETE_PATH, UUID.randomUUID())
+                        .header(WorkerTokenGuard.HEADER_NAME, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"playlist\":\"  \",\"sizeBytes\":10,\"sha256\":\"" + "a".repeat(64) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+
+        verify(service, never()).complete(any(), any());
+    }
+
+    @Test
+    void complete_withNonPositiveSize_returns400() throws Exception {
+        mockMvc.perform(post(COMPLETE_PATH, UUID.randomUUID())
+                        .header(WorkerTokenGuard.HEADER_NAME, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"playlist\":\"#EXTM3U\\n\",\"sizeBytes\":0,\"sha256\":\"" + "a".repeat(64) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+
+        verify(service, never()).complete(any(), any());
+    }
+
+    @Test
+    void fail_whenValid_returns204() throws Exception {
+        UUID assetId = UUID.randomUUID();
+
+        mockMvc.perform(post(FAIL_PATH, assetId)
+                        .header(WorkerTokenGuard.HEADER_NAME, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"ffmpeg exited with 1\"}"))
+                .andExpect(status().isNoContent());
+
+        verify(service).fail(any(), any());
+    }
+
+    @Test
+    void fail_withoutWorkerToken_returns403AndSkipsService() throws Exception {
+        mockMvc.perform(post(FAIL_PATH, UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"boom\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(30118));
+
+        verify(service, never()).fail(any(), any());
+    }
+
+    private static String completeBody() {
+        return "{\"playlist\":\"#EXTM3U\\n#EXT-X-ENDLIST\\n\",\"sizeBytes\":1024,\"sha256\":\"" + "a".repeat(64)
+                + "\"}";
     }
 
     @Test

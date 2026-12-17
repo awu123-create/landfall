@@ -63,4 +63,33 @@ class MediaTranscodeController {
                 request.headers(),
                 request.expiresAt().toString());
     }
+
+    @PostMapping("/{assetId}/complete")
+    ResponseEntity<Void> complete(
+            @PathVariable UUID assetId,
+            @RequestHeader(name = WorkerTokenGuard.HEADER_NAME, required = false) String workerToken,
+            @RequestBody TranscodeCompleteReq req) {
+        workerTokenGuard.verify(workerToken);
+        if (req.playlist() == null || req.playlist().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "playlist 不能为空");
+        }
+        if (req.sizeBytes() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "sizeBytes 必须大于 0");
+        }
+        if (req.sha256() == null || !SHA256_PATTERN.matcher(req.sha256()).matches()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "sha256 必须是 64 位小写十六进制");
+        }
+        mediaTranscodeService.complete(assetId, req);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{assetId}/fail")
+    ResponseEntity<Void> fail(
+            @PathVariable UUID assetId,
+            @RequestHeader(name = WorkerTokenGuard.HEADER_NAME, required = false) String workerToken,
+            @RequestBody TranscodeFailReq req) {
+        workerTokenGuard.verify(workerToken);
+        mediaTranscodeService.fail(assetId, req);
+        return ResponseEntity.noContent().build();
+    }
 }
