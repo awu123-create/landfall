@@ -175,12 +175,25 @@ jobs:
         run: make backend-it
 
       - name: Build and start full-stack containers
+        env:
+          MEDIA_WORKER_TOKEN: ci-worker-token
         run: make up
 
-      - name: Inject demo seed data and run full-stack E2E smoke tests
+      - name: Build and start media worker (FFmpeg HLS transcode)
+        env:
+          MEDIA_WORKER_TOKEN: ci-worker-token
+        run: make worker
+
+      - name: Set up Python for seed / smoke scripts
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Inject demo seed data and run full-stack E2E smoke tests (require HLS)
+        env:
+          MEDIA_WORKER_TOKEN: ci-worker-token
         run: |
           make seed
-          make smoke
+          make smoke SMOKE_FLAGS=--require-hls
 
       - name: Dump container logs on failure
         if: failure()
@@ -188,4 +201,4 @@ jobs:
 
       - name: Tear down full-stack containers
         if: always()
-        run: docker compose down -v
+        run: docker compose --profile worker down -v

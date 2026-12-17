@@ -90,6 +90,7 @@ class SmokeRunner:
     web_user_url: str
     web_admin_url: str
     skip_web: bool
+    require_hls: bool
     username: str
     password: str
     admin_username: str
@@ -771,18 +772,35 @@ class SmokeRunner:
                 f"{st_img} + {ct_img} + head={raw_img[:3]!r}",
             )
 
-        # 5.2 短视频封面预签名直读 + 视频 HTTP Range 206 与越界 416
-        st_vid, _, pl_vid = self.request_json("GET", f"/api/v1/public/posts/{self.video_post_id}")
-        vid_media = ((pl_vid.get("data") or {}).get("media") or []) if isinstance(pl_vid, dict) else []
+        # 5.2 短视频：worker 转码后走签名 HLS；未运行 worker 时回退预签名 Range 206
+        if self.require_hls:
+            for _ in range(60):
+                st_vid, _, pl_vid = self.request_json("GET", f"/api/v1/public/posts/{self.video_post_id}")
+                vid_media = ((pl_vid.get("data") or {}).get("media") or []) if isinstance(pl_vid, dict) else []
+                if vid_media and vid_media[0].get("playMode") == "HLS":
+                    break
+                time.sleep(2)
+        else:
+            st_vid, _, pl_vid = self.request_json("GET", f"/api/v1/public/posts/{self.video_post_id}")
+            vid_media = ((pl_vid.get("data") or {}).get("media") or []) if isinstance(pl_vid, dict) else []
+
+        mode = vid_media[0].get("playMode") if vid_media else None
+        if self.require_hls:
+            self.check(
+                "worker 已将短视频转码为 HLS",
+                mode == "HLS",
+                "轮询详情 ≤120s",
+                "playMode=HLS",
+                f"playMode={mode}",
+            )
         if self.check(
-            "短视频作品详情含 RANGE 播放媒体与封面",
-            st_vid == 200 and len(vid_media) == 1 and vid_media[0].get("playMode") == "RANGE" and bool(vid_media[0].get("coverUrl")),
+            "短视频作品详情含可播放媒体与封面",
+            st_vid == 200 and len(vid_media) == 1 and mode in ("RANGE", "HLS") and bool(vid_media[0].get("coverUrl")),
             f"GET /api/v1/public/posts/{self.video_post_id}",
-            "200 + playMode=RANGE + coverUrl 非空",
-            f"{st_vid} + media={vid_media[:1]}",
+            "200 + playMode ∈ {RANGE, HLS} + coverUrl 非空",
+            f"{st_vid} + playMode={mode}",
         ):
             cover_url = vid_media[0]["coverUrl"]
-            video_url = vid_media[0]["rawUrl"]
 
             st_cov, hdr_cov, raw_cov = self.request_raw("GET", cover_url)
             self.check(
@@ -793,33 +811,59 @@ class SmokeRunner:
                 f"{st_cov} + {hdr_cov.get('content-type')}",
             )
 
-            expected_prefix = (SEED_DIR / "videos" / "demo-01.mp4").read_bytes()[:1024]
-            st_rng, hdr_rng, raw_rng = self.request_raw(
-                "GET", video_url, headers={"Range": "bytes=0-1023"}
-            )
-            content_range = hdr_rng.get("content-range", "")
-            self.check(
-                "短视频预签名 HTTP Range 206 字节精确对齐",
-                st_rng == 206
-                and content_range.startswith("bytes 0-1023/")
-                and len(raw_rng) == 1024
-                and raw_rng == expected_prefix,
-                "GET 视频 rawUrl (Range: bytes=0-1023)",
-                "206 + bytes 0-1023/* + 1024B 与源文件一致",
-                f"{st_rng} + {content_range} + len={len(raw_rng)}",
-            )
+            if mode == "HLS":
+                hls_url = vid_media[0].get("hlsUrl") or ""
+                playlist_url = hls_url if hls_url.startswith("http") else self.base_url + hls_url
+                st_pl, hdr_pl, raw_pl = self.request_raw("GET", playlist_url)
+                playlist = raw_pl.decode("utf-8", "replace")
+                segment_uri = next((line for line in playlist.splitlines() if line and not line.startswith("#")), "")
+                self.check(
+                    "HLS 签名播放列表可读且切片已改写为预签名地址",
+                    st_pl == 200
+                    and "mpegurl" in hdr_pl.get("content-type", "")
+                    and playlist.startswith("#EXTM3U")
+                    and "X-Amz-Signature" in segment_uri,
+                    f"GET {hls_url[:80]}",
+                    "200 + mpegurl + #EXTM3U + 切片含 X-Amz-Signature",
+                    f"{st_pl} + {hdr_pl.get('content-type')} + uri={segment_uri[:60]}",
+                )
+                if segment_uri:
+                    st_seg, hdr_seg, raw_seg = self.request_raw("GET", segment_uri)
+                    self.check(
+                        "HLS 切片分片可直读",
+                        st_seg == 200 and len(raw_seg) > 0 and hdr_seg.get("content-type", "").startswith("video/"),
+                        "GET m3u8 内切片 URI",
+                        "200 + 非空 + video/*",
+                        f"{st_seg} + {len(raw_seg)}B + {hdr_seg.get('content-type')}",
+                    )
+            else:
+                video_url = vid_media[0]["rawUrl"]
+                expected_prefix = (SEED_DIR / "videos" / "demo-01.mp4").read_bytes()[:1024]
+                st_rng, hdr_rng, raw_rng = self.request_raw(
+                    "GET", video_url, headers={"Range": "bytes=0-1023"}
+                )
+                content_range = hdr_rng.get("content-range", "")
+                self.check(
+                    "短视频预签名 HTTP Range 206 字节精确对齐",
+                    st_rng == 206
+                    and content_range.startswith("bytes 0-1023/")
+                    and len(raw_rng) == 1024
+                    and raw_rng == expected_prefix,
+                    "GET 视频 rawUrl (Range: bytes=0-1023)",
+                    "206 + bytes 0-1023/* + 1024B 与源文件一致",
+                    f"{st_rng} + {content_range} + len={len(raw_rng)}",
+                )
 
-            st_416, _, _ = self.request_raw(
-                "GET", video_url, headers={"Range": "bytes=999999999-1000000000"}
-            )
-            self.check(
-                "短视频越界 Range 返回 416",
-                st_416 == 416,
-                "GET 视频 rawUrl (Range: bytes=999999999-1000000000)",
-                "HTTP 416",
-                f"HTTP {st_416}",
-            )
-
+                st_416, _, _ = self.request_raw(
+                    "GET", video_url, headers={"Range": "bytes=999999999-1000000000"}
+                )
+                self.check(
+                    "短视频越界 Range 返回 416",
+                    st_416 == 416,
+                    "GET 视频 rawUrl (Range: bytes=999999999-1000000000)",
+                    "HTTP 416",
+                    f"HTTP {st_416}",
+                )
         # 5.3 两步预签名直传 + complete 幂等重放 + 发帖绑定 + 编辑 + finally 软删清理
         sample_img = (SEED_DIR / "images" / "post-01.jpg").read_bytes()
         sha256_hex = hashlib.sha256(sample_img).hexdigest()
@@ -1390,6 +1434,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--web-user-url", default=f"http://127.0.0.1:{user_port}", help="用户端容器地址")
     parser.add_argument("--web-admin-url", default=f"http://127.0.0.1:{admin_port}", help="管理后台容器地址")
     parser.add_argument("--skip-web", action="store_true", help="跳过双前端容器探测（仅验证后端与对象存储）")
+    parser.add_argument("--require-hls", action="store_true", help="要求短视频已完成 HLS 转码（需 media-worker 在运行）")
     parser.add_argument("--username", default=DEFAULT_USERNAME, help="演示主账号")
     parser.add_argument("--password", default=DEFAULT_PASSWORD, help="演示主账号密码")
     parser.add_argument("--admin-username", default=admin_user, help="管理员账号")
@@ -1404,6 +1449,7 @@ def main(argv: list[str] | None = None) -> int:
         web_user_url=args.web_user_url,
         web_admin_url=args.web_admin_url,
         skip_web=args.skip_web,
+        require_hls=args.require_hls,
         username=args.username,
         password=args.password,
         admin_username=args.admin_username,

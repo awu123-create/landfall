@@ -10,7 +10,7 @@ else
 	PYTHON := python3
 endif
 
-.PHONY: help setup-hooks up infra-up down reset seed smoke verify backend-run backend-fmt backend-style-check backend-test backend-verify backend-it openapi-export frontend-install frontend-api frontend-fmt frontend-style-check frontend-verify check-contract check
+.PHONY: help setup-hooks up infra-up down reset seed smoke verify backend-run backend-fmt backend-style-check backend-test backend-verify backend-it openapi-export frontend-install frontend-api frontend-fmt frontend-style-check frontend-verify check-contract check worker worker-logs
 
 help:
 	@echo "Landfall commands:"
@@ -47,20 +47,26 @@ infra-up:
 	docker compose up -d --wait postgres redis minio
 
 down:
-	docker compose down
+	docker compose --profile worker down
+
+worker:
+	docker compose --profile worker up -d --build media-worker
+
+worker-logs:
+	docker compose --profile worker logs -f media-worker
 
 seed:
 	$(PYTHON) scripts/seed.py
 
 smoke:
-	$(PYTHON) tests/smoke/smoke.py
+	$(PYTHON) tests/smoke/smoke.py $(SMOKE_FLAGS)
 
-verify: up
+verify: up worker
 	$(PYTHON) scripts/seed.py
-	$(PYTHON) tests/smoke/smoke.py
+	$(PYTHON) tests/smoke/smoke.py --require-hls
 
 reset:
-	docker compose down -v
+	docker compose --profile worker down -v
 	docker compose up -d --build --wait
 	$(PYTHON) scripts/seed.py
 

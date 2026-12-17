@@ -72,6 +72,13 @@ landfall:
     cleanup-batch-size: 200
     cleanup-enabled: ${MEDIA_CLEANUP_ENABLED:true}
     cleanup-cron: "0 17 * * * *"
+    # 跨机转码编排：worker-token 留空表示不启用，视频保持 HTTP Range 播放
+    transcode:
+      worker-token: ${MEDIA_WORKER_TOKEN:}
+      timeout-minutes: ${MEDIA_TRANSCODE_TIMEOUT_MINUTES:5}
+      max-attempts: ${MEDIA_TRANSCODE_MAX_ATTEMPTS:3}
+      playlist-ttl-minutes: ${MEDIA_TRANSCODE_PLAYLIST_TTL_MINUTES:10}
+      max-playlist-bytes: ${MEDIA_TRANSCODE_MAX_PLAYLIST_BYTES:65536}
   ai:
     base-url: ${LLM_BASE_URL:https://api.deepseek.com/v1}
     api-key: ${LLM_API_KEY:}

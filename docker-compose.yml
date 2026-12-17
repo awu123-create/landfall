@@ -82,6 +82,11 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-landfall123}
       S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
       S3_AUTO_CREATE_BUCKET: ${S3_AUTO_CREATE_BUCKET:-true}
+      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:-ci-worker-token}
+      MEDIA_TRANSCODE_TIMEOUT_MINUTES: ${MEDIA_TRANSCODE_TIMEOUT_MINUTES:-5}
+      MEDIA_TRANSCODE_MAX_ATTEMPTS: ${MEDIA_TRANSCODE_MAX_ATTEMPTS:-3}
+      MEDIA_TRANSCODE_PLAYLIST_TTL_MINUTES: ${MEDIA_TRANSCODE_PLAYLIST_TTL_MINUTES:-10}
+      MEDIA_TRANSCODE_MAX_PLAYLIST_BYTES: ${MEDIA_TRANSCODE_MAX_PLAYLIST_BYTES:-65536}
       BOOTSTRAP_ADMIN_ENABLED: ${BOOTSTRAP_ADMIN_ENABLED:-true}
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@landfall.local}
@@ -132,6 +137,26 @@ services:
       timeout: 3s
       retries: 12
       start_period: 3s
+
+# 视频转码 worker：按需启动（docker compose --profile worker up -d media-worker），
+  # 默认 make up 不会拉起；只依赖后端内部接口与 MinIO，不接触数据库/Redis。
+  media-worker:
+    build:
+      context: ./tools/media-worker
+    profiles: ["worker"]
+    depends_on:
+      backend:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      BACKEND_URL: http://backend:8080
+      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:-ci-worker-token}
+      POLL_SECONDS: ${MEDIA_WORKER_POLL_SECONDS:-5}
+      HTTP_TIMEOUT_SECONDS: ${MEDIA_WORKER_HTTP_TIMEOUT_SECONDS:-60}
+      FFMPEG_TIMEOUT_SECONDS: ${MEDIA_WORKER_FFMPEG_TIMEOUT_SECONDS:-120}
+      HLS_SEGMENT_SECONDS: ${MEDIA_WORKER_HLS_SEGMENT_SECONDS:-6}
+    restart: unless-stopped
 
 volumes:
   landfall_pg_data:
