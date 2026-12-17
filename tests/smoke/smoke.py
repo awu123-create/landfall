@@ -58,6 +58,8 @@ CODE_INVALID_CREDENTIALS = 20103
 CODE_POST_NOT_FOUND = 30001
 CODE_SENSITIVE_WORD = 30004
 CODE_CANNOT_RATE_OWN_POST = 40001
+CODE_CANNOT_REPORT_OWN_COMMENT = 40004
+CODE_AI_UNAVAILABLE = 60002
 CODE_BUILTIN_ROLE_DELETE = 70001
 
 
@@ -634,6 +636,53 @@ class SmokeRunner:
             str(travel_tag),
         )
 
+        tag_ids_by_name = {
+            it.get("name"): it.get("tagId")
+            for it in (tag_items if isinstance(tag_items, list) else [])
+            if isinstance(it, dict)
+        }
+        cross_tag_ids = [
+            tag_ids_by_name.get(name) for name in ("旅行", "摄影", "城市漫游")
+        ]
+        if all(cross_tag_ids):
+            st_cross, _, pl_cross = self.request_json(
+                "GET",
+                "/api/v1/public/posts/search?tagIds="
+                + ",".join(cross_tag_ids)
+                + "&page=1&pageSize=20",
+            )
+            cross_items = (
+                ((pl_cross.get("data") or {}).get("items") or [])
+                if isinstance(pl_cross, dict)
+                else []
+            )
+            all_have_tags = bool(cross_items) and all(
+                all(
+                    any(
+                        tag.get("tagId") == required
+                        for tag in (item.get("tags") or [])
+                        if isinstance(tag, dict)
+                    )
+                    for required in cross_tag_ids
+                )
+                for item in cross_items
+            )
+            self.check(
+                "多标签 AND 检索命中交叉作品",
+                st_cross == 200 and all_have_tags,
+                "GET /api/v1/public/posts/search?tagIds=旅行,摄影,城市漫游",
+                "200 + 结果均同时包含三个标签",
+                f"{st_cross} + count={len(cross_items)} + tags={cross_tag_ids}",
+            )
+        else:
+            self.check(
+                "多标签 AND 检索命中交叉作品",
+                False,
+                "GET /api/v1/public/posts/search (tagIds)",
+                "旅行/摄影/城市漫游标签均存在",
+                str(cross_tag_ids),
+            )
+
         # 搜索：关键词 + 标签 + 内容类型 + from/to 日期过滤真生效验证
         kw = urllib.parse.quote("海")
         today_year = time.strftime("%Y")
@@ -791,6 +840,14 @@ class SmokeRunner:
                 mode == "HLS",
                 "轮询详情 ≤120s",
                 "playMode=HLS",
+                f"playMode={mode}",
+            )
+        else:
+            self.check(
+                "未启用 worker 时短视频保持 RANGE 可播",
+                mode == "RANGE",
+                "未启动 media-worker profile 的详情读取",
+                "playMode=RANGE",
                 f"playMode={mode}",
             )
         if self.check(
@@ -1156,6 +1213,111 @@ class SmokeRunner:
                 "200 + 本人/后台可见 + 游客不可见 + commentCount 不变",
                 f"self={sh_id in self_ids}, guest={sh_id in guest_ids}, admin={sh_id in admin_sh_ids}, count={count_before}->{count_after}",
             )
+
+            # 评论点赞、最热排序、举报与后台 reportedOnly（临时评论在 finally 删除）
+            st_cm, _, pl_cm = self.request_json(
+                "POST",
+                f"/api/v1/posts/{target_post}/comments",
+                body={"content": "冒烟测试评论：点赞、最热排序与举报。"},
+                token=self.smoke_token,
+            )
+            temp_comment_id = (
+                ((pl_cm.get("data") or {}).get("commentId") or "")
+                if isinstance(pl_cm, dict)
+                else ""
+            )
+            if temp_comment_id:
+                created_comment_ids.append(temp_comment_id)
+            st_lk1, _, pl_lk1 = self.request_json(
+                "POST", f"/api/v1/comments/{temp_comment_id}/likes", token=self.yufeng_token
+            )
+            st_lk2, _, pl_lk2 = self.request_json(
+                "POST", f"/api/v1/comments/{temp_comment_id}/likes", token=self.yufeng_token
+            )
+            st_ulk, _, pl_ulk = self.request_json(
+                "DELETE", f"/api/v1/comments/{temp_comment_id}/likes", token=self.yufeng_token
+            )
+            st_lk3, _, pl_lk3 = self.request_json(
+                "POST", f"/api/v1/comments/{temp_comment_id}/likes", token=self.yufeng_token
+            )
+            like1 = (pl_lk1.get("data") or {}).get("likeCount") if isinstance(pl_lk1, dict) else None
+            like2 = (pl_lk2.get("data") or {}).get("likeCount") if isinstance(pl_lk2, dict) else None
+            liked1 = (pl_lk1.get("data") or {}).get("liked") if isinstance(pl_lk1, dict) else None
+            liked_un = (pl_ulk.get("data") or {}).get("liked") if isinstance(pl_ulk, dict) else None
+            self.check(
+                "评论点赞幂等与取消",
+                st_cm == 200
+                and bool(temp_comment_id)
+                and st_lk1 == 200
+                and st_lk2 == 200
+                and st_ulk == 200
+                and st_lk3 == 200
+                and like1 == like2
+                and liked1 is True
+                and liked_un is False
+                and (pl_lk3.get("data") or {}).get("liked") is True,
+                f"POST x2/DELETE/POST /comments/{temp_comment_id}/likes",
+                "首次+1、重复不累加、取消 liked=false、再次点赞 liked=true",
+                f"like1={like1}, like2={like2}, liked1={liked1}, un={liked_un}",
+            )
+
+            st_self_report, _, pl_self_report = self.request_json(
+                "POST",
+                f"/api/v1/comments/{temp_comment_id}/reports",
+                body={"reason": "自己举报自己应被拒绝"},
+                token=self.smoke_token,
+            )
+            st_report, _, pl_report = self.request_json(
+                "POST",
+                f"/api/v1/comments/{temp_comment_id}/reports",
+                body={"reason": "冒烟举报测试原因"},
+                token=self.haiyan_token,
+            )
+            st_reported, _, pl_reported = self.request_json(
+                "GET",
+                f"/api/v1/admin/comments?postId={target_post}&reportedOnly=true&page=1&pageSize=50",
+                token=self.admin_token,
+            )
+            reported_items = (
+                ((pl_reported.get("data") or {}).get("items") or [])
+                if isinstance(pl_reported, dict)
+                else []
+            )
+            reported_row = next(
+                (it for it in reported_items if it.get("commentId") == temp_comment_id), None
+            )
+            st_hot_cm, _, pl_hot_cm = self.request_json(
+                "GET",
+                f"/api/v1/public/posts/{target_post}/comments?sort=HOT&page=1&pageSize=20",
+                token=self.yufeng_token,
+            )
+            hot_comments = (
+                ((pl_hot_cm.get("data") or {}).get("items") or [])
+                if isinstance(pl_hot_cm, dict)
+                else []
+            )
+            hot_row = next(
+                (it for it in hot_comments if it.get("commentId") == temp_comment_id), None
+            )
+            hot_counts = [int(it.get("likeCount") or 0) for it in hot_comments]
+            self.check(
+                "评论举报、自身举报拦截与后台 reportedOnly",
+                st_self_report == 400
+                and isinstance(pl_self_report, dict)
+                and pl_self_report.get("code") == CODE_CANNOT_REPORT_OWN_COMMENT
+                and st_report == 200
+                and st_reported == 200
+                and reported_row is not None
+                and int(reported_row.get("reportCount") or 0) >= 1
+                and reported_row.get("latestReportReason") == "冒烟举报测试原因"
+                and st_hot_cm == 200
+                and hot_row is not None
+                and int(hot_row.get("likeCount") or 0) >= 1
+                and hot_counts == sorted(hot_counts, reverse=True),
+                f"report self/other + GET /admin/comments?reportedOnly=true + comments?sort=HOT ({temp_comment_id})",
+                "自身=400/40004；举报=200；后台筛选命中；HOT 中 likeCount>=1 且降序",
+                f"self={st_self_report}/{pl_self_report.get('code') if isinstance(pl_self_report, dict) else ''}, report={st_report}, admin={st_reported}, reported={reported_row is not None}, hot={st_hot_cm}, counts={hot_counts}",
+            )
         finally:
             for cid in reversed(created_comment_ids):
                 self.request_json("DELETE", f"/api/v1/comments/{cid}", token=self.smoke_token)
@@ -1189,14 +1351,41 @@ class SmokeRunner:
             st_stat == 200
             and required_keys.issubset(stat_data.keys())
             and len(trends) == 7
+            and all("postCount" in item for item in trends)
+            and len(stat_data.get("activeUsers") or []) >= 1
             and int(stat_data.get("totalUsers") or 0) >= 6
             and int(stat_data.get("totalPosts") or 0) >= 18
             and len(stat_data.get("topRatedPosts") or []) >= 3
             and len(stat_data.get("topTags") or []) >= 5,
             "GET /api/v1/admin/stats/overview",
-            "200 + 9 大指标齐全 + 7 日趋势 + 高分榜/热门标签非空",
-            f"{st_stat} + users={stat_data.get('totalUsers')} + posts={stat_data.get('totalPosts')}",
+            "200 + 字段齐全 + 7 日 postCount + activeUsers + 高分榜/热门标签非空",
+            f"{st_stat} + users={stat_data.get('totalUsers')} + posts={stat_data.get('totalPosts')} + active={len(stat_data.get('activeUsers') or [])}",
         )
+
+        # 无 LLM 密钥时验证 503/60002 降级；显式配置密钥时验证正常返回
+        llm_key = os.environ.get("LLM_API_KEY") or load_dotenv(REPO_ROOT / ".env").get("LLM_API_KEY") or ""
+        st_ai, _, pl_ai = self.request_json(
+            "POST",
+            "/api/v1/ai/publish-assist",
+            body={"title": "冒烟 AI 降级测试", "content": "验证未配置密钥时的降级响应。"},
+            token=self.yufeng_token,
+        )
+        if not llm_key:
+            self.check(
+                "AI 未配密钥 503/60002 降级",
+                st_ai == 503 and isinstance(pl_ai, dict) and pl_ai.get("code") == CODE_AI_UNAVAILABLE,
+                "POST /api/v1/ai/publish-assist (LLM_API_KEY 为空)",
+                "503 + code 60002",
+                f"{st_ai} + {pl_ai.get('code') if isinstance(pl_ai, dict) else pl_ai}",
+            )
+        else:
+            self.check(
+                "AI 接口已配置密钥可调用",
+                st_ai == 200 and isinstance(pl_ai, dict) and pl_ai.get("code") == CODE_OK,
+                "POST /api/v1/ai/publish-assist (LLM_API_KEY 已配置)",
+                "200 + code 0",
+                f"{st_ai} + {pl_ai.get('code') if isinstance(pl_ai, dict) else pl_ai}",
+            )
 
         # 7.2 RBAC 角色保护与权限树、敏感词检测
         st_roles, _, pl_roles = self.request_json("GET", "/api/v1/admin/roles", token=self.admin_token)
