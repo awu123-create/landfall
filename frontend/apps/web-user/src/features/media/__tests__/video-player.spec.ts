@@ -233,3 +233,54 @@ describe("VideoPlayer · hls.js 错误处理", () => {
     expect(screen.queryByRole("button", { name: "重新加载媒体" })).toBeNull();
   });
 });
+
+describe("VideoPlayer 签名重载后续播", () => {
+  it("首次致命错误后重取签名，并在新地址 loadedmetadata 时回到原播放位置", async () => {
+    const errors: Array<(...args: unknown[]) => void> = [];
+    class ResumeHls {
+      static isSupported(): boolean {
+        return true;
+      }
+
+      attachMedia = vi.fn();
+      loadSource = vi.fn();
+      destroy = vi.fn();
+
+      on(event: string, callback: (...args: unknown[]) => void): void {
+        if (event === "hlsError") errors.push(callback);
+      }
+    }
+    const loader = vi.fn(async () => ResumeHls as unknown as HlsModule);
+
+    const { container, rerender, emitted } = render(VideoPlayer, {
+      props: {
+        media: { ...baseMedia, playMode: "HLS", hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=1&sig=x" },
+        hlsLoader: loader,
+      },
+    });
+    const video = container.querySelector("video") as HTMLVideoElement;
+    let currentTime = 42;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => {
+        currentTime = value;
+      },
+    });
+
+    await waitFor(() => expect(errors).toHaveLength(1));
+    const notify = errors[0];
+    expect(notify).toBeDefined();
+    notify?.("hlsError", { fatal: true });
+    expect(emitted().reload).toHaveLength(1);
+
+    await rerender({
+      media: { ...baseMedia, playMode: "HLS", hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=2&sig=y" },
+      hlsLoader: loader,
+    });
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(currentTime).toBe(42);
+  });
+});
