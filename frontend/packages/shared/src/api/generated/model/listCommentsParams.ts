@@ -8,6 +8,7 @@
 
 export type ListCommentsParams = {
   rootId?: string;
+  sort?: string;
   page?: number;
   pageSize?: number;
 };

@@ -39,6 +39,15 @@ public class UserInteractionCleanupService {
         affected.addAll(distinctPostIds("post_ratings", userId));
         affected.addAll(selectPostIds(
                 "SELECT DISTINCT post_id FROM comments WHERE user_id = ?::uuid AND status <> 'DELETED'", userId));
+        // 评论点赞/举报虽然不改 posts 计数，但会影响评论所属作品的评论可见性，一并纳入加锁范围。
+        affected.addAll(selectPostIds(
+                "SELECT DISTINCT c.post_id FROM comment_likes l JOIN comments c ON c.id = l.comment_id"
+                        + " WHERE l.user_id = ?::uuid",
+                userId));
+        affected.addAll(selectPostIds(
+                "SELECT DISTINCT c.post_id FROM comment_reports r JOIN comments c ON c.id = r.comment_id"
+                        + " WHERE r.reporter_id = ?::uuid",
+                userId));
         return Set.copyOf(affected);
     }
 
@@ -50,12 +59,22 @@ public class UserInteractionCleanupService {
         // 已删评论不再变动；未删评论（含其作为根评论的）统一转 DELETED 终态。
         Set<UUID> commentedPostIds = selectPostIds(
                 "SELECT DISTINCT post_id FROM comments WHERE user_id = ?::uuid AND status <> 'DELETED'", userId);
+        Set<UUID> likedCommentPostIds = selectPostIds(
+                "SELECT DISTINCT c.post_id FROM comment_likes l JOIN comments c ON c.id = l.comment_id"
+                        + " WHERE l.user_id = ?::uuid",
+                userId);
+        Set<UUID> reportedCommentPostIds = selectPostIds(
+                "SELECT DISTINCT c.post_id FROM comment_reports r JOIN comments c ON c.id = r.comment_id"
+                        + " WHERE r.reporter_id = ?::uuid",
+                userId);
 
         Set<UUID> affectedPostIds = new LinkedHashSet<>();
         affectedPostIds.addAll(likeCounts.keySet());
         affectedPostIds.addAll(collectCounts.keySet());
         affectedPostIds.addAll(ratedPostIds);
         affectedPostIds.addAll(commentedPostIds);
+        affectedPostIds.addAll(likedCommentPostIds);
+        affectedPostIds.addAll(reportedCommentPostIds);
         if (affectedPostIds.isEmpty()) {
             return;
         }
@@ -68,6 +87,22 @@ public class UserInteractionCleanupService {
         jdbcTemplate.update(
                 "UPDATE comments SET status = 'DELETED' WHERE user_id = ?::uuid AND status <> 'DELETED'",
                 userId.toString());
+
+        // 删号时扣回该用户点过的评论赞与提过的举报，并删除明细，避免评论计数残留幽灵数字。
+        jdbcTemplate.update(
+                "UPDATE comments c SET like_count = GREATEST(c.like_count - s.cnt, 0)"
+                        + " FROM (SELECT comment_id, COUNT(*) AS cnt FROM comment_likes"
+                        + "       WHERE user_id = ?::uuid GROUP BY comment_id) s"
+                        + " WHERE c.id = s.comment_id",
+                userId.toString());
+        jdbcTemplate.update("DELETE FROM comment_likes WHERE user_id = ?::uuid", userId.toString());
+        jdbcTemplate.update(
+                "UPDATE comments c SET report_count = GREATEST(c.report_count - s.cnt, 0)"
+                        + " FROM (SELECT comment_id, COUNT(*) AS cnt FROM comment_reports"
+                        + "       WHERE reporter_id = ?::uuid GROUP BY comment_id) s"
+                        + " WHERE c.id = s.comment_id",
+                userId.toString());
+        jdbcTemplate.update("DELETE FROM comment_reports WHERE reporter_id = ?::uuid", userId.toString());
 
         for (Map.Entry<UUID, Long> entry : likeCounts.entrySet()) {
             postInteractionSupport.addLikeCount(

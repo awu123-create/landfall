@@ -46,6 +46,8 @@ function rootComment(overrides: Partial<CommentItemResp> = {}): CommentItemResp 
     content: "第二张的光太好了",
     createdAt: "2026-12-09T10:00:00Z",
     replyCount: 0,
+    likeCount: 0,
+    liked: false,
     replies: [],
     ...overrides,
   };
@@ -65,6 +67,8 @@ function reply(
     content,
     createdAt: "2026-12-09T11:00:00Z",
     replyCount: 0,
+    likeCount: 0,
+    liked: false,
     ...overrides,
   };
 }
@@ -146,7 +150,11 @@ describe("rating box and comment panel", () => {
 
     expect(await findByText("第二张的光太好了")).toBeTruthy();
     expect(getByRole("button", { name: "展开 3 条回复" })).toBeTruthy();
-    expect(listCommentsMock).toHaveBeenCalledWith(POST_ID, { page: 1, pageSize: 20 });
+    expect(listCommentsMock).toHaveBeenCalledWith(POST_ID, {
+      page: 1,
+      pageSize: 20,
+      sort: "LATEST",
+    });
     expect(listCommentsMock).not.toHaveBeenCalledWith(
       POST_ID,
       expect.objectContaining({ rootId: "" }),
@@ -236,7 +244,11 @@ describe("rating box and comment panel", () => {
 
     expect(await findByText("第二条一级评论")).toBeTruthy();
     await waitFor(() => expect(getAllByTestId("comment-item")).toHaveLength(2));
-    expect(listCommentsMock).toHaveBeenLastCalledWith(POST_ID, { page: 2, pageSize: 20 });
+    expect(listCommentsMock).toHaveBeenLastCalledWith(POST_ID, {
+      page: 2,
+      pageSize: 20,
+      sort: "LATEST",
+    });
   });
 
   it("回复目标不可用时展示友好提示", async () => {

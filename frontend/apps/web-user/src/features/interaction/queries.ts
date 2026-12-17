@@ -5,14 +5,18 @@ import {
   deleteComment,
   interactionState,
   like as likePost,
+  likeComment,
   listComments,
+  reportComment,
   myCollections,
   rate,
   ratingState,
   uncollect as uncollectPost,
   unlike as unlikePost,
+  unlikeComment,
   type BatchInteractionStateResp,
   type CommentItemResp,
+  type CommentLikeStateResp,
   type CreateCommentReq,
   type PageResultCommentItemResp,
   type PageResultMyCollectedPostRow,
@@ -36,18 +40,24 @@ import {
   mockInteractionState,
   mockRate,
   mockRatingState,
+  mockReportComment,
+  mockToggleCommentLike,
   toggleMockInteraction,
   type MockInteractionSeed,
 } from "./mock-interaction";
 
 export type InteractionAction = "like" | "unlike" | "collect" | "uncollect";
 
+/** 评论排序：最新（时间倒序）与最热（点赞数倒序、时间倒序）。 */
+export type CommentSort = "LATEST" | "HOT";
+
 export const interactionKeys = {
   all: ["interaction"] as const,
   state: (postId: string) => [...interactionKeys.all, "state", postId] as const,
   rating: (postId: string) => [...interactionKeys.all, "rating", postId] as const,
   comments: (postId: string) => [...interactionKeys.all, "comments", postId] as const,
-  rootComments: (postId: string) => [...interactionKeys.comments(postId), "roots"] as const,
+  rootComments: (postId: string, sort: CommentSort = "LATEST") =>
+    [...interactionKeys.comments(postId), "roots", sort] as const,
   replies: (postId: string, rootId: string) =>
     [...interactionKeys.comments(postId), "replies", rootId] as const,
   batch: (postIds: string) => [...interactionKeys.all, "batch", postIds] as const,
@@ -137,19 +147,23 @@ export function useRateMutation(postId: MaybeRefOrGetter<string>) {
   });
 }
 
-/** 一级评论无限分页（含前两条回复预览）。 */
-export function useCommentsQuery(postId: MaybeRefOrGetter<string>) {
+/** 一级评论无限分页（含前两条回复预览）；sort 默认最新，可切最热。 */
+export function useCommentsQuery(
+  postId: MaybeRefOrGetter<string>,
+  sort: MaybeRefOrGetter<CommentSort> = "LATEST",
+) {
   return useInfiniteQuery({
-    queryKey: computed(() => interactionKeys.rootComments(toValue(postId))),
+    queryKey: computed(() => interactionKeys.rootComments(toValue(postId), toValue(sort))),
     initialPageParam: 1,
     queryFn: ({ pageParam }): Promise<PageResultCommentItemResp> => {
       const id = toValue(postId);
       if (isMockFeedEnabled()) {
-        return Promise.resolve(mockComments(id, { page: pageParam }));
+        return Promise.resolve(mockComments(id, { page: pageParam, sort: toValue(sort) }));
       }
       return listComments(id, {
         page: pageParam,
         pageSize: 20,
+        sort: toValue(sort),
       }) as unknown as Promise<PageResultCommentItemResp>;
     },
     getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length + 1 : undefined),
@@ -293,6 +307,41 @@ export function useCollectionRemovalMutation() {
       );
       void queryClient.invalidateQueries({ queryKey: interactionKeys.state(postId) });
       void queryClient.invalidateQueries({ queryKey: feedKeys.detail(postId) });
+    },
+  });
+}
+
+/** 评论点赞 / 取消点赞：成功后就地失效评论列表，让 likeCount 与 liked 同后端对齐。 */
+export function useCommentLikeMutation(postId: MaybeRefOrGetter<string>) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: { commentId: string; like: boolean }): Promise<CommentLikeStateResp> => {
+      if (isMockFeedEnabled()) {
+        return Promise.resolve(mockToggleCommentLike(toValue(postId), input.commentId, input.like));
+      }
+      return input.like ? likeComment(input.commentId) : unlikeComment(input.commentId);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(toValue(postId)) });
+    },
+  });
+}
+
+/** 举报评论：成功后失效评论缓存（后台举报计数变化）。 */
+export function useCommentReportMutation(postId: MaybeRefOrGetter<string>) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: { commentId: string; reason: string }): Promise<void> => {
+      if (isMockFeedEnabled()) {
+        mockReportComment(toValue(postId), input.commentId, input.reason);
+        return Promise.resolve();
+      }
+      return reportComment(input.commentId, { reason: input.reason }) as unknown as Promise<void>;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(toValue(postId)) });
     },
   });
 }

@@ -13,6 +13,8 @@ export type ListComments1Params = {
   status?: string;
   /** 按评论正文关键词模糊搜索 */
   keyword?: string;
+  /** 只看被举报过的评论，并按举报次数倒序 */
+  reportedOnly?: boolean;
   /** 页码，从 1 起算 */
   page?: number;
   /** 每页条数 */

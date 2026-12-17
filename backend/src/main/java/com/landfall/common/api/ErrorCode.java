@@ -55,6 +55,7 @@ public enum ErrorCode {
     CANNOT_RATE_OWN_POST(40001, HttpStatus.BAD_REQUEST, "不能给自己的作品评分"),
     RATING_OUT_OF_RANGE(40002, HttpStatus.BAD_REQUEST, "评分必须在 1~5 之间"),
     COMMENT_PARENT_NOT_FOUND(40003, HttpStatus.BAD_REQUEST, "父评论不存在或不属于该作品"),
+    CANNOT_REPORT_OWN_COMMENT(40004, HttpStatus.BAD_REQUEST, "不能举报自己的评论"),
 
     // 包 5 社交与关注 (500xx)
     CANNOT_FOLLOW_SELF(50001, HttpStatus.BAD_REQUEST, "不能关注自己"),

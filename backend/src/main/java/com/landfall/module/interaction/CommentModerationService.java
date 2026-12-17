@@ -51,7 +51,15 @@ public class CommentModerationService {
     private static final String DELETED_USER_NICKNAME = "已注销用户";
 
     private static final String SELECT_COLUMNS =
-            "SELECT c.id, c.post_id, c.user_id, c.content, c.status, c.root_id, c.created_at FROM comments c";
+            """
+            SELECT c.id, c.post_id, c.user_id, c.content, c.status, c.root_id, c.created_at,
+                   c.report_count,
+                   (SELECT r.reason FROM comment_reports r
+                     WHERE r.comment_id = c.id
+                     ORDER BY r.created_at DESC, r.id DESC
+                     LIMIT 1) AS latest_report_reason
+              FROM comments c
+            """;
 
     private final JdbcTemplate jdbcTemplate;
     private final PostInteractionSupport postInteractionSupport;
@@ -101,6 +109,10 @@ public class CommentModerationService {
             where.append(" AND c.content ILIKE ? ESCAPE '\\'");
             args.add(keywordPattern);
         }
+        boolean reportedOnly = Boolean.TRUE.equals(query.reportedOnly());
+        if (reportedOnly) {
+            where.append(" AND c.report_count > 0");
+        }
 
         String countSql = "SELECT COUNT(*) FROM comments c" + where;
         Long counted = query(countSql, args, (rs, rowNum) -> rs.getLong(1)).stream()
@@ -110,7 +122,10 @@ public class CommentModerationService {
             return PageResult.of(List.of(), pageQuery, 0L);
         }
 
-        String pageSql = SELECT_COLUMNS + where + " ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?";
+        String orderSql = reportedOnly
+                ? " ORDER BY c.report_count DESC, c.created_at DESC, c.id DESC LIMIT ? OFFSET ?"
+                : " ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?";
+        String pageSql = SELECT_COLUMNS + where + orderSql;
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(pageQuery.pageSize());
         pageArgs.add(pageQuery.offset());
@@ -221,6 +236,8 @@ public class CommentModerationService {
                 rs.getString("content"),
                 rs.getString("status"),
                 rs.getObject("root_id", UUID.class),
+                rs.getInt("report_count"),
+                rs.getString("latest_report_reason"),
                 createdAt == null ? null : createdAt.toInstant());
     }
 
@@ -234,6 +251,8 @@ public class CommentModerationService {
                 row.content(),
                 row.status(),
                 row.rootId(),
+                row.reportCount(),
+                row.latestReportReason(),
                 row.createdAt());
     }
 
@@ -261,5 +280,7 @@ public class CommentModerationService {
             String content,
             String status,
             UUID rootId,
+            int reportCount,
+            String latestReportReason,
             java.time.Instant createdAt) {}
 }

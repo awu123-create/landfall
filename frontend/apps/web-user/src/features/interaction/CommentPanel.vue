@@ -5,10 +5,13 @@ import { computed, ref, watch } from "vue";
 import { useCurrentUserQuery } from "@/features/auth";
 import { useAuthSessionStore } from "@/stores/auth-session";
 import {
+  useCommentLikeMutation,
+  useCommentReportMutation,
   useCommentsQuery,
   useCreateCommentMutation,
   useDeleteCommentMutation,
   useRepliesQuery,
+  type CommentSort,
 } from "./queries";
 
 const props = defineProps<{ postId: string }>();
@@ -19,14 +22,20 @@ const content = ref("");
 const replyTo = ref<{ commentId: string; rootId: string; nickname: string } | null>(null);
 const expandedRootId = ref<string | null>(null);
 const errorMessage = ref<string | null>(null);
+const sort = ref<CommentSort>("LATEST");
+const reportTarget = ref<{ commentId: string; nickname: string } | null>(null);
+const reportReason = ref("");
+const reportMessage = ref<string | null>(null);
 
-const commentsQuery = useCommentsQuery(() => props.postId);
+const commentsQuery = useCommentsQuery(() => props.postId, sort);
 const repliesQuery = useRepliesQuery(
   () => props.postId,
   () => expandedRootId.value ?? "",
 );
 const createMutation = useCreateCommentMutation(() => props.postId);
 const deleteMutation = useDeleteCommentMutation(() => props.postId);
+const commentLikeMutation = useCommentLikeMutation(() => props.postId);
+const commentReportMutation = useCommentReportMutation(() => props.postId);
 
 function flattenCommentPages(pages: readonly PageResultCommentItemResp[]) {
   const seen = new Set<string>();
@@ -100,6 +109,48 @@ function toggleReplies(rootId: string): void {
   expandedRootId.value = expandedRootId.value === rootId ? null : rootId;
 }
 
+function changeSort(next: CommentSort): void {
+  if (sort.value === next) return;
+  sort.value = next;
+}
+
+async function toggleCommentLike(comment: { commentId: string; liked?: boolean }): Promise<void> {
+  errorMessage.value = null;
+  if (openLogin("登录后即可点赞")) return;
+  try {
+    await commentLikeMutation.mutateAsync({ commentId: comment.commentId, like: !comment.liked });
+  } catch (error) {
+    if (isApiError(error) && (error.code === 20001 || error.code === 20006)) return;
+    errorMessage.value = isApiError(error) ? error.message : "点赞失败，请稍后重试";
+  }
+}
+
+function startReport(commentId: string, nickname: string): void {
+  if (openLogin("登录后即可举报")) return;
+  reportTarget.value = { commentId, nickname };
+  reportReason.value = "";
+  reportMessage.value = null;
+}
+
+async function submitReport(): Promise<void> {
+  const target = reportTarget.value;
+  const reason = reportReason.value.trim();
+  if (!target || reason.length === 0) return;
+  reportMessage.value = null;
+  try {
+    await commentReportMutation.mutateAsync({ commentId: target.commentId, reason });
+    reportMessage.value = "已收到举报，管理员会尽快处理";
+    reportTarget.value = null;
+    reportReason.value = "";
+  } catch (error) {
+    if (isApiError(error) && error.code === 40004) {
+      reportMessage.value = "不能举报自己的评论";
+      return;
+    }
+    reportMessage.value = isApiError(error) ? error.message : "举报失败，请稍后重试";
+  }
+}
+
 function loadMoreComments(): void {
   if (commentsQuery.hasNextPage.value && !commentsQuery.isFetchingNextPage.value) {
     void commentsQuery.fetchNextPage();
@@ -115,7 +166,31 @@ function loadMoreReplies(): void {
 
 <template>
   <section class="flex flex-col gap-3" data-testid="comment-panel">
-    <h2 class="text-sm font-semibold text-foreground">评论 {{ total }}</h2>
+    <div class="flex items-center gap-3">
+      <h2 class="text-sm font-semibold text-foreground">评论 {{ total }}</h2>
+      <div class="ml-auto flex items-center gap-1 text-xs" role="group" aria-label="评论排序">
+        <button
+          type="button"
+          class="rounded px-2 py-0.5"
+          :class="
+            sort === 'LATEST' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
+          "
+          :aria-pressed="sort === 'LATEST'"
+          @click="changeSort('LATEST')"
+        >
+          最新
+        </button>
+        <button
+          type="button"
+          class="rounded px-2 py-0.5"
+          :class="sort === 'HOT' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'"
+          :aria-pressed="sort === 'HOT'"
+          @click="changeSort('HOT')"
+        >
+          最热
+        </button>
+      </div>
+    </div>
 
     <p
       v-if="commentsQuery.isPending.value && items.length === 0"
@@ -163,6 +238,16 @@ function loadMoreReplies(): void {
           回复
         </button>
         <button
+          type="button"
+          class="inline-flex items-center gap-1"
+          :class="comment.liked ? 'text-brand' : 'text-muted-foreground hover:text-foreground'"
+          :aria-label="`点赞评论 ${comment.nickname}`"
+          :aria-pressed="comment.liked"
+          @click="toggleCommentLike(comment)"
+        >
+          {{ comment.liked ? "♥" : "♡" }} {{ comment.likeCount ?? 0 }}
+        </button>
+        <button
           v-if="comment.userId === viewerId"
           type="button"
           class="text-muted-foreground hover:text-destructive"
@@ -170,6 +255,15 @@ function loadMoreReplies(): void {
           @click="remove(comment.commentId)"
         >
           删除
+        </button>
+        <button
+          v-if="comment.userId !== viewerId"
+          type="button"
+          class="text-muted-foreground hover:text-destructive"
+          :aria-label="`举报 ${comment.nickname} 的评论`"
+          @click="startReport(comment.commentId, comment.nickname)"
+        >
+          举报
         </button>
         <button
           v-if="expandedRootId === comment.commentId"
@@ -188,6 +282,44 @@ function loadMoreReplies(): void {
         >
           展开 {{ comment.replyCount }} 条回复
         </button>
+      </div>
+
+      <div
+        v-if="reportTarget?.commentId === comment.commentId"
+        class="flex flex-col gap-2 rounded-md border border-border p-2"
+        data-testid="report-form"
+      >
+        <p class="text-xs text-muted-foreground">举报 @{{ reportTarget?.nickname }} 的评论</p>
+        <textarea
+          v-model="reportReason"
+          rows="2"
+          maxlength="200"
+          class="w-full rounded-md border border-border bg-background p-1.5 text-xs"
+          placeholder="请填写举报原因（如：广告引流 / 不友善 / 违法内容）"
+          aria-label="举报原因"
+        />
+        <div class="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            :disabled="commentReportMutation.isPending.value || reportReason.trim().length === 0"
+            @click="submitReport"
+          >
+            提交举报
+          </Button>
+          <button type="button" class="text-xs text-muted-foreground" @click="reportTarget = null">
+            取消
+          </button>
+          <p
+            v-if="reportMessage"
+            class="text-xs"
+            :class="
+              reportMessage.startsWith('已收到') ? 'text-muted-foreground' : 'text-destructive'
+            "
+          >
+            {{ reportMessage }}
+          </p>
+        </div>
       </div>
 
       <div

@@ -105,7 +105,7 @@ export function mockRate(postId: string, score: number): PostRatingStateResp {
 
 export function mockComments(
   postId: string,
-  params: { rootId?: string; page?: number },
+  params: { rootId?: string; page?: number; sort?: "LATEST" | "HOT" },
 ): PageResultCommentItemResp {
   const all = comments.get(postId) ?? [];
   const page = params.page ?? 1;
@@ -114,7 +114,11 @@ export function mockComments(
     return { items, page: 1, pageSize: 20, total: items.length, hasMore: false };
   }
   const roots = all.filter((item) => !item.rootId);
-  return { items: roots, page, pageSize: 20, total: roots.length, hasMore: false };
+  const ordered =
+    params.sort === "HOT"
+      ? [...roots].sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
+      : roots;
+  return { items: ordered, page, pageSize: 20, total: ordered.length, hasMore: false };
 }
 
 export function mockCreateComment(postId: string, req: CreateCommentReq): CommentItemResp {
@@ -130,6 +134,8 @@ export function mockCreateComment(postId: string, req: CreateCommentReq): Commen
     rootId: parent ? (parent.rootId ?? parent.commentId) : undefined,
     replyToNickname: parent?.nickname,
     replyCount: 0,
+    likeCount: 0,
+    liked: false,
     replies: [],
   };
   comments.set(postId, [item, ...all]);
@@ -143,3 +149,31 @@ export function mockDeleteComment(postId: string, commentId: string): void {
     all.filter((item) => item.commentId !== commentId),
   );
 }
+
+/** 演示模式：切换某条评论的点赞状态，返回最新 likeCount / liked。 */
+export function mockToggleCommentLike(
+  postId: string,
+  commentId: string,
+  like: boolean,
+): { likeCount: number; liked: boolean } {
+  const all = comments.get(postId) ?? [];
+  const target = all.find((item) => item.commentId === commentId);
+  if (!target) {
+    return { likeCount: 0, liked: false };
+  }
+  const current = target.likeCount ?? 0;
+  const nextLiked = like;
+  const nextCount = like
+    ? target.liked
+      ? current
+      : current + 1
+    : target.liked
+      ? Math.max(0, current - 1)
+      : current;
+  target.liked = nextLiked;
+  target.likeCount = nextCount;
+  return { likeCount: nextCount, liked: nextLiked };
+}
+
+/** 演示模式：举报评论（只做本地空实现，无需返回统计）。 */
+export function mockReportComment(_postId: string, _commentId: string, _reason: string): void {}

@@ -17,4 +17,6 @@ record CommentItemResp(
         UUID rootId,
         String replyToNickname,
         Long replyCount,
+        @Schema(description = "评论点赞数", requiredMode = Schema.RequiredMode.REQUIRED) long likeCount,
+        @Schema(description = "当前访问者是否已点赞该评论；游客恒为 false", requiredMode = Schema.RequiredMode.REQUIRED) boolean liked,
         List<CommentItemResp> replies) {}
