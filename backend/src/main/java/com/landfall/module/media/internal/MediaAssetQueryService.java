@@ -35,6 +35,7 @@ class MediaAssetQueryService {
     private static final String POST_MEDIA_SQL =
             """
             SELECT id, media_type, object_key, thumbnail_key, cover_key, hls_key, play_mode,
+                   (metadata ->> 'playlist') IS NOT NULL AS has_playlist,
                    metadata ->> 'width' AS width,
                    metadata ->> 'height' AS height,
                    metadata ->> 'durationSeconds' AS duration_seconds
@@ -45,10 +46,13 @@ class MediaAssetQueryService {
 
     private final JdbcTemplate jdbcTemplate;
     private final StorageAdapter storageAdapter;
+    private final MediaPlaylistSigner mediaPlaylistSigner;
 
-    MediaAssetQueryService(JdbcTemplate jdbcTemplate, StorageAdapter storageAdapter) {
+    MediaAssetQueryService(
+            JdbcTemplate jdbcTemplate, StorageAdapter storageAdapter, MediaPlaylistSigner mediaPlaylistSigner) {
         this.jdbcTemplate = jdbcTemplate;
         this.storageAdapter = storageAdapter;
+        this.mediaPlaylistSigner = mediaPlaylistSigner;
     }
 
     /**
@@ -93,7 +97,7 @@ class MediaAssetQueryService {
                             resultSet.getString("media_type"),
                             presignedUrl(resultSet.getString("object_key")),
                             coverUrlOfView(resultSet),
-                            presignedUrl(resultSet.getString("hls_key")),
+                            hlsUrlOfView(resultSet),
                             resultSet.getString("play_mode"),
                             parseInteger(resultSet.getString("width")),
                             parseInteger(resultSet.getString("height")),
@@ -116,6 +120,20 @@ class MediaAssetQueryService {
         }
         // 图片详情与编辑九宫格优先轻量缩略图，无缩略图时前端回退 rawUrl
         return presignedUrl(resultSet.getString("thumbnail_key"));
+    }
+
+    /**
+     * HLS 就绪时下发「签名播放列表地址」而不是切片直链：m3u8 里的 stream.ts 需要服务端改写为预签名地址。
+     *
+     * <p>未转码完成（play_mode 仍为 RANGE）或缺少 playlist 时返回 null，前端据此回退原生 Range 播放。
+     */
+    private String hlsUrlOfView(ResultSet resultSet) throws SQLException {
+        if (!"HLS".equals(resultSet.getString("play_mode")) || !resultSet.getBoolean("has_playlist")) {
+            return null;
+        }
+        return mediaPlaylistSigner
+                .signedPlaylistPath(resultSet.getObject("id", UUID.class))
+                .orElse(null);
     }
 
     private String presignedUrl(String objectKey) {
