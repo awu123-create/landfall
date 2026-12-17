@@ -254,7 +254,11 @@ describe("VideoPlayer 签名重载后续播", () => {
 
     const { container, rerender, emitted } = render(VideoPlayer, {
       props: {
-        media: { ...baseMedia, playMode: "HLS", hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=1&sig=x" },
+        media: {
+          ...baseMedia,
+          playMode: "HLS",
+          hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=1&sig=x",
+        },
         hlsLoader: loader,
       },
     });
@@ -275,7 +279,11 @@ describe("VideoPlayer 签名重载后续播", () => {
     expect(emitted().reload).toHaveLength(1);
 
     await rerender({
-      media: { ...baseMedia, playMode: "HLS", hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=2&sig=y" },
+      media: {
+        ...baseMedia,
+        playMode: "HLS",
+        hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=2&sig=y",
+      },
       hlsLoader: loader,
     });
     await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
