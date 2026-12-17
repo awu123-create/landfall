@@ -35,6 +35,12 @@ public enum ErrorCode {
     MEDIA_TYPE_MISMATCH(30109, HttpStatus.BAD_REQUEST, "图文与视频不能混排"),
     MEDIA_UPLOAD_INCOMPLETE(30112, HttpStatus.BAD_REQUEST, "媒体文件尚未完成对象存储直传"),
     MEDIA_UPLOAD_METADATA_MISMATCH(30113, HttpStatus.BAD_REQUEST, "对象存储文件大小或类型与上传声明不符"),
+    // 跨机转码编排与签名播放列表（30114~30118）
+    MEDIA_TRANSCODE_JOB_NOT_FOUND(30114, HttpStatus.NOT_FOUND, "转码任务不存在或不在处理中"),
+    MEDIA_PLAYLIST_NOT_READY(30115, HttpStatus.NOT_FOUND, "视频播放列表尚未就绪"),
+    MEDIA_PLAYLIST_SIGNATURE_INVALID(30116, HttpStatus.NOT_FOUND, "播放列表签名无效或已过期"),
+    MEDIA_PLAYLIST_TOO_LARGE(30117, HttpStatus.BAD_REQUEST, "播放列表索引文本超过大小上限"),
+    MEDIA_WORKER_UNAUTHORIZED(30118, HttpStatus.FORBIDDEN, "转码任务接口调用凭据无效"),
 
     // 包 2 标签写入限制 (302xx；30204 标签重命名重名已随后台改标签名下线退役，禁止复用)
     TAG_COUNT_EXCEEDED(30201, HttpStatus.BAD_REQUEST, "标签数量超过上限"),
