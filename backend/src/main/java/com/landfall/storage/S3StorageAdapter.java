@@ -58,6 +58,7 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
     private final SdkHttpClient httpClient;
     private final S3Client s3Client;
     private final S3Presigner presigner;
+    private final S3Presigner internalPresigner;
 
     public S3StorageAdapter(StorageProperties properties) {
         this.properties = properties;
@@ -80,17 +81,9 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
                 .build();
-        // 预签名纯本地离线计算，必须用浏览器可达的 publicEndpoint 做 Host 签名。
-        this.presigner = S3Presigner.builder()
-                .endpointOverride(properties.publicEndpoint())
-                .region(Region.of(properties.region()))
-                .credentialsProvider(StaticCredentialsProvider.create(
-                        AwsBasicCredentials.create(properties.accessKey(), properties.secretKey())))
-                .serviceConfiguration(S3Configuration.builder()
-                        .pathStyleAccessEnabled(properties.pathStyleAccess())
-                        .checksumValidationEnabled(false)
-                        .build())
-                .build();
+        // 预签名纯本地离线计算：浏览器用 publicEndpoint，容器内服务（media-worker）用内网 endpoint。
+        this.presigner = buildPresigner(properties.publicEndpoint());
+        this.internalPresigner = buildPresigner(properties.endpoint());
     }
 
     /**
@@ -134,6 +127,11 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
 
     @Override
     public PresignedRequest presignPut(String objectKey, String contentType, String sha256Hex) {
+        return presignPutWith(presigner, objectKey, contentType, sha256Hex);
+    }
+
+    private PresignedRequest presignPutWith(
+            S3Presigner targetPresigner, String objectKey, String contentType, String sha256Hex) {
         requireValidObjectKey(objectKey);
         if (contentType == null || contentType.isBlank()) {
             throw new IllegalArgumentException("contentType must not be blank");
@@ -145,11 +143,11 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
                 .contentType(contentType)
                 .checksumSHA256(base64Sha256)
                 .build();
-        PresignedPutObjectRequest presigned = presigner.presignPutObject(PutObjectPresignRequest.builder()
+        PresignedPutObjectRequest presigned = targetPresigner.presignPutObject(PutObjectPresignRequest.builder()
                 .signatureDuration(properties.uploadUrlTtl())
                 .putObjectRequest(putObjectRequest)
                 .build());
-        // 浏览器自动携带 Host 且禁止脚本 setRequestHeader("Host")，签名头必须剔除 host。
+        // 客户端自动携带 Host 且禁止脚本 setRequestHeader("Host")，签名头必须剔除 host。
         return new PresignedRequest(
                 "PUT",
                 presigned.url().toString(),
@@ -159,8 +157,22 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
 
     @Override
     public PresignedRequest presignGet(String objectKey) {
+        return presignGetWith(presigner, objectKey);
+    }
+
+    @Override
+    public PresignedRequest presignGetInternal(String objectKey) {
+        return presignGetWith(internalPresigner, objectKey);
+    }
+
+    @Override
+    public PresignedRequest presignPutInternal(String objectKey, String contentType, String sha256Hex) {
+        return presignPutWith(internalPresigner, objectKey, contentType, sha256Hex);
+    }
+
+    private PresignedRequest presignGetWith(S3Presigner targetPresigner, String objectKey) {
         requireValidObjectKey(objectKey);
-        PresignedGetObjectRequest presigned = presigner.presignGetObject(GetObjectPresignRequest.builder()
+        PresignedGetObjectRequest presigned = targetPresigner.presignGetObject(GetObjectPresignRequest.builder()
                 .signatureDuration(properties.readUrlTtl())
                 .getObjectRequest(GetObjectRequest.builder()
                         .bucket(properties.bucket())
@@ -172,6 +184,19 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
                 presigned.url().toString(),
                 flattenSignedHeaders(presigned.signedHeaders()),
                 presigned.expiration());
+    }
+
+    private S3Presigner buildPresigner(java.net.URI endpoint) {
+        return S3Presigner.builder()
+                .endpointOverride(endpoint)
+                .region(Region.of(properties.region()))
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(properties.accessKey(), properties.secretKey())))
+                .serviceConfiguration(S3Configuration.builder()
+                        .pathStyleAccessEnabled(properties.pathStyleAccess())
+                        .checksumValidationEnabled(false)
+                        .build())
+                .build();
     }
 
     @Override

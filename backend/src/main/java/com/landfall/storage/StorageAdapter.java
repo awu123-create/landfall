@@ -20,6 +20,24 @@ public interface StorageAdapter {
     PresignedRequest presignGet(String objectKey);
 
     /**
+     * 供<strong>容器内服务</strong>（如 media-worker）直读的预签名地址：Host 用内网 {@code endpoint} 签名。
+     *
+     * <p>浏览器可达的 {@code publicEndpoint} 在容器里往往解析到容器自身（如 {@code localhost:9000}），
+     * 不能给同网络内的服务使用；默认实现退化为 {@link #presignGet}，仅对象存储在实现内网端点时覆盖。
+     */
+    default PresignedRequest presignGetInternal(String objectKey) {
+        return presignGet(objectKey);
+    }
+
+    /**
+     * 供<strong>容器内服务</strong>直传的预签名 PUT：语义与 {@link #presignPut} 完全一致（仍绑定摘要），
+     * 只是 Host 用内网 {@code endpoint} 签名。
+     */
+    default PresignedRequest presignPutInternal(String objectKey, String contentType, String sha256Hex) {
+        return presignPut(objectKey, contentType, sha256Hex);
+    }
+
+    /**
      * HEAD 查询对象元数据；对象不存在时返回 {@link Optional#empty()}，权限/网络/超时故障按异常抛出。
      */
     Optional<ObjectInfo> inspect(String objectKey);

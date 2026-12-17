@@ -58,6 +58,11 @@ class MediaTranscodeService {
               FROM media_assets
              WHERE media_type = 'VIDEO'
                AND object_key IS NOT NULL
+               -- 只挑满足对象 Key 合法性的行：历史遗留的 '/xxx' 或含空白的脏 key 不应卡死整个队列
+               AND object_key <> ''
+               AND object_key NOT LIKE '/%'
+               AND position('..' in object_key) = 0
+               AND object_key !~ '[[:space:][:cntrl:]]'
                AND (
                     transcode_status = 'FALLBACK_READY'
                     OR (transcode_status = 'PROCESSING'
@@ -172,9 +177,24 @@ class MediaTranscodeService {
             return Optional.empty();
         }
 
-        PresignedRequest source = storageAdapter.presignGet(candidate.objectKey());
-        return Optional.of(new TranscodeJobResp(
-                candidate.assetId(), source.url(), source.expiresAt().toString(), streamKey(candidate.assetId())));
+        try {
+            PresignedRequest source = storageAdapter.presignGetInternal(candidate.objectKey());
+            return Optional.of(new TranscodeJobResp(
+                    candidate.assetId(), source.url(), source.expiresAt().toString(), streamKey(candidate.assetId())));
+        } catch (IllegalArgumentException ex) {
+            // 脏 Key 不该让 worker 反复 500；把这一行判死并让下一轮继续领别的任务
+            log.error("转码任务的对象 Key 非法，已标记失败 assetId={} key={}", candidate.assetId(), candidate.objectKey(), ex);
+            jdbcTemplate.update(
+                    """
+                    UPDATE media_assets
+                       SET transcode_status = 'FAILED',
+                           metadata = metadata || jsonb_build_object('transcodeError', '对象 Key 非法'),
+                           updated_at = now()
+                     WHERE id = ?::uuid
+                    """,
+                    candidate.assetId().toString());
+            return Optional.empty();
+        }
     }
 
     /**
@@ -185,7 +205,7 @@ class MediaTranscodeService {
     @Transactional(readOnly = true)
     PresignedRequest presignStreamUpload(UUID assetId, String sha256Hex) {
         requireProcessing(assetId);
-        return storageAdapter.presignPut(streamKey(assetId), STREAM_CONTENT_TYPE, sha256Hex);
+        return storageAdapter.presignPutInternal(streamKey(assetId), STREAM_CONTENT_TYPE, sha256Hex);
     }
 
     /**
