@@ -5,9 +5,9 @@
   - 5 个演示账号（seed_yufeng / seed_haiyan / seed_linjian / seed_moderator / seed_smoke）及角色授权
   - 3 条分级敏感词（HIGH 硬拦截 + NORMAL 阿瓦隆影子隐藏）
   - 17 张 JPEG 图片 + 1 段 H.264 MP4 短视频（附首帧 JPEG 封面）两步预签名直传与魔数核验
-  - 20 篇作品（含单图、三图、短视频、纯文本、FRIENDS 仅互关好友可见、PRIVATE 私密作品）
-  - 互关/单向关注、点赞、收藏、满足 >=3 人门槛的多作品评分、两级评论及影子隐藏/后台下架样本
-  - 末尾可选通过 docker compose exec -T postgres psql 回拨部分注册与活跃流水时间至近 1~6 天，点亮后台 7 日趋势折线
+  - 21 篇作品（含多标签交叉作品、单图、三图、短视频、纯文本、FRIENDS 仅互关好友可见、PRIVATE 私密作品）
+  - 互关/单向关注、点赞、收藏、满足 >=3 人门槛的多作品评分、两级评论、评论点赞/举报及影子隐藏/后台下架样本
+  - 末尾可选通过 docker compose exec -T postgres psql 回拨部分注册、发帖与互动流水时间至近 1~6 天，点亮后台 7 日趋势与活跃用户榜
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -418,6 +419,15 @@ POST_SPECS: list[dict[str, Any]] = [
             ("images/post-17.jpg", "image/jpeg", None),
         ],
     },
+    {
+        "key": "tag_cross",
+        "author": "seed_yufeng",
+        "title": "把旅行、摄影和城市漫游放进同一条路线",
+        "content": "这次路线把旅行、摄影和城市漫游串在一起：先去老城巷子拍一组街角，再去河边等一场日落，最后在书店收尾。",
+        "visibility": "PUBLIC",
+        "tags": ["旅行", "摄影", "城市漫游"],
+        "media": [],
+    },
 ]
 
 
@@ -426,8 +436,9 @@ def backdate_activity_trends(
     pg_user: str,
     pg_db: str,
     compose_project: str | None,
+    post_ids: dict[str, str] | None = None,
 ) -> bool:
-    """回拨种子账号注册时间与历史活跃流水至近 1~6 天，使后台近 7 日趋势折线呈现多日分布。"""
+    """回拨种子账号注册时间、帖子/互动流水至近 1~6 天，使后台趋势与活跃榜呈现多日分布。"""
     if shutil.which("docker") is None:
         print("跳过 7 日趋势时间回拨：未找到 docker 命令。")
         return False
@@ -437,7 +448,6 @@ UPDATE sys_user SET created_at = now() - interval '6 days', updated_at = now() -
 UPDATE sys_user SET created_at = now() - interval '4 days', updated_at = now() - interval '4 days' WHERE username = 'seed_haiyan';
 UPDATE sys_user SET created_at = now() - interval '2 days', updated_at = now() - interval '2 days' WHERE username = 'seed_linjian';
 UPDATE sys_user SET created_at = now() - interval '1 day',  updated_at = now() - interval '1 day'  WHERE username = 'seed_moderator';
-
 INSERT INTO user_activity_logs (id, user_id, action_type, target_id, created_at)
 SELECT seed.id::uuid, u.id, 'LOGIN', NULL, now() - (seed.days_ago || ' days')::interval
 FROM (VALUES
@@ -453,6 +463,35 @@ FROM (VALUES
 JOIN sys_user u ON u.username = seed.username AND u.deleted_at IS NULL
 ON CONFLICT (id) DO NOTHING;
 """.strip()
+
+    # 将部分真实发帖/互动流水分散到近 1~6 天；不改变可见性，LATEST 仍按数据库排序返回。
+    post_days = {
+        "tag_cross": 6,
+        "camping_trio": 5,
+        "sunset_video": 4,
+        "qingdao_sea": 3,
+        "old_town": 2,
+        "pour_over": 1,
+    }
+    if post_ids:
+        extra_sql: list[str] = []
+        for key, days in post_days.items():
+            post_id = post_ids.get(key)
+            if not post_id or not re.fullmatch(r"[0-9a-fA-F-]{36}", post_id):
+                continue
+            extra_sql.extend([
+                f"UPDATE posts SET created_at = now() - interval '{days} days', "
+                f"updated_at = now() - interval '{days} days' WHERE id = '{post_id}';",
+                f"UPDATE user_activity_logs SET created_at = now() - interval '{days} days' "
+                f"WHERE action_type = 'POST_CREATE' AND target_id = '{post_id}';",
+                f"UPDATE user_activity_logs SET created_at = now() - interval '{days} days' "
+                f"WHERE action_type IN ('POST_LIKE', 'POST_COLLECT', 'POST_RATE') AND target_id = '{post_id}';",
+                f"UPDATE user_activity_logs SET created_at = now() - interval '{days} days' "
+                f"WHERE action_type = 'COMMENT_CREATE' AND target_id IN "
+                f"(SELECT id FROM comments WHERE post_id = '{post_id}');",
+            ])
+        if extra_sql:
+            sql += "\n" + "\n".join(extra_sql)
 
     cmd = ["docker", "compose"]
     if compose_project:
@@ -557,7 +596,7 @@ def main(argv: list[str] | None = None) -> int:
             )
     print(f"[seed] 敏感词就绪：{len(SENSITIVE_WORDS)} 条")
 
-    # 3. 预签名直传媒体并按时间顺序发布 20 篇作品
+    # 3. 预签名直传媒体并按时间顺序发布 21 篇作品
     posts_by_key: dict[str, str] = {}
     uploaded_media_count = 0
     for spec in POST_SPECS:
@@ -659,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         body={"content": "栈桥晚风确实很舒服，下次可以去小麦岛看看日落。"},
         token=users["seed_haiyan"]["token"],
     )
-    client.must_ok(
+    reply_1 = client.must_ok(
         "POST",
         f"/api/v1/posts/{qingdao_id}/comments",
         body={"parentId": root_1["commentId"], "content": "记下了，下次再去青岛一定安排上！"},
@@ -704,6 +743,26 @@ def main(argv: list[str] | None = None) -> int:
         body={"parentId": video_root["commentId"], "content": "那天云层刚好散开了一道口子。"},
         token=users["seed_haiyan"]["token"],
     )
+
+    # 评论点赞、举报样本：让评论区默认即有热度与后台“只看被举报”数据
+    for uname in ("seed_yufeng", "seed_linjian", "seed_moderator"):
+        client.must_ok(
+            "POST",
+            f"/api/v1/comments/{root_1['commentId']}/likes",
+            token=users[uname]["token"],
+        )
+    client.must_ok(
+        "POST",
+        f"/api/v1/comments/{reply_1['commentId']}/likes",
+        token=users["seed_haiyan"]["token"],
+    )
+    client.must_ok(
+        "POST",
+        f"/api/v1/comments/{root_1['commentId']}/reports",
+        body={"reason": "不友善言论，请管理员核实。"},
+        token=users["seed_linjian"]["token"],
+    )
+    print("[seed] 评论点赞与举报样本完成")
     print("[seed] 关注、点赞、收藏、评分与两级评论（含影子隐藏及下架样本）注入完成")
 
     # 7. 可选回拨近 1~6 天注册与活跃流水时间，点亮后台 7 日趋势折线图
@@ -712,6 +771,7 @@ def main(argv: list[str] | None = None) -> int:
             pg_user=pg_user,
             pg_db=pg_db,
             compose_project=args.compose_project,
+            post_ids=posts_by_key,
         ):
             print("[seed] 已回拨近 7 日注册与活跃时间分布（/dashboard 趋势图多日曲线已就绪）")
 

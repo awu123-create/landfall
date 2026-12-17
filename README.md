@@ -16,7 +16,7 @@ landfall/
 ├── scripts/                 # 演示数据 HTTP 注入脚本（seed.py）与热路径压测脚本（benchmark.py）
 ├── tests/smoke/             # 全栈黑盒端到端冒烟验证脚本（smoke.py）
 ├── docs/                    # ARCHITECTURE.md、agents/ 协作约定与 specs/ 早期规划存档
-├── docker-compose.yml       # 全栈 6 容器编排（PostgreSQL 16 + Redis 7 + MinIO + 后端 + 双前端）
+├── docker-compose.yml       # 6 容器主站编排（PostgreSQL 16 + Redis 7 + MinIO + 后端 + 双前端；media-worker 为可选 profile）
 └── Makefile                 # 本地开发与 CI 共用的统一命令入口
 ```
 
@@ -49,6 +49,65 @@ make frontend-install         # 安装前端工作区依赖
 cd frontend && pnpm dev:user  # 宿主机启动用户端（5173）
 cd frontend && pnpm dev:admin # 宿主机启动管理后台（5174）
 ```
+
+## 双机部署（主机 A 主站 + 主机 B media-worker）
+
+默认单机 `make up` 只启动 6 个主站容器；视频转码 worker 在 `profile: worker` 下，可放到另一台机器单独运行。
+
+### 主机 A：主站
+
+1. 在 `.env` 中把对外访问地址改成主机 A 的局域网 IP/域名，并设置强随机 worker 密钥：
+
+```dotenv
+S3_PUBLIC_ENDPOINT=http://<HOST_A_IP>:9000
+S3_CORS_ALLOW_ORIGIN=http://<HOST_A_IP>:5173,http://<HOST_A_IP>:5174
+MEDIA_WORKER_TOKEN=<与主机 B 相同的强随机令牌>
+```
+
+2. PostgreSQL 与 Redis 默认只绑定回环地址，不要改成 `0.0.0.0`：
+
+```dotenv
+DB_BIND_HOST=127.0.0.1
+REDIS_BIND_HOST=127.0.0.1
+```
+
+3. 启动主站：
+
+```bash
+docker compose up -d --build --wait
+python scripts/seed.py
+```
+
+4. 确认数据库端口没有暴露到局域网：
+
+```bash
+docker compose port postgres 5432   # 应为 127.0.0.1:5432
+docker compose port redis 6379      # 应为 127.0.0.1:6379
+```
+
+主机 A 需要让主机 B/浏览器访问 `8080`（后端）、`9000`（MinIO），以及 `5173/5174`（页面）。
+
+### 主机 B：media-worker
+
+主机 B 只需要 Docker，不需要数据库、Redis 或对象存储凭据：
+
+```bash
+docker build -t landfall-media-worker ./tools/media-worker
+
+docker run -d --name landfall-media-worker --restart unless-stopped \
+  --add-host minio:<HOST_A_IP> \
+  -e BACKEND_URL=http://<HOST_A_IP>:8080 \
+  -e MEDIA_WORKER_TOKEN=<与主机 A 相同的强随机令牌> \
+  landfall-media-worker
+```
+
+`--add-host minio:<HOST_A_IP>` 用于解析后端签发的内网 MinIO 预签名地址（默认 `http://minio:9000`）；不映射时 worker 会下载源片/上传切片失败。
+
+### 双路径验证
+
+- **不启动 worker**：上传新视频后详情保持 `playMode=RANGE`，`Range: bytes=0-1023` 返回 `206`；
+- **启动 worker**：worker 领单转码后详情变为 `playMode=HLS`，签名 `.m3u8` 可读；
+- **停掉 worker**：之后新上传的视频仍按 `RANGE` 播放，主站不受影响。
 
 ## 质量门禁命令
 
