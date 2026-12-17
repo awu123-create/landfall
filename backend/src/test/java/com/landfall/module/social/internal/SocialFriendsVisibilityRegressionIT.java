@@ -1,5 +1,6 @@
 package com.landfall.module.social.internal;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -144,6 +145,91 @@ class SocialFriendsVisibilityRegressionIT extends AbstractIntegrationTest {
         assertPrivatePostDenied(oneWayToken, privatePost);
     }
 
+    @Test
+    void commentLikesAndReportsFlipWithMutualFollowStateAndRemainIdempotent() throws Exception {
+        UUID author = registerUser("cl_author_");
+        UUID mutual = registerUser("cl_mutual_");
+        UUID oneWay = registerUser("cl_oneway_");
+        UUID stranger = registerUser("cl_stranger_");
+        String authorToken = login(accountOf(author));
+        String mutualToken = login(accountOf(mutual));
+        String oneWayToken = login(accountOf(oneWay));
+        String strangerToken = login(accountOf(stranger));
+
+        // Alice <-> Bob 互关；Carol 仅单向关注 Alice；Dave 无关注关系
+        follow(authorToken, mutual).andExpect(status().isOk());
+        follow(mutualToken, author).andExpect(status().isOk());
+        follow(oneWayToken, author).andExpect(status().isOk());
+
+        UUID friendsPost = createPost(authorToken, "互关好友作品", "仅互关好友可见正文", "FRIENDS");
+        UUID privatePost = createPost(authorToken, "私密作品", "仅作者可见正文", "PRIVATE");
+        UUID friendsComment = createComment(authorToken, friendsPost, "好友作品下的作者评论");
+        UUID mutualOwnComment = createComment(mutualToken, friendsPost, "互关好友自己的评论");
+        UUID privateComment = createComment(authorToken, privatePost, "私密作品下的作者评论");
+
+        // 1. 互关好友可对 FRIENDS 作品下的评论点赞：重复点赞幂等；热度排序回显 likeCount / liked
+        likeComment(mutualToken, friendsComment)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.likeCount").value(1))
+                .andExpect(jsonPath("$.data.liked").value(true));
+        likeComment(mutualToken, friendsComment)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.likeCount").value(1));
+        mockMvc.perform(get("/api/v1/public/posts/{postId}/comments", friendsPost)
+                        .param("sort", "HOT")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(mutualToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].commentId").value(friendsComment.toString()))
+                .andExpect(jsonPath("$.data.items[0].likeCount").value(1))
+                .andExpect(jsonPath("$.data.items[0].liked").value(true));
+
+        // 2. 互关好友可举报评论：重复举报幂等
+        reportComment(mutualToken, friendsComment, "与主题无关的评论").andExpect(status().isOk());
+        reportComment(mutualToken, friendsComment, "重复举报不重复计数").andExpect(status().isOk());
+        assertEquals(1, count("SELECT report_count FROM comments WHERE id = ?", friendsComment));
+        assertEquals(1, count("SELECT COUNT(*) FROM comment_reports WHERE comment_id = ?", friendsComment));
+
+        // 3. 不能举报自己的评论（互关关系不改变自举报规则）
+        reportComment(mutualToken, mutualOwnComment, "自己的评论")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40004));
+
+        // 4. 单向关注与非关注者：评论点赞 / 取消 / 举报一律 404 / 30001，且不改动计数
+        for (String token : List.of(oneWayToken, strangerToken)) {
+            assertCommentEngagementDenied(token, friendsComment);
+        }
+        assertEquals(1, count("SELECT like_count FROM comments WHERE id = ?", friendsComment));
+        assertEquals(1, count("SELECT report_count FROM comments WHERE id = ?", friendsComment));
+
+        // 5. 互关好友同样看不到 PRIVATE 作品下的评论：点赞 / 举报 404 / 30001
+        assertCommentEngagementDenied(mutualToken, privateComment);
+
+        // 6. Bob 取关 Alice：互关解除后 FRIENDS 评论互动立即 404 / 30001；回关即恢复且计数幂等
+        unfollow(mutualToken, author).andExpect(status().isOk());
+        assertCommentEngagementDenied(mutualToken, friendsComment);
+        follow(mutualToken, author).andExpect(status().isOk());
+        likeComment(mutualToken, friendsComment)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.liked").value(true))
+                .andExpect(jsonPath("$.data.likeCount").value(1));
+        reportComment(mutualToken, friendsComment, "回关后的重复举报").andExpect(status().isOk());
+        assertEquals(1, count("SELECT report_count FROM comments WHERE id = ?", friendsComment));
+
+        // 7. 作者侧取关同样打破互关：可见性只看双向关系，不区分谁先取关
+        unfollow(authorToken, mutual).andExpect(status().isOk());
+        assertCommentEngagementDenied(mutualToken, friendsComment);
+
+        // 8. 恢复互关后可取消点赞并重新点赞，计数保持一致
+        follow(authorToken, mutual).andExpect(status().isOk());
+        unlikeComment(mutualToken, friendsComment)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.likeCount").value(0))
+                .andExpect(jsonPath("$.data.liked").value(false));
+        likeComment(mutualToken, friendsComment)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.likeCount").value(1));
+    }
+
     /** 对 FRIENDS 作品应被拒绝的读写入口全集：评论列表、发评、点赞、收藏、评分、AI 总结。 */
     private void assertFriendsPostDenied(String token, UUID postId) throws Exception {
         mockMvc.perform(get("/api/v1/public/posts/{postId}/comments", postId)
@@ -184,6 +270,42 @@ class SocialFriendsVisibilityRegressionIT extends AbstractIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer(token)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(30001));
+    }
+
+    /** 评论点赞 / 取消点赞 / 举报三个入口对当前访问者都应统一 404 / 30001。 */
+    private void assertCommentEngagementDenied(String token, UUID commentId) throws Exception {
+        likeComment(token, commentId)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30001));
+        unlikeComment(token, commentId)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30001));
+        reportComment(token, commentId, "越权举报")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30001));
+    }
+
+    private ResultActions likeComment(String token, UUID commentId) throws Exception {
+        return mockMvc.perform(
+                post("/api/v1/comments/{commentId}/likes", commentId).header(HttpHeaders.AUTHORIZATION, bearer(token)));
+    }
+
+    private ResultActions unlikeComment(String token, UUID commentId) throws Exception {
+        return mockMvc.perform(delete("/api/v1/comments/{commentId}/likes", commentId)
+                .header(HttpHeaders.AUTHORIZATION, bearer(token)));
+    }
+
+    private ResultActions reportComment(String token, UUID commentId, String reason) throws Exception {
+        return mockMvc.perform(post("/api/v1/comments/{commentId}/reports", commentId)
+                .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("reason", reason))));
+    }
+
+    private UUID createComment(String token, UUID postId, String content) throws Exception {
+        MvcResult result =
+                comment(token, postId, content).andExpect(status().isOk()).andReturn();
+        return UUID.fromString(jsonText(result, "/data/commentId"));
     }
 
     private ResultActions follow(String token, UUID targetUserId) throws Exception {
@@ -261,6 +383,11 @@ class SocialFriendsVisibilityRegressionIT extends AbstractIntegrationTest {
 
     private String accountOf(UUID userId) {
         return jdbcTemplate.queryForObject("SELECT username FROM sys_user WHERE id = ?", String.class, userId);
+    }
+
+    private int count(String sql, Object... args) {
+        Integer rows = jdbcTemplate.queryForObject(sql, Integer.class, args);
+        return rows == null ? 0 : rows;
     }
 
     private String jsonText(MvcResult result, String pointer) throws Exception {
