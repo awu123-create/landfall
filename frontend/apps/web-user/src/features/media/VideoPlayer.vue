@@ -99,7 +99,7 @@ function handleHlsError(data: HlsErrorData): void {
   if (fatalErrorCount === 1 && !recoveryRequested) {
     // 首次致命错误多为播放列表/切片签名过期（TTL 10 / 15 分钟）：先请上层重取详情换新签名
     recoveryRequested = true;
-  console.warn("[hls] fatal", data.type, data.details);
+    console.warn("[hls] fatal", data.type, data.details);
     capturePosition();
     playerError.value = "视频加载失败，正在重新获取播放地址…";
     emit("reload");
