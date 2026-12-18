@@ -20,6 +20,8 @@ const baseMedia: PlayableMedia = {
 };
 
 beforeEach(() => {
+  // 模拟 Chromium：有 MediaSource 时优先 hls.js（原生 canPlayType 不再作为依据）
+  Object.defineProperty(window, "MediaSource", { value: class {}, configurable: true, writable: true });
   HTMLMediaElement.prototype.canPlayType = () => "";
 });
 
@@ -107,7 +109,8 @@ describe("VideoPlayer", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("无法播放");
   });
 
-  it("浏览器原生支持 HLS 时直接使用 m3u8 地址", () => {
+  it("完全没有 MediaSource 的环境（旧版 iOS Safari）才交给原生播放", () => {
+    Object.defineProperty(window, "MediaSource", { value: undefined, configurable: true, writable: true });
     HTMLMediaElement.prototype.canPlayType = () => "probably";
 
     const { getByLabelText } = render(VideoPlayer, {
