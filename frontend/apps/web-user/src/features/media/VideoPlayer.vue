@@ -19,11 +19,18 @@ const videoElement = ref<HTMLVideoElement | null>(null);
 const playerError = ref<string | null>(null);
 
 const isHls = computed(() => props.media.playMode === "HLS" && Boolean(props.media.hlsUrl));
-const canPlayNativeHls = computed(() => {
-  if (typeof document === "undefined") return false;
-  return document.createElement("video").canPlayType("application/vnd.apple.mpegurl") !== "";
+/**
+ * 是否交给原生 <video> 播 HLS：只在完全没有 MediaSource 的环境（旧版 iOS Safari）才走原生。
+ *
+ * <p>Chromium 系（Edge/Chrome）的 canPlayType 可能返回非空，但它们并不会 demux HLS，
+ * 交给原生只会得到空画面 + error；因此以 MediaSource 是否存在为准。
+ */
+const prefersNativeHls = computed(() => {
+  if (typeof window === "undefined") return false;
+  const mediaSourceCtor = (window as unknown as { MediaSource?: unknown }).MediaSource;
+  return mediaSourceCtor === undefined;
 });
-const usesNativeSource = computed(() => !isHls.value || canPlayNativeHls.value);
+const usesNativeSource = computed(() => !isHls.value || prefersNativeHls.value);
 const sourceUrl = computed(() => (isHls.value ? (props.media.hlsUrl ?? "") : props.media.rawUrl));
 const posterUrl = computed(() => props.media.coverUrl ?? undefined);
 
@@ -64,7 +71,7 @@ function destroyHls(): void {
 async function attachHls(): Promise<void> {
   destroyHls();
   playerError.value = null;
-  if (!isHls.value || canPlayNativeHls.value) return;
+  if (!isHls.value || prefersNativeHls.value) return;
 
   const loader = props.hlsLoader ?? loadHlsFromBundle;
   try {
@@ -92,6 +99,7 @@ function handleHlsError(data: HlsErrorData): void {
   if (fatalErrorCount === 1 && !recoveryRequested) {
     // 首次致命错误多为播放列表/切片签名过期（TTL 10 / 15 分钟）：先请上层重取详情换新签名
     recoveryRequested = true;
+    console.warn("[hls] fatal", data.type, data.details);
     capturePosition();
     playerError.value = "视频加载失败，正在重新获取播放地址…";
     emit("reload");
