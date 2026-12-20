@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,6 +34,7 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdAssetIds = new ArrayList<>();
@@ -42,6 +44,7 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -57,6 +60,7 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
         createdPostIds.clear();
         createdAssetIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -236,41 +240,16 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
         return body;
     }
 
-    private UUID insertAsset(UUID uploaderId, String mediaType) {
-        UUID assetId = UuidV7Generator.generate();
-        boolean isImage = "IMAGE".equals(mediaType);
-        jdbcTemplate.update(
-                """
-                INSERT INTO media_assets (id, uploader_id, media_type, object_key, play_mode,
-                                           transcode_status, uploaded_at, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, now(), '{}'::jsonb)
-                """,
-                assetId,
-                uploaderId,
-                mediaType,
-                "media/" + assetId + (isImage ? "/original.jpg" : "/original.mp4"),
-                isImage ? "IMAGE" : "RANGE",
-                isImage ? "READY" : "FALLBACK_READY");
-        createdAssetIds.add(assetId);
-        return assetId;
+    private UUID insertAsset(UUID uploaderId, String mediaType) throws Exception {
+        BusinessApiFixture.UploadedAsset uploaded =
+                "IMAGE".equals(mediaType) ? fixture.uploadImage(uploaderId) : fixture.uploadVideo(uploaderId);
+        createdAssetIds.add(uploaded.assetId());
+        return uploaded.assetId();
     }
 
     /** 直传未完成确认（uploaded_at IS NULL）的意向行：发帖必须拒绝且事务回滚。 */
-    private UUID insertIncompleteAsset(UUID uploaderId, String mediaType) {
-        UUID assetId = UuidV7Generator.generate();
-        boolean isImage = "IMAGE".equals(mediaType);
-        jdbcTemplate.update(
-                """
-                INSERT INTO media_assets (id, uploader_id, media_type, object_key, play_mode,
-                                           transcode_status, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, '{}'::jsonb)
-                """,
-                assetId,
-                uploaderId,
-                mediaType,
-                "media/" + assetId + (isImage ? "/original.jpg" : "/original.mp4"),
-                isImage ? "IMAGE" : "RANGE",
-                isImage ? "READY" : "FALLBACK_READY");
+    private UUID insertIncompleteAsset(UUID uploaderId, String mediaType) throws Exception {
+        UUID assetId = fixture.createIncompleteUpload(fixture.loginUser(uploaderId), mediaType);
         createdAssetIds.add(assetId);
         return assetId;
     }

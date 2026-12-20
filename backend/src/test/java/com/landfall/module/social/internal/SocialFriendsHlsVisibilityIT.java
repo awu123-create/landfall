@@ -14,10 +14,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,7 +28,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -43,28 +42,12 @@ import org.springframework.test.web.servlet.ResultActions;
  * 素材未就绪 {@code 30115}。用例与 {@code MediaPlaylistIT} 使用相同的 worker 密钥与 TTL 配置。</p>
  */
 @AutoConfigureMockMvc
-@TestPropertySource(
-        properties = {
-            "landfall.media.transcode.worker-token=it-worker-token",
-            "landfall.media.transcode.playlist-ttl-minutes=10"
-        })
 class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
-
-    private static final String PLAYLIST =
-            """
-            #EXTM3U
-            #EXT-X-VERSION:6
-            #EXT-X-TARGETDURATION:6
-            #EXT-X-PLAYLIST-TYPE:VOD
-            #EXTINF:6.0,
-            #EXT-X-BYTERANGE:4096@0
-            stream.ts
-            #EXT-X-ENDLIST
-            """;
 
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdAssetIds = new ArrayList<>();
@@ -74,6 +57,7 @@ class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -90,6 +74,7 @@ class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
         createdPostIds.clear();
         createdAssetIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -182,8 +167,12 @@ class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
         assertTrue(notReadyMedia.path("hlsUrl").isNull(), "未转码完成的素材不得下发 hlsUrl");
         assertEquals("RANGE", notReadyMedia.path("playMode").asText());
 
-        // 2. 已就绪的视频在素材退回 RANGE 后：旧签名播放列表返回 404 / 30115
+        // 2. 已就绪的视频在素材退回 RANGE 后：旧签名播放列表返回 404 / 30115，且其余未转码视频保持 FALLBACK_READY 不被污染
         Seeded ready = seedVideoPost(author, "FRIENDS", true);
+        assertEquals(
+                "FALLBACK_READY",
+                jdbcTemplate.queryForObject(
+                        "SELECT transcode_status FROM media_assets WHERE id = ?", String.class, notReady.assetId()));
         String readyHlsUrl =
                 detail(mutualToken, ready.postId()).at("/media/0/hlsUrl").asText();
         jdbcTemplate.update(
@@ -195,13 +184,9 @@ class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
 
         // 3. TAKEDOWN / DELETED 的好友视频：对互关好友也不下发媒体地址
         Seeded moderated = seedVideoPost(author, "FRIENDS", true);
-        jdbcTemplate.update(
-                "UPDATE posts SET status = 'TAKEDOWN' WHERE id = ?::uuid",
-                moderated.postId().toString());
+        fixture.takedownPostAsAdmin(moderated.postId());
         assertDetailDenied(mutualToken, moderated.postId());
-        jdbcTemplate.update(
-                "UPDATE posts SET status = 'DELETED' WHERE id = ?::uuid",
-                moderated.postId().toString());
+        fixture.deletePostAsAdmin(moderated.postId());
         assertDetailDenied(mutualToken, moderated.postId());
     }
 
@@ -227,62 +212,12 @@ class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
         return objectMapper.readTree(result.getResponse().getContentAsString()).at("/data");
     }
 
-    /** 直接在库内种一条视频作品与素材：hlsReady 时写入 HLS 就绪三件套，否则保持 RANGE 回退可播。 */
+    /** 经真实直传与内部转码编排构造一条视频作品；hlsReady=false 时保持 RANGE 回退可播。 */
     private Seeded seedVideoPost(UUID authorId, String visibility, boolean hlsReady) throws Exception {
-        UUID postId = UuidV7Generator.generate();
-        UUID assetId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status,
-                                   created_at, updated_at)
-                VALUES (?::uuid, ?::uuid, '互关好友视频', '视频正文', 'VIDEO', ?, 'PUBLISHED', 'AI_PASSED',
-                        now(), now())
-                """,
-                postId.toString(),
-                authorId.toString(),
-                visibility);
-
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("mimeType", "video/mp4");
-        metadata.put("sizeBytes", 8192);
-        metadata.put("durationSeconds", 6.0);
-        metadata.put("width", 1280);
-        metadata.put("height", 720);
-        String objectKey = "media/it/" + assetId + "/original.mp4";
-        if (hlsReady) {
-            metadata.put("playlist", PLAYLIST);
-            jdbcTemplate.update(
-                    """
-                    INSERT INTO media_assets
-                        (id, uploader_id, post_id, media_type, object_key, hls_key, play_mode, transcode_status,
-                         metadata, uploaded_at, sort_order, created_at, updated_at)
-                    VALUES (?::uuid, ?::uuid, ?::uuid, 'VIDEO', ?, ?, 'HLS', 'READY', ?::jsonb, now(), 0, now(), now())
-                    """,
-                    assetId.toString(),
-                    authorId.toString(),
-                    postId.toString(),
-                    objectKey,
-                    "media/" + assetId + "/stream.ts",
-                    objectMapper.writeValueAsString(metadata));
-        } else {
-            jdbcTemplate.update(
-                    """
-                    INSERT INTO media_assets
-                        (id, uploader_id, post_id, media_type, object_key, hls_key, play_mode, transcode_status,
-                         metadata, uploaded_at, sort_order, created_at, updated_at)
-                    VALUES (?::uuid, ?::uuid, ?::uuid, 'VIDEO', ?, NULL, 'RANGE', 'FALLBACK_READY', ?::jsonb,
-                            now(), 0, now(), now())
-                    """,
-                    assetId.toString(),
-                    authorId.toString(),
-                    postId.toString(),
-                    objectKey,
-                    objectMapper.writeValueAsString(metadata));
-        }
-
-        createdPostIds.add(postId);
-        createdAssetIds.add(assetId);
-        return new Seeded(postId, assetId);
+        BusinessApiFixture.SeededVideoPost seeded = fixture.seedVideoPost(authorId, "互关好友视频", visibility, hlsReady);
+        createdPostIds.add(seeded.postId());
+        createdAssetIds.add(seeded.assetId());
+        return new Seeded(seeded.postId(), seeded.assetId());
     }
 
     private ResultActions follow(String token, UUID targetUserId) throws Exception {

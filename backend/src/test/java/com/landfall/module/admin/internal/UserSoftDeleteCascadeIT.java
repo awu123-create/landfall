@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,7 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
 
@@ -50,6 +52,7 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -60,6 +63,7 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
         deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdPostIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -72,24 +76,13 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
         String authorToken = login(accountOf(author));
         String victimToken = login(accountOf(victim));
 
-        // 受害者自己的作品（预置带绑定媒体 + 经真实发帖接口创建且未手工记入 createdPostIds）与双向关注
-        UUID victimPost = insertPost(victim, "PUBLIC");
-        UUID boundAsset = insertBoundAsset(victim, victimPost);
-        MvcResult apiPostRes = mockMvc.perform(post("/api/v1/posts")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(victimToken))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "title", "经接口发布的受害者作品",
-                                "content", "验证软删级联与测试清库不漏删接口新建作品",
-                                "visibility", "PUBLIC",
-                                "tagNames", List.of(),
-                                "assetIds", List.of()))))
-                .andExpect(status().isOk())
-                .andReturn();
-        UUID victimApiPost = UUID.fromString(objectMapper
-                .readTree(apiPostRes.getResponse().getContentAsString())
-                .at("/data/postId")
-                .asText());
+        // 受害者自己的作品（经真实直传与发帖接口绑定媒体，并再发一帖验证软删级联）与双向关注
+        UUID boundAsset = fixture.uploadImage(victimToken).assetId();
+        UUID victimPost = fixture.createPost(victimToken, "软删级联回归作品", "正文", "PUBLIC", List.of(), List.of(boundAsset));
+        createdPostIds.add(victimPost);
+        UUID victimApiPost =
+                fixture.createPost(victimToken, "经接口发布的受害者作品", "验证软删级联与测试清库不漏删接口新建作品", "PUBLIC", List.of(), List.of());
+        createdPostIds.add(victimApiPost);
         follow(author, victim);
         follow(victim, author);
         follow(victim, bystander);
@@ -276,42 +269,15 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
         }
     }
 
-    private void follow(UUID followerId, UUID followeeId) {
-        jdbcTemplate.update(
-                "INSERT INTO user_follows (id, follower_id, followee_id) VALUES (?::uuid, ?::uuid, ?::uuid) ON CONFLICT DO NOTHING",
-                UuidV7Generator.generate().toString(),
-                followerId.toString(),
-                followeeId.toString());
+    private void follow(UUID followerId, UUID followeeId) throws Exception {
+        fixture.follow(followerId, followeeId);
     }
 
-    private UUID insertPost(UUID authorId, String visibility) {
-        UUID postId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status)
-                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', ?, 'PUBLISHED', 'AI_PASSED')
-                """,
-                postId.toString(),
-                authorId.toString(),
-                "软删级联回归作品",
-                "正文",
-                visibility);
+    private UUID insertPost(UUID authorId, String visibility) throws Exception {
+        UUID postId =
+                fixture.createPostWithState(authorId, "软删级联回归作品", "正文", visibility, "PUBLISHED", List.of(), List.of());
         createdPostIds.add(postId);
         return postId;
-    }
-
-    private UUID insertBoundAsset(UUID uploaderId, UUID postId) {
-        UUID assetId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO media_assets (id, uploader_id, media_type, object_key, play_mode, transcode_status, uploaded_at, sort_order, post_id)
-                VALUES (?::uuid, ?::uuid, 'IMAGE', ?, 'IMAGE', 'READY', now(), 0, ?::uuid)
-                """,
-                assetId.toString(),
-                uploaderId.toString(),
-                "media/" + assetId + "/original.jpg",
-                postId.toString());
-        return assetId;
     }
 
     private void like(String token, UUID postId) throws Exception {

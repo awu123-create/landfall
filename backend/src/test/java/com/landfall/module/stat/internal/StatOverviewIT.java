@@ -9,14 +9,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.landfall.common.id.UuidV7Generator;
+import com.landfall.common.activity.ActivityAction;
+import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -40,16 +41,22 @@ class StatOverviewIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdTagIds = new ArrayList<>();
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdRoleIds = new ArrayList<>();
 
     @Autowired
-    StatOverviewIT(MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate) {
+    StatOverviewIT(
+            MockMvc mockMvc,
+            ObjectMapper objectMapper,
+            JdbcTemplate jdbcTemplate,
+            ActivityLogRecorder activityLogRecorder) {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate, activityLogRecorder);
     }
 
     @AfterEach
@@ -68,6 +75,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?", roleId);
         }
         createdRoleIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -97,9 +105,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
 
         // ROLE_MODERATOR 具备 admin:access 与 admin:stat:view，允许查看
         UUID modUserId = registerUser("stat_mod_");
-        UUID modRoleId =
-                jdbcTemplate.queryForObject("SELECT id FROM sys_role WHERE code = 'ROLE_MODERATOR'", UUID.class);
-        bindRole(modUserId, modRoleId);
+        fixture.assignRoleCodes(modUserId, "ROLE_MODERATOR");
         String modToken = login(accountOf(modUserId), "Pass123456");
         mockMvc.perform(get("/api/v1/admin/stats/overview").header(HttpHeaders.AUTHORIZATION, bearer(modToken)))
                 .andExpect(status().isOk())
@@ -139,7 +145,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
         assertEquals(afterLogin.todayDau(), afterLogin.dailyTrends().getLast().dau());
 
         // 3. 软删用户不再计入总用户数与新增注册数
-        jdbcTemplate.update("UPDATE sys_user SET deleted_at = now() WHERE id = ?", todayUserId);
+        fixture.softDeleteUserAsAdmin(todayUserId);
         OverviewSnapshot afterSoftDelete = fetchOverview(adminToken);
         assertEquals(baseline.totalUsers(), afterSoftDelete.totalUsers());
         assertEquals(baseline.todayNewUsers(), afterSoftDelete.todayNewUsers());
@@ -152,33 +158,30 @@ class StatOverviewIT extends AbstractIntegrationTest {
         UUID historicalUserId = registerUser("stat_hist_");
         Instant threeDaysAgoEarlyShanghai =
                 threeDaysAgo.atTime(0, 15).atZone(SHANGHAI).toInstant();
-        jdbcTemplate.update(
-                "UPDATE sys_user SET created_at = ? WHERE id = ?",
-                threeDaysAgoEarlyShanghai.atOffset(ZoneOffset.UTC),
-                historicalUserId);
-        insertActivityLog(historicalUserId, "LOGIN", threeDaysAgoEarlyShanghai);
-        insertActivityLog(
+        fixture.backdateUserCreatedAt(historicalUserId, threeDaysAgoEarlyShanghai);
+        fixture.recordActivityAt(historicalUserId, ActivityAction.LOGIN, null, threeDaysAgoEarlyShanghai);
+        fixture.recordActivityAt(
                 historicalUserId,
-                "POST_CREATE",
+                ActivityAction.POST_CREATE,
+                null,
                 threeDaysAgo.atTime(23, 50).atZone(SHANGHAI).toInstant());
-        insertActivityLog(
+        fixture.recordActivityAt(
                 historicalUserId,
-                "LOGIN",
+                ActivityAction.LOGIN,
+                null,
                 oneDayAgo.atTime(23, 45).atZone(SHANGHAI).toInstant());
         // 00:20 +08:00 跨 UTC 零点（UTC 为前一日 16:20），仍须归入 Asia/Shanghai 的 oneDayAgo 当日发帖数
-        insertActivityLog(
+        fixture.recordActivityAt(
                 historicalUserId,
-                "POST_CREATE",
+                ActivityAction.POST_CREATE,
+                null,
                 oneDayAgo.atTime(0, 20).atZone(SHANGHAI).toInstant());
 
         UUID outsideWindowUserId = registerUser("stat_old_");
         Instant eightDaysAgoNoon = eightDaysAgo.atTime(12, 0).atZone(SHANGHAI).toInstant();
-        jdbcTemplate.update(
-                "UPDATE sys_user SET created_at = ? WHERE id = ?",
-                eightDaysAgoNoon.atOffset(ZoneOffset.UTC),
-                outsideWindowUserId);
-        insertActivityLog(outsideWindowUserId, "LOGIN", eightDaysAgoNoon);
-        insertActivityLog(outsideWindowUserId, "POST_CREATE", eightDaysAgoNoon);
+        fixture.backdateUserCreatedAt(outsideWindowUserId, eightDaysAgoNoon);
+        fixture.recordActivityAt(outsideWindowUserId, ActivityAction.LOGIN, null, eightDaysAgoNoon);
+        fixture.recordActivityAt(outsideWindowUserId, ActivityAction.POST_CREATE, null, eightDaysAgoNoon);
 
         OverviewSnapshot afterHistory = fetchOverview(adminToken);
         assertEquals(baseline.totalUsers() + 2, afterHistory.totalUsers());
@@ -229,7 +232,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
 
         UUID deletedTop = registerUser("stat_rank_del_");
         insertWindowActivityLogs(deletedTop, boost + 20, today);
-        jdbcTemplate.update("UPDATE sys_user SET deleted_at = now() WHERE id = ?", deletedTop);
+        fixture.softDeleteUserAsAdmin(deletedTop);
 
         List<UUID> ranked = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
@@ -250,7 +253,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
         Instant eightDaysAgoNoon =
                 today.minusDays(8).atTime(12, 0).atZone(SHANGHAI).toInstant();
         for (int i = 0; i < 30; i++) {
-            insertActivityLog(ninth, "LOGIN", eightDaysAgoNoon.plusSeconds(i));
+            fixture.recordActivityAt(ninth, ActivityAction.LOGIN, null, eightDaysAgoNoon.plusSeconds(i));
         }
 
         OverviewSnapshot actual = fetchOverview(adminToken);
@@ -266,7 +269,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
         assertEquals(expected, actual.activeUsers());
 
         // 再软删榜首后，第 9 名递补进入 Top 8，列表长度仍为 8
-        jdbcTemplate.update("UPDATE sys_user SET deleted_at = now() WHERE id = ?", ranked.getFirst());
+        fixture.softDeleteUserAsAdmin(ranked.getFirst());
         OverviewSnapshot afterDelete = fetchOverview(adminToken);
         assertEquals(8, afterDelete.activeUsers().size());
         assertFalse(afterDelete.activeUsers().stream()
@@ -281,38 +284,81 @@ class StatOverviewIT extends AbstractIntegrationTest {
         OverviewSnapshot baseline = fetchOverview(adminToken);
 
         UUID authorId = registerUser("stat_author_");
-        String authorNickname =
-                jdbcTemplate.queryForObject("SELECT nickname FROM sys_user WHERE id = ?", String.class, authorId);
+        String authorToken = fixture.loginUser(authorId);
+        String authorNickname = fixture.nicknameOf(authorId);
 
         String runSuffix = suffix();
         String tagAlpha = "stat_alpha_" + runSuffix;
         String tagBeta = "stat_beta_" + runSuffix;
         String tagGamma = "stat_gamma_" + runSuffix;
-        UUID tagAlphaId = insertTag(tagAlpha);
-        UUID tagBetaId = insertTag(tagBeta);
-        UUID tagGammaId = insertTag(tagGamma);
 
-        UUID textRatedPostId = insertPost(authorId, "岛屿手记", "TEXT", "PUBLISHED", new BigDecimal("4.80"), 5, 10);
-        UUID imageRatedPostId = insertPost(authorId, "礁石日出图集", "IMAGE", "PUBLISHED", new BigDecimal("4.80"), 8, 3);
-        UUID videoRatedPostId = insertPost(authorId, "浪潮延时短片", "VIDEO", "PUBLISHED", new BigDecimal("4.95"), 2, 1);
-        UUID unratedTextPostId = insertPost(authorId, "无评分草稿笔记", "TEXT", "PUBLISHED", BigDecimal.ZERO, 0, 20);
-        UUID takedownVideoPostId = insertPost(authorId, "已下架高分视频", "VIDEO", "TAKEDOWN", new BigDecimal("5.00"), 99, 50);
-        insertPost(authorId, "已删除高分图文", "IMAGE", "DELETED", new BigDecimal("5.00"), 50, 40);
+        List<String> raterTokens = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            UUID raterId = registerUser("stat_rater_" + i + "_");
+            raterTokens.add(fixture.loginUser(raterId));
+        }
+
+        BusinessApiFixture.UploadedAsset imageAsset = fixture.uploadImage(authorToken);
+        BusinessApiFixture.UploadedAsset videoAsset = fixture.uploadVideo(authorToken);
+        BusinessApiFixture.UploadedAsset takedownVideoAsset = fixture.uploadVideo(authorToken);
+        BusinessApiFixture.UploadedAsset deletedImageAsset = fixture.uploadImage(authorToken);
+        BusinessApiFixture.UploadedAsset friendsImageAsset = fixture.uploadImage(authorToken);
+
+        UUID textRatedPostId = createPost(authorToken, "岛屿手记", List.of(tagAlpha, tagBeta), List.of());
+        UUID imageRatedPostId = createPost(authorToken, "礁石日出图集", List.of(tagAlpha), List.of(imageAsset.assetId()));
+        UUID videoRatedPostId =
+                createPost(authorToken, "浪潮延时短片", List.of(tagAlpha, tagGamma), List.of(videoAsset.assetId()));
+        UUID unratedTextPostId = createPost(authorToken, "无评分草稿笔记", List.of(tagBeta), List.of());
+        UUID takedownVideoPostId =
+                createPost(authorToken, "已下架高分视频", List.of(tagGamma), List.of(takedownVideoAsset.assetId()));
+        UUID deletedImagePostId = createPost(authorToken, "已删除高分图文", List.of(), List.of(deletedImageAsset.assetId()));
         // PRIVATE 与 FRIENDS 作品即使处于 PUBLISHED 也不计入统计看板任何口径
-        UUID privateRatedPostId =
-                insertPost(authorId, "私密高分手记", "TEXT", "PUBLISHED", new BigDecimal("5.00"), 99, 99, "PRIVATE");
+        UUID privateRatedPostId = createPost(authorToken, "私密高分手记", List.of(tagAlpha), List.of());
         UUID friendsRatedPostId =
-                insertPost(authorId, "好友高分图集", "IMAGE", "PUBLISHED", new BigDecimal("4.99"), 50, 50, "FRIENDS");
+                createPost(authorToken, "好友高分图集", List.of(tagBeta), List.of(friendsImageAsset.assetId()));
 
-        bindPostTag(textRatedPostId, tagAlphaId);
-        bindPostTag(textRatedPostId, tagBetaId);
-        bindPostTag(imageRatedPostId, tagAlphaId);
-        bindPostTag(videoRatedPostId, tagAlphaId);
-        bindPostTag(videoRatedPostId, tagGammaId);
-        bindPostTag(unratedTextPostId, tagBetaId);
-        bindPostTag(takedownVideoPostId, tagGammaId);
-        bindPostTag(privateRatedPostId, tagAlphaId);
-        bindPostTag(friendsRatedPostId, tagBetaId);
+        UUID tagAlphaId = fixture.tagIdByName(tagAlpha);
+        UUID tagBetaId = fixture.tagIdByName(tagBeta);
+        UUID tagGammaId = fixture.tagIdByName(tagGamma);
+        createdTagIds.add(tagAlphaId);
+        createdTagIds.add(tagBetaId);
+        createdTagIds.add(tagGammaId);
+
+        fixture.ratePost(raterTokens.get(0), textRatedPostId, 5);
+        fixture.ratePost(raterTokens.get(1), textRatedPostId, 4);
+        fixture.ratePost(raterTokens.get(0), imageRatedPostId, 5);
+        fixture.ratePost(raterTokens.get(1), imageRatedPostId, 4);
+        fixture.ratePost(raterTokens.get(2), imageRatedPostId, 5);
+        fixture.ratePost(raterTokens.get(3), imageRatedPostId, 4);
+        fixture.ratePost(raterTokens.get(0), videoRatedPostId, 5);
+
+        fixture.likePost(raterTokens.get(0), textRatedPostId);
+        fixture.likePost(raterTokens.get(1), textRatedPostId);
+        fixture.likePost(raterTokens.get(2), textRatedPostId);
+        fixture.likePost(raterTokens.get(0), imageRatedPostId);
+        fixture.likePost(raterTokens.get(4), imageRatedPostId);
+        fixture.likePost(raterTokens.get(1), videoRatedPostId);
+
+        for (UUID hiddenPost :
+                List.of(takedownVideoPostId, deletedImagePostId, privateRatedPostId, friendsRatedPostId)) {
+            for (int i = 0; i < 4; i++) {
+                fixture.ratePost(raterTokens.get(i), hiddenPost, 5);
+                fixture.likePost(raterTokens.get(i), hiddenPost);
+            }
+        }
+
+        fixture.updatePost(
+                authorToken, privateRatedPostId, "私密高分手记", "测试正文内容：私密高分手记", "PRIVATE", List.of(tagAlpha), List.of());
+        fixture.updatePost(
+                authorToken,
+                friendsRatedPostId,
+                "好友高分图集",
+                "测试正文内容：好友高分图集",
+                "FRIENDS",
+                List.of(tagBeta),
+                List.of(friendsImageAsset.assetId()));
+        fixture.takedownPostAsAdmin(takedownVideoPostId);
+        fixture.deletePost(authorToken, deletedImagePostId);
 
         OverviewSnapshot actual = fetchOverview(adminToken);
 
@@ -331,7 +377,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
         assertEquals(baseTypes.get("IMAGE") + 1, actualTypes.get("IMAGE"));
         assertEquals(baseTypes.get("VIDEO") + 1, actualTypes.get("VIDEO"));
 
-        // 3. 热门标签仅计入 PUBLISHED 作品，按作品数倒序（alpha=3, beta=2, gamma=1）
+        // 3. 热门标签仅计入 PUBLISHED 且 PUBLIC 作品，按作品数倒序（alpha=3, beta=2, gamma=1）
         List<TagPoint> ourTags = actual.topTags().stream()
                 .filter(tag -> tag.name().endsWith(runSuffix))
                 .toList();
@@ -342,7 +388,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
                         new TagPoint(tagGammaId, tagGamma, 1L)),
                 ourTags);
 
-        // 4. 高分作品榜：排除未评分、TAKEDOWN 与 DELETED，按 rating_avg DESC, rating_count DESC 排序
+        // 4. 高分作品榜：排除未评分与非公开/已下架/已删作品，按 rating_avg DESC, rating_count DESC 排序
         List<TopRatedPoint> ourTopRated = actual.topRatedPosts().stream()
                 .filter(item -> item.postId().equals(videoRatedPostId)
                         || item.postId().equals(imageRatedPostId)
@@ -351,15 +397,16 @@ class StatOverviewIT extends AbstractIntegrationTest {
         assertEquals(
                 List.of(
                         new TopRatedPoint(
-                                videoRatedPostId, "浪潮延时短片", authorNickname, "VIDEO", new BigDecimal("4.95"), 2, 1),
+                                videoRatedPostId, "浪潮延时短片", authorNickname, "VIDEO", new BigDecimal("5.00"), 1, 1),
                         new TopRatedPoint(
-                                imageRatedPostId, "礁石日出图集", authorNickname, "IMAGE", new BigDecimal("4.80"), 8, 3),
+                                imageRatedPostId, "礁石日出图集", authorNickname, "IMAGE", new BigDecimal("4.50"), 4, 2),
                         new TopRatedPoint(
-                                textRatedPostId, "岛屿手记", authorNickname, "TEXT", new BigDecimal("4.80"), 5, 10)),
+                                textRatedPostId, "岛屿手记", authorNickname, "TEXT", new BigDecimal("4.50"), 2, 3)),
                 ourTopRated);
         assertFalse(actual.topRatedPosts().stream()
                 .anyMatch(item -> item.postId().equals(unratedTextPostId)
                         || item.postId().equals(takedownVideoPostId)
+                        || item.postId().equals(deletedImagePostId)
                         || item.postId().equals(privateRatedPostId)
                         || item.postId().equals(friendsRatedPostId)));
     }
@@ -423,116 +470,35 @@ class StatOverviewIT extends AbstractIntegrationTest {
                 activeUsers);
     }
 
-    private UUID insertTag(String name) {
-        UUID tagId = UuidV7Generator.generate();
-        jdbcTemplate.update("INSERT INTO tags (id, name) VALUES (?, ?)", tagId, name);
-        createdTagIds.add(tagId);
-        return tagId;
-    }
-
-    private UUID insertPost(
-            UUID authorId,
-            String title,
-            String postType,
-            String status,
-            BigDecimal ratingAvg,
-            int ratingCount,
-            int likeCount) {
-        return insertPost(authorId, title, postType, status, ratingAvg, ratingCount, likeCount, "PUBLIC");
-    }
-
-    private UUID insertPost(
-            UUID authorId,
-            String title,
-            String postType,
-            String status,
-            BigDecimal ratingAvg,
-            int ratingCount,
-            int likeCount,
-            String visibility) {
-        UUID postId = UuidV7Generator.generate();
-        String content = "TEXT".equals(postType) ? "测试正文内容：" + title : null;
-        int ratingSum = ratingCount == 0
-                ? 0
-                : ratingAvg.multiply(BigDecimal.valueOf(ratingCount)).intValue();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (
-                    id, author_id, title, content, post_type, visibility, status,
-                    like_count, rating_sum, rating_count, rating_avg
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                postId,
-                authorId,
-                title,
-                content,
-                postType,
-                visibility,
-                status,
-                likeCount,
-                ratingSum,
-                ratingCount,
-                ratingAvg);
+    private UUID createPost(String authorToken, String title, List<String> tagNames, List<UUID> assetIds)
+            throws Exception {
+        UUID postId = fixture.createPost(authorToken, title, "测试正文内容：" + title, "PUBLIC", tagNames, assetIds);
         createdPostIds.add(postId);
         return postId;
     }
 
-    private void bindPostTag(UUID postId, UUID tagId) {
-        jdbcTemplate.update(
-                "INSERT INTO post_tags (id, post_id, tag_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                postId,
-                tagId);
+    private String nicknameOf(UUID userId) {
+        return fixture.nicknameOf(userId);
     }
 
     private void insertWindowActivityLogs(UUID userId, int count, LocalDate today) {
-        String[] actions = {"POST_CREATE", "LOGIN", "COMMENT_CREATE", "POST_LIKE"};
+        ActivityAction[] actions = {
+            ActivityAction.POST_CREATE, ActivityAction.LOGIN, ActivityAction.COMMENT_CREATE, ActivityAction.POST_LIKE
+        };
         Instant base = today.atTime(12, 0).atZone(SHANGHAI).toInstant();
         for (int i = 0; i < count; i++) {
-            insertActivityLog(userId, actions[i % actions.length], base.minusSeconds(i * 60L));
+            fixture.recordActivityAt(userId, actions[i % actions.length], null, base.minusSeconds(i * 60L));
         }
     }
 
-    private String nicknameOf(UUID userId) {
-        return jdbcTemplate.queryForObject("SELECT nickname FROM sys_user WHERE id = ?", String.class, userId);
-    }
-
-    private UUID createRoleWithPermissions(String code, List<String> permissionCodes) {
-        UUID roleId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                "INSERT INTO sys_role (id, code, name, description, is_builtin) VALUES (?, ?, ?, ?, false)",
-                roleId,
-                code,
-                code,
-                "测试角色");
+    private UUID createRoleWithPermissions(String code, List<String> permissionCodes) throws Exception {
+        UUID roleId = fixture.createRole(code, permissionCodes);
         createdRoleIds.add(roleId);
-        for (String permCode : permissionCodes) {
-            UUID permId =
-                    jdbcTemplate.queryForObject("SELECT id FROM sys_permission WHERE code = ?", UUID.class, permCode);
-            jdbcTemplate.update(
-                    "INSERT INTO sys_role_permission (id, role_id, permission_id) VALUES (?, ?, ?)",
-                    UuidV7Generator.generate(),
-                    roleId,
-                    permId);
-        }
         return roleId;
     }
 
-    private void bindRole(UUID userId, UUID roleId) {
-        jdbcTemplate.update(
-                "INSERT INTO sys_user_role (id, user_id, role_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                roleId);
-    }
-
-    private void insertActivityLog(UUID userId, String actionType, Instant createdAt) {
-        jdbcTemplate.update(
-                "INSERT INTO user_activity_logs (id, user_id, action_type, created_at) VALUES (?, ?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                actionType,
-                createdAt.atOffset(ZoneOffset.UTC));
+    private void bindRole(UUID userId, UUID roleId) throws Exception {
+        fixture.replaceUserRoles(userId, List.of(roleId));
     }
 
     private UUID registerUser(String usernamePrefix) throws Exception {
@@ -589,7 +555,7 @@ class StatOverviewIT extends AbstractIntegrationTest {
     }
 
     private static String suffix() {
-        return UuidV7Generator.generate().toString().replace("-", "").substring(24);
+        return BusinessApiFixture.suffix();
     }
 
     private record OverviewSnapshot(

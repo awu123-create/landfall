@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ class SensitiveWordModerationIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdWordIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdUserIds = new ArrayList<>();
@@ -44,6 +46,7 @@ class SensitiveWordModerationIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -62,6 +65,7 @@ class SensitiveWordModerationIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?::uuid", roleId.toString());
         }
         createdRoleIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -89,9 +93,7 @@ class SensitiveWordModerationIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(20003));
 
         UUID modUserId = registerUser("mod_ok_", "审核员");
-        UUID modRoleId =
-                jdbcTemplate.queryForObject("SELECT id FROM sys_role WHERE code = 'ROLE_MODERATOR'", UUID.class);
-        bindRole(modUserId, modRoleId);
+        fixture.assignRoleCodes(modUserId, "ROLE_MODERATOR");
         String modToken = login(accountOf(modUserId), "Pass123456");
         mockMvc.perform(get("/api/v1/admin/sensitive-words").header(HttpHeaders.AUTHORIZATION, bearer(modToken)))
                 .andExpect(status().isOk())
@@ -304,33 +306,14 @@ class SensitiveWordModerationIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(10400));
     }
 
-    private UUID createRoleWithPermissions(String code, List<String> permissionCodes) {
-        UUID roleId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                "INSERT INTO sys_role (id, code, name, description, is_builtin) VALUES (?, ?, ?, ?, false)",
-                roleId,
-                code,
-                code,
-                "测试角色");
+    private UUID createRoleWithPermissions(String code, List<String> permissionCodes) throws Exception {
+        UUID roleId = fixture.createRole(code, permissionCodes);
         createdRoleIds.add(roleId);
-        for (String permCode : permissionCodes) {
-            UUID permId =
-                    jdbcTemplate.queryForObject("SELECT id FROM sys_permission WHERE code = ?", UUID.class, permCode);
-            jdbcTemplate.update(
-                    "INSERT INTO sys_role_permission (id, role_id, permission_id) VALUES (?, ?, ?)",
-                    UuidV7Generator.generate(),
-                    roleId,
-                    permId);
-        }
         return roleId;
     }
 
-    private void bindRole(UUID userId, UUID roleId) {
-        jdbcTemplate.update(
-                "INSERT INTO sys_user_role (id, user_id, role_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                roleId);
+    private void bindRole(UUID userId, UUID roleId) throws Exception {
+        fixture.replaceUserRoles(userId, List.of(roleId));
     }
 
     private UUID registerUser(String usernamePrefix, String nickname) throws Exception {
