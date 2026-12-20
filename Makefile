@@ -107,8 +107,8 @@ frontend-verify:
 	cd frontend && pnpm verify
 
 check-contract: openapi-export frontend-api
-	git diff --exit-code -- frontend/packages/shared/openapi.json frontend/packages/shared/src/api/generated
-	$(PYTHON) -c "import subprocess, sys; out = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '--', 'frontend/packages/shared/openapi.json', 'frontend/packages/shared/src/api/generated'], text=True).strip(); (print('Untracked generated contract files:\n' + out, file=sys.stderr), sys.exit(1)) if out else None"
+	git diff --exit-code -- frontend/packages/shared/openapi.json frontend/packages/shared/src/api/generated frontend/packages/shared/src/mocks/generated
+	$(PYTHON) -c "import subprocess, sys; out = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '--', 'frontend/packages/shared/openapi.json', 'frontend/packages/shared/src/api/generated', 'frontend/packages/shared/src/mocks/generated'], text=True).strip(); (print('Untracked generated contract files:\n' + out, file=sys.stderr), sys.exit(1)) if out else None"
 
 check:
 	$(MAKE) backend-verify

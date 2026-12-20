@@ -35,7 +35,12 @@ function restrictAppImports(extraPatterns: RestrictedImportPattern[] = []) {
 }
 
 export default defineConfig({
-  ignorePatterns: ["**/dist/**", "**/node_modules/**", "packages/shared/src/api/generated/**"],
+  ignorePatterns: [
+    "**/dist/**",
+    "**/node_modules/**",
+    "packages/shared/src/api/generated/**",
+    "packages/shared/src/mocks/generated/**",
+  ],
   plugins: ["typescript", "vue", "oxc", "import"],
   categories: {
     correctness: "error",

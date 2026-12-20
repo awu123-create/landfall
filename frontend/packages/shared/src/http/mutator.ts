@@ -22,6 +22,9 @@ let activeHooks: ApiClientHooks = {
 
 const httpClient = axios.create({
   timeout: REQUEST_TIMEOUT_MS,
+  paramsSerializer: {
+    indexes: null,
+  },
 });
 
 httpClient.interceptors.request.use((config) => {

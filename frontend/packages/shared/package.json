@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./mocks": "./src/mocks/index.ts"
   },
   "scripts": {
-    "api:generate": "orval --config ./orval.config.ts && oxfmt src/api/generated",
+    "api:generate": "orval --config ./orval.config.ts && oxfmt src/api/generated src/mocks/generated",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "vitest run"
   },
