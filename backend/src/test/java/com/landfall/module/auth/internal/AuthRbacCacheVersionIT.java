@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,7 @@ class AuthRbacCacheVersionIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
 
     @Autowired
@@ -44,6 +46,7 @@ class AuthRbacCacheVersionIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -52,6 +55,7 @@ class AuthRbacCacheVersionIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
         }
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -87,14 +91,8 @@ class AuthRbacCacheVersionIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(20007));
     }
 
-    private void bindModeratorRole(UUID userId) {
-        UUID moderatorRoleId =
-                jdbcTemplate.queryForObject("SELECT id FROM sys_role WHERE code = 'ROLE_MODERATOR'", UUID.class);
-        jdbcTemplate.update(
-                "INSERT INTO sys_user_role (id, user_id, role_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                moderatorRoleId);
+    private void bindModeratorRole(UUID userId) throws Exception {
+        fixture.assignRoleCodes(userId, "ROLE_MODERATOR");
     }
 
     private UUID registerUser(String usernamePrefix) throws Exception {

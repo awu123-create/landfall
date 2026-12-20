@@ -1,6 +1,10 @@
 package com.landfall.support;
 
 import java.io.Reader;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,12 +19,20 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -44,9 +56,11 @@ import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(AbstractIntegrationTest.CountingDataSourceTestConfig.class)
 public abstract class AbstractIntegrationTest {
 
     protected static final int REDIS_TEST_DATABASE = 15;
+    public static final String WORKER_TEST_TOKEN = "it-worker-token";
     private static final Logger log = LoggerFactory.getLogger(AbstractIntegrationTest.class);
     private static final List<String> LOCAL_HOSTS = List.of("localhost", "127.0.0.1", "::1");
     private static final Properties DOT_ENV = loadDotEnv();
@@ -76,6 +90,8 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.data.redis.database", () -> REDIS_TEST_DATABASE);
         registry.add("landfall.storage.bucket", () -> TEST_BUCKET);
         registry.add("landfall.media.cleanup-enabled", () -> "false");
+        registry.add("landfall.media.transcode.worker-token", () -> WORKER_TEST_TOKEN);
+        registry.add("landfall.ai.api-key", () -> "");
     }
 
     @BeforeEach
@@ -211,6 +227,135 @@ public abstract class AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM posts WHERE author_id = ?", userId);
             jdbcTemplate.update("DELETE FROM media_assets WHERE uploader_id = ?", userId);
             jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
+        }
+    }
+
+    @FunctionalInterface
+    protected interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    /**
+     * 在共享单一 {@link DataSource} Bean（同时覆盖 {@link JdbcTemplate}、MyBatis 与事务管理器）上统计窗口内满足谓词的 SQL 条数；
+     * 非计数窗口期直接返回原始连接，零额外代理开销。
+     */
+    protected static int countSqlMatching(Predicate<String> sqlFilter, ThrowingRunnable action) throws Exception {
+        SqlWindowCounter.start(sqlFilter);
+        try {
+            action.run();
+            return SqlWindowCounter.count();
+        } finally {
+            SqlWindowCounter.stop();
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class CountingDataSourceTestConfig {
+
+        @Bean
+        static BeanPostProcessor countingDataSourceWrapper() {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String beanName) {
+                    if (bean instanceof DataSource dataSource) {
+                        return Proxy.newProxyInstance(
+                                DataSource.class.getClassLoader(),
+                                new Class<?>[] {DataSource.class},
+                                new CountingDataSourceHandler(dataSource));
+                    }
+                    return bean;
+                }
+            };
+        }
+    }
+
+    private static final class SqlWindowCounter {
+
+        private static final AtomicReference<Predicate<String>> FILTER = new AtomicReference<>();
+        private static final AtomicInteger COUNT = new AtomicInteger();
+
+        private SqlWindowCounter() {}
+
+        static void start(Predicate<String> filter) {
+            COUNT.set(0);
+            FILTER.set(filter);
+        }
+
+        static void stop() {
+            FILTER.set(null);
+            COUNT.set(0);
+        }
+
+        static Predicate<String> activeFilter() {
+            return FILTER.get();
+        }
+
+        static void recordIfMatched(String sql) {
+            Predicate<String> filter = FILTER.get();
+            if (filter != null && filter.test(sql)) {
+                COUNT.incrementAndGet();
+            }
+        }
+
+        static int count() {
+            return COUNT.get();
+        }
+    }
+
+    private static final class CountingDataSourceHandler implements InvocationHandler {
+
+        private final DataSource delegate;
+
+        private CountingDataSourceHandler(DataSource delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            if (method.getDeclaringClass() == Object.class) {
+                return switch (method.getName()) {
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "toString" -> "CountingDataSource[" + delegate + "]";
+                    default -> invokeUnwrapped(delegate, method, args);
+                };
+            }
+            Object result = invokeUnwrapped(delegate, method, args);
+            if ("getConnection".equals(method.getName())
+                    && result instanceof Connection connection
+                    && SqlWindowCounter.activeFilter() != null) {
+                return Proxy.newProxyInstance(
+                        Connection.class.getClassLoader(),
+                        new Class<?>[] {Connection.class},
+                        new CountingConnectionHandler(connection));
+            }
+            return result;
+        }
+    }
+
+    private static final class CountingConnectionHandler implements InvocationHandler {
+
+        private final Connection delegate;
+
+        private CountingConnectionHandler(Connection delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            Object result = invokeUnwrapped(delegate, method, args);
+            if (args != null && args.length >= 1 && args[0] instanceof String sql) {
+                SqlWindowCounter.recordIfMatched(sql);
+            }
+            return result;
+        }
+    }
+
+    private static Object invokeUnwrapped(Object target, Method method, Object[] args) throws Throwable {
+        try {
+            return method.invoke(target, args);
+        } catch (InvocationTargetException ex) {
+            throw ex.getTargetException();
         }
     }
 }

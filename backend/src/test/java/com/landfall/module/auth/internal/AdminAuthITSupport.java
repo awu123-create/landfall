@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -30,6 +31,7 @@ abstract class AdminAuthITSupport extends AbstractIntegrationTest {
     protected final MockMvc mockMvc;
     protected final ObjectMapper objectMapper;
     protected final JdbcTemplate jdbcTemplate;
+    protected final BusinessApiFixture fixture;
     protected final List<UUID> createdUserIds = new ArrayList<>();
     protected final List<UUID> createdRoleIds = new ArrayList<>();
 
@@ -37,6 +39,7 @@ abstract class AdminAuthITSupport extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -45,6 +48,7 @@ abstract class AdminAuthITSupport extends AbstractIntegrationTest {
         createdUserIds.clear();
         createdRoleIds.forEach(id -> jdbcTemplate.update("DELETE FROM sys_role WHERE id = ?", id));
         createdRoleIds.clear();
+        fixture.cleanup();
     }
 
     protected ResultActions call(String token, MockHttpServletRequestBuilder req, Object body) throws Exception {
@@ -113,33 +117,48 @@ abstract class AdminAuthITSupport extends AbstractIntegrationTest {
     }
 
     protected void bindRole(UUID userId, UUID roleId) {
-        jdbcTemplate.update(
-                "INSERT INTO sys_user_role (id, user_id, role_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                roleId);
+        try {
+            List<UUID> roleIds = new ArrayList<>(jdbcTemplate.queryForList(
+                    "SELECT role_id FROM sys_user_role WHERE user_id = ?", UUID.class, userId));
+            if (!roleIds.contains(roleId)) {
+                roleIds.add(roleId);
+            }
+            fixture.replaceUserRoles(userId, roleIds);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to bind role via admin API", ex);
+        }
     }
 
     protected void bindRolePermission(UUID roleId, UUID permissionId) {
-        jdbcTemplate.update(
-                "INSERT INTO sys_role_permission (id, role_id, permission_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                roleId,
-                permissionId);
+        try {
+            String permissionCode = jdbcTemplate.queryForObject(
+                    "SELECT code FROM sys_permission WHERE id = ?", String.class, permissionId);
+            List<String> codes = new ArrayList<>(jdbcTemplate.queryForList(
+                    """
+                    SELECT p.code
+                      FROM sys_role_permission rp
+                      JOIN sys_permission p ON p.id = rp.permission_id
+                     WHERE rp.role_id = ?
+                    """,
+                    String.class,
+                    roleId));
+            if (!codes.contains(permissionCode)) {
+                codes.add(permissionCode);
+            }
+            fixture.replaceRolePermissions(roleId, codes);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to replace role permissions via admin API", ex);
+        }
     }
 
     protected UUID insertRole(String code, Map<String, UUID> permIds, String... permissionCodes) {
-        UUID roleId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                "INSERT INTO sys_role (id, code, name, description, is_builtin) VALUES (?, ?, ?, '', false)",
-                roleId,
-                code,
-                code);
-        createdRoleIds.add(roleId);
-        for (String permCode : permissionCodes) {
-            bindRolePermission(roleId, permIds.get(permCode));
+        try {
+            UUID roleId = fixture.createRole(code, List.of(permissionCodes));
+            createdRoleIds.add(roleId);
+            return roleId;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to create role via admin API", ex);
         }
-        return roleId;
     }
 
     protected UUID insertRole(String code, String... permissionCodes) {

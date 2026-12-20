@@ -1,4 +1,5 @@
 import type { AuthUserResp, LoginReq, LoginResp } from "@landfall/shared";
+import { getLoginMockHandler, useMockHandlers } from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { createPinia } from "pinia";
@@ -10,14 +11,6 @@ import { adminAuthKeys } from "../queries";
 import { handleAdminUnauthorized } from "../session-unauthorized";
 
 const loginMock = vi.fn<(req: LoginReq) => Promise<LoginResp>>();
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    login: (req: LoginReq) => loginMock(req),
-  };
-});
 
 function createUser(overrides: Partial<AuthUserResp> = {}): AuthUserResp {
   return {
@@ -98,6 +91,7 @@ describe("管理员切号缓存隔离", () => {
 
   beforeEach(() => {
     loginMock.mockReset();
+    useMockHandlers(getLoginMockHandler(async ({ request }) => loginMock(await request.json())));
   });
 
   it("登录成功先清除前任账号缓存，再写入新会话", async () => {

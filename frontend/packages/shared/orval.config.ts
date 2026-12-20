@@ -15,6 +15,19 @@ export default defineConfig({
       schemas: "./src/api/generated/model",
       client: "axios-functions",
       clean: true,
+      mock: {
+        path: "./src/mocks/generated",
+        indexMockFiles: true,
+        generators: [
+          {
+            type: "msw",
+            locale: "zh_CN",
+            delay: false,
+            arrayItems: true,
+            useExamples: false,
+          },
+        ],
+      },
       override: {
         mutator: {
           path: "./src/http/mutator.ts",

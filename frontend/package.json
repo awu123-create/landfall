@@ -12,14 +12,16 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "build": "pnpm -r build",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "verify": "node ./scripts/check-test-boundaries.mjs && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {
+    "@faker-js/faker": "^10.6.0",
     "@testing-library/vue": "^8.1.0",
     "@types/node": "^22.15.0",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vue/tsconfig": "^0.9.1",
     "happy-dom": "^21.0.4",
+    "msw": "^2.15.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "typescript": "^5.9.3",

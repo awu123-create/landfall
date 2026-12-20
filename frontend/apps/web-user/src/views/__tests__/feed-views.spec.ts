@@ -1,5 +1,20 @@
+import type { PageResultPostSummaryResp, PostSummaryResp } from "@landfall/shared";
+import {
+  getGetDetailMockHandler,
+  getGetEditDraftMockHandler,
+  getInteractionStateMockHandler,
+  getListCommentsMockHandler,
+  getListFeedMockHandler,
+  getListFollowingFeedMockHandler,
+  getListMineMockHandler,
+  getRatingStateMockHandler,
+  getSearchMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
+import { http } from "msw";
 import { createPinia } from "pinia";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
@@ -46,22 +61,6 @@ const {
   listCommentsMock: vi.fn(),
 }));
 
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    listFeed: listFeedMock,
-    listFollowingFeed: listFollowingFeedMock,
-    getDetail: getDetailMock,
-    getEditDraft: getEditDraftMock,
-    search: searchMock,
-    listMine: listMineMock,
-    interactionState: interactionStateMock,
-    ratingState: ratingStateMock,
-    listComments: listCommentsMock,
-  };
-});
-
 beforeAll(() => {
   globalThis.IntersectionObserver = class {
     observe(): void {}
@@ -73,20 +72,20 @@ beforeAll(() => {
   } as unknown as typeof IntersectionObserver;
 });
 
-function apiSummary(index: number) {
+function apiSummary(index: number): PostSummaryResp {
   return {
     postId: `p-${index}`,
     title: `作品 ${index}`,
     coverUrl: undefined,
     contentType: "TEXT",
     createdAt: "2026-12-01T02:00:00Z",
-    author: { userId: `u-${index}`, nickname: "阿屿", avatarUrl: null },
+    author: { userId: `u-${index}`, nickname: "阿屿", avatarUrl: undefined },
     tags: [],
     stats: { likeCount: 1, collectCount: 0, commentCount: 0, ratingCount: 0, ratingAvg: 0 },
   };
 }
 
-function apiPage(count: number, hasMore = false, page = 1) {
+function apiPage(count: number, hasMore = false, page = 1): PageResultPostSummaryResp {
   return {
     items: Array.from({ length: count }, (_, index) => apiSummary(index)),
     page,
@@ -94,6 +93,17 @@ function apiPage(count: number, hasMore = false, page = 1) {
     total: count,
     hasMore,
   };
+}
+
+function readQuery(request: Request) {
+  const searchParams = new URL(request.url).searchParams;
+  return Object.fromEntries(
+    [...new Set(searchParams.keys())].map((key) => {
+      if (key === "tagIds") return [key, searchParams.getAll(key)] as const;
+      const value = searchParams.get(key) ?? "";
+      return [key, ["page", "pageSize"].includes(key) ? Number(value) : value] as const;
+    }),
+  );
 }
 
 beforeEach(() => {
@@ -135,6 +145,19 @@ beforeEach(() => {
       { ...apiSummary(5), visibility: "PUBLIC", status: "PUBLISHED" },
     ],
   });
+  useMockHandlers(
+    getListFeedMockHandler(({ request }) => listFeedMock(readQuery(request))),
+    getListFollowingFeedMockHandler(({ request }) => listFollowingFeedMock(readQuery(request))),
+    getSearchMockHandler(({ request }) => searchMock(readQuery(request))),
+    getGetDetailMockHandler(({ params }) => getDetailMock(params.postId)),
+    getGetEditDraftMockHandler(({ params }) => getEditDraftMock(params.postId)),
+    getListMineMockHandler(({ request }) => listMineMock(readQuery(request))),
+    getInteractionStateMockHandler(({ params }) => interactionStateMock(params.postId)),
+    getRatingStateMockHandler(({ params }) => ratingStateMock(params.postId)),
+    getListCommentsMockHandler(({ params, request }) =>
+      listCommentsMock(params.postId, readQuery(request)),
+    ),
+  );
 });
 
 afterEach(() => {
@@ -204,9 +227,8 @@ describe("PostDetailView", () => {
   });
 
   it("接口返回 30001 时展示「不存在或无权查看」", async () => {
-    const { ApiError } = await import("@landfall/shared");
-    getDetailMock.mockRejectedValueOnce(
-      new ApiError({ code: 30001, message: "not found", httpStatus: 404 }),
+    useMockHandlers(
+      http.get("*/api/v1/public/posts/unknown", () => mockError(404, 30001, "not found")),
     );
 
     const { findByTestId } = await renderPage("/posts/unknown", PostDetailView);
@@ -307,6 +329,27 @@ describe("SearchView", () => {
     expect(getByLabelText("发布日起点").getAttribute("max")).toBe("2026-12-01");
     expect(getByLabelText("发布日终点").getAttribute("min")).toBe("2026-12-03");
     expect(searchMock).not.toHaveBeenCalled();
+  });
+
+  it("多标签检索通过重复 tagIds 查询参数发送真实请求", async () => {
+    const firstTagId = "00000000-0000-4000-8000-000000000001";
+    const secondTagId = "00000000-0000-4000-8000-000000000002";
+    const requestUrls: URL[] = [];
+    useMockHandlers(
+      getSearchMockHandler(({ request }) => {
+        requestUrls.push(new URL(request.url));
+        return apiPage(0);
+      }),
+    );
+
+    await renderPage(`/search?tagIds=${firstTagId}&tagIds=${secondTagId}`, SearchView);
+
+    await waitFor(() => expect(requestUrls).toHaveLength(1));
+    const requestUrl = requestUrls[0];
+    expect(requestUrl).toBeDefined();
+    expect(requestUrl?.search).toContain(`?tagIds=${firstTagId}&tagIds=${secondTagId}`);
+    expect(requestUrl?.searchParams.getAll("tagIds")).toEqual([firstTagId, secondTagId]);
+    expect(requestUrl?.searchParams.has("tagIds[]")).toBe(false);
   });
 
   it("加载第二页并对跨页重复 postId 保序去重", async () => {

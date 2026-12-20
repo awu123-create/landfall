@@ -7,14 +7,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
-import com.landfall.common.id.UuidV7Generator;
 import com.landfall.module.post.PostAccessPolicy;
 import com.landfall.module.post.PostVisibility;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -40,6 +42,7 @@ class PostReadIT extends AbstractIntegrationTest {
     private final PostQueryService postQueryService;
     private final PostAccessPolicy postAccessPolicy;
     private final MockMvc mockMvc;
+    private final BusinessApiFixture fixture;
 
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdUserIds = new ArrayList<>();
@@ -50,11 +53,13 @@ class PostReadIT extends AbstractIntegrationTest {
             JdbcTemplate jdbcTemplate,
             PostQueryService postQueryService,
             PostAccessPolicy postAccessPolicy,
-            MockMvc mockMvc) {
+            MockMvc mockMvc,
+            ObjectMapper objectMapper) {
         this.jdbcTemplate = jdbcTemplate;
         this.postQueryService = postQueryService;
         this.postAccessPolicy = postAccessPolicy;
         this.mockMvc = mockMvc;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -66,6 +71,7 @@ class PostReadIT extends AbstractIntegrationTest {
         createdPostIds.clear();
         createdTagIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @ParameterizedTest(name = "visibility={0} status={1} expectVisible={2}")
@@ -176,49 +182,46 @@ class PostReadIT extends AbstractIntegrationTest {
     }
 
     private UUID createUser(String nickname) {
-        UUID id = UuidV7Generator.generate();
-        // UUIDv7 是时间有序的：同一毫秒内生成的两个 ID 前缀相同，取尾部随机段才能保证用户名唯一。
-        String suffix = id.toString().replace("-", "").substring(20);
-        jdbcTemplate.update(
-                """
-                INSERT INTO sys_user (id, username, email, password_hash, nickname)
-                VALUES (?::uuid, ?, ?, ?, ?)
-                """,
-                id.toString(),
-                "u_" + suffix,
-                "u_" + suffix + "@landfall.test",
-                "not-a-real-hash",
-                nickname);
-        createdUserIds.add(id);
-        return id;
+        try {
+            UUID id = fixture.registerUser("u_", nickname);
+            createdUserIds.add(id);
+            return id;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to register test user", ex);
+        }
     }
 
     private UUID createPost(UUID authorId, PostVisibility visibility, String postStatus) {
-        UUID id = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status,
-                                   rating_count, rating_avg)
-                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', ?, ?, 0, 0)
-                """,
-                id.toString(),
-                authorId.toString(),
-                "集成测试作品 " + id.toString().substring(0, 8),
-                "用于可见性对拍的正文",
-                visibility.name(),
-                postStatus);
-        createdPostIds.add(id);
-        return id;
+        return createPost(
+                authorId, visibility, postStatus, "集成测试作品 " + BusinessApiFixture.suffix(), "用于可见性对拍的正文", List.of());
+    }
+
+    private UUID createPost(
+            UUID authorId,
+            PostVisibility visibility,
+            String postStatus,
+            String title,
+            String content,
+            List<String> tagNames) {
+        try {
+            UUID id = fixture.createPostWithState(
+                    authorId, title, content, visibility.name(), postStatus, tagNames, List.of());
+            createdPostIds.add(id);
+            return id;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to create test post", ex);
+        }
     }
 
     @Test
-    void ratingAverageKeepsTwoDecimals() {
+    void ratingAverageKeepsTwoDecimals() throws Exception {
         UUID author = createUser("作者壬");
         UUID postId = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
-        jdbcTemplate.update(
-                "UPDATE posts SET rating_count = 4, rating_avg = ? WHERE id = ?::uuid",
-                new BigDecimal("4.25"),
-                postId.toString());
+        int[] scores = {5, 4, 4, 4};
+        for (int score : scores) {
+            UUID rater = createUser("评分者");
+            fixture.ratePost(fixture.loginUser(rater), postId, score);
+        }
 
         PostDetailResp detail = postQueryService.getDetail(null, postId);
 
@@ -236,12 +239,8 @@ class PostReadIT extends AbstractIntegrationTest {
     @Test
     void searchByKeywordIsCaseInsensitive() throws Exception {
         UUID author = createUser("作者癸");
-        UUID postId = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
-        jdbcTemplate.update(
-                "UPDATE posts SET title = ?, content = ? WHERE id = ?::uuid",
-                "Sunset Beach 随记",
-                "the SUNSET was unreal",
-                postId.toString());
+        UUID postId = createPost(
+                author, PostVisibility.PUBLIC, "PUBLISHED", "Sunset Beach 随记", "the SUNSET was unreal", List.of());
 
         mockMvc.perform(get("/api/v1/public/posts/search").param("keyword", "sunset"))
                 .andExpect(status().isOk())
@@ -251,13 +250,13 @@ class PostReadIT extends AbstractIntegrationTest {
     @Test
     void searchByMultipleTagsRequiresAllTags() throws Exception {
         UUID author = createUser("作者子");
-        UUID firstTag = createTag("海边");
-        UUID secondTag = createTag("日落");
-        UUID bothTagsPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
-        UUID oneTagPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
-        attachTag(bothTagsPost, firstTag);
-        attachTag(bothTagsPost, secondTag);
-        attachTag(oneTagPost, firstTag);
+        UUID bothTagsPost =
+                createPost(author, PostVisibility.PUBLIC, "PUBLISHED", "双标签作品", "双标签正文", List.of("海边", "日落"));
+        createPost(author, PostVisibility.PUBLIC, "PUBLISHED", "单标签作品", "单标签正文", List.of("海边"));
+        UUID firstTag = fixture.tagIdByName("海边");
+        UUID secondTag = fixture.tagIdByName("日落");
+        createdTagIds.add(firstTag);
+        createdTagIds.add(secondTag);
 
         mockMvc.perform(get("/api/v1/public/posts/search")
                         .param("tagIds", firstTag.toString())
@@ -272,9 +271,7 @@ class PostReadIT extends AbstractIntegrationTest {
         UUID author = createUser("作者丑");
         UUID boundaryPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
         // 恰好落在 2026-12-01 00:00:00 +08:00，用于验证区间左闭
-        jdbcTemplate.update(
-                "UPDATE posts SET created_at = '2026-12-01 00:00:00+08'::timestamptz WHERE id = ?::uuid",
-                boundaryPost.toString());
+        fixture.backdatePostCreatedAt(boundaryPost, Instant.parse("2026-11-30T16:00:00Z"));
 
         mockMvc.perform(get("/api/v1/public/posts/search")
                         .param("from", "2026-12-01")
@@ -292,8 +289,7 @@ class PostReadIT extends AbstractIntegrationTest {
     @Test
     void searchNeverReturnsInvisiblePosts() throws Exception {
         UUID author = createUser("作者寅");
-        UUID privatePost = createPost(author, PostVisibility.PRIVATE, "PUBLISHED");
-        jdbcTemplate.update("UPDATE posts SET title = 'private marker' WHERE id = ?::uuid", privatePost.toString());
+        createPost(author, PostVisibility.PRIVATE, "PUBLISHED", "private marker", "私密正文", List.of());
 
         mockMvc.perform(get("/api/v1/public/posts/search").param("keyword", "private marker"))
                 .andExpect(status().isOk())
@@ -301,7 +297,7 @@ class PostReadIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void friendsPostBecomesVisibleOnlyAfterMutualFollow() {
+    void friendsPostBecomesVisibleOnlyAfterMutualFollow() throws Exception {
         UUID author = createUser("作者卯");
         UUID viewer = createUser("访客辰");
         UUID friendsPost = createPost(author, PostVisibility.FRIENDS, "PUBLISHED");
@@ -311,51 +307,28 @@ class PostReadIT extends AbstractIntegrationTest {
                 .isInstanceOf(BusinessException.class);
 
         // 单向关注仍不可见
-        follow(viewer, author);
+        fixture.follow(viewer, author);
         assertThat(visiblePostIds(viewer)).doesNotContain(friendsPost);
 
         // 互关后可见，且详情带出 mutualFollow = true
-        follow(author, viewer);
+        fixture.follow(author, viewer);
         assertThat(visiblePostIds(viewer)).contains(friendsPost);
         PostDetailResp detail = postQueryService.getDetail(viewer, friendsPost);
         assertEquals(Boolean.TRUE, detail.currentUser().mutualFollow());
     }
 
-    private void follow(UUID followerId, UUID followeeId) {
-        jdbcTemplate.update(
-                "INSERT INTO user_follows (id, follower_id, followee_id) VALUES (?::uuid, ?::uuid, ?::uuid)",
-                UuidV7Generator.generate().toString(),
-                followerId.toString(),
-                followeeId.toString());
-    }
-
-    private UUID createTag(String name) {
-        UUID id = UuidV7Generator.generate();
-        jdbcTemplate.update("INSERT INTO tags (id, name) VALUES (?::uuid, ?)", id.toString(), name);
-        createdTagIds.add(id);
-        return id;
-    }
-
-    private void attachTag(UUID postId, UUID tagId) {
-        jdbcTemplate.update(
-                "INSERT INTO post_tags (id, post_id, tag_id) VALUES (?::uuid, ?::uuid, ?::uuid)",
-                UuidV7Generator.generate().toString(),
-                postId.toString(),
-                tagId.toString());
-    }
-
     @Test
     void hotTagsOnlyCountPublishedPublicPosts() throws Exception {
         UUID author = createUser("标签作者");
-        UUID publicTag =
-                createTag("公开标签" + UuidV7Generator.generate().toString().substring(0, 6));
-        UUID privateTag =
-                createTag("私密标签" + UuidV7Generator.generate().toString().substring(0, 6));
+        String publicTagName = "公开标签" + BusinessApiFixture.suffix();
+        String privateTagName = "私密标签" + BusinessApiFixture.suffix();
 
-        UUID publicPost = createPost(author, PostVisibility.PUBLIC, "PUBLISHED");
-        UUID privatePost = createPost(author, PostVisibility.PRIVATE, "PUBLISHED");
-        attachTag(publicPost, publicTag);
-        attachTag(privatePost, privateTag);
+        createPost(author, PostVisibility.PUBLIC, "PUBLISHED", "公开标签作品", "正文", List.of(publicTagName));
+        createPost(author, PostVisibility.PRIVATE, "PUBLISHED", "私密标签作品", "正文", List.of(privateTagName));
+        UUID publicTag = fixture.tagIdByName(publicTagName);
+        UUID privateTag = fixture.tagIdByName(privateTagName);
+        createdTagIds.add(publicTag);
+        createdTagIds.add(privateTag);
 
         // 游客访问即可拿到列表，且只包含公开作品用过的标签
         mockMvc.perform(get("/api/v1/public/tags").param("limit", "50"))

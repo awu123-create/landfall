@@ -12,10 +12,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.landfall.common.id.UuidV7Generator;
-import com.landfall.storage.PresignedRequest;
 import com.landfall.storage.StorageAdapter;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,7 +23,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -35,7 +33,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -46,29 +43,13 @@ import org.springframework.test.web.servlet.MvcResult;
  * ② 播放列表端点靠 {@code exp + sig} 防伪造，篡改或过期一律 {@code 30116}，未就绪 {@code 30115}。
  */
 @AutoConfigureMockMvc
-@TestPropertySource(
-        properties = {
-            "landfall.media.transcode.worker-token=it-worker-token",
-            "landfall.media.transcode.playlist-ttl-minutes=10"
-        })
 class MediaPlaylistIT extends AbstractIntegrationTest {
-
-    private static final String PLAYLIST =
-            """
-            #EXTM3U
-            #EXT-X-VERSION:6
-            #EXT-X-TARGETDURATION:6
-            #EXT-X-PLAYLIST-TYPE:VOD
-            #EXTINF:6.0,
-            #EXT-X-BYTERANGE:4096@0
-            stream.ts
-            #EXT-X-ENDLIST
-            """;
 
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
     private final StorageAdapter storageAdapter;
+    private final BusinessApiFixture fixture;
     private final HttpClient httpClient =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final List<UUID> createdPostIds = new ArrayList<>();
@@ -82,6 +63,7 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.storageAdapter = storageAdapter;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -99,6 +81,7 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
         createdPostIds.clear();
         createdAssetIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -185,17 +168,13 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
         UUID viewer = registerUser("playlist_viewer_");
         String viewerToken = login(accountOf(viewer));
 
-        jdbcTemplate.update(
-                "UPDATE posts SET status = 'TAKEDOWN' WHERE id = ?::uuid",
-                seeded.postId().toString());
+        fixture.takedownPostAsAdmin(seeded.postId());
         mockMvc.perform(get("/api/v1/public/posts/{postId}", seeded.postId())
                         .header(HttpHeaders.AUTHORIZATION, bearer(viewerToken)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(30001));
 
-        jdbcTemplate.update(
-                "UPDATE posts SET status = 'DELETED' WHERE id = ?::uuid",
-                seeded.postId().toString());
+        fixture.deletePostAsAdmin(seeded.postId());
         mockMvc.perform(get("/api/v1/public/posts/{postId}", seeded.postId())
                         .header(HttpHeaders.AUTHORIZATION, bearer(viewerToken)))
                 .andExpect(status().isNotFound())
@@ -224,68 +203,12 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
     }
 
     private Seeded seedVideoPost(String visibility) throws Exception {
-        UUID authorId = registerUser("playlist_author_");
-        UUID postId = UuidV7Generator.generate();
-        UUID assetId = UuidV7Generator.generate();
-        byte[] streamBytes = new byte[4096];
-        new java.util.Random(7L).nextBytes(streamBytes);
-
-        // 先上传切片对象，保证改写后的预签名地址能真取到
-        PresignedRequest target = storageAdapter.presignPut(
-                MediaTranscodeService.streamKey(assetId), "video/mp2t", sha256Hex(streamBytes));
-        assertEquals(200, put(target, streamBytes));
-
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("mimeType", "video/mp4");
-        metadata.put("sizeBytes", 8192);
-        metadata.put("playlist", PLAYLIST);
-        metadata.put("durationSeconds", 6.0);
-        metadata.put("width", 1280);
-        metadata.put("height", 720);
-
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status,
-                                   created_at, updated_at)
-                VALUES (?::uuid, ?::uuid, '播放列表作品', '视频正文', 'VIDEO', ?, 'PUBLISHED', 'AI_PASSED',
-                        now(), now())
-                """,
-                postId.toString(),
-                authorId.toString(),
-                visibility);
-        jdbcTemplate.update(
-                """
-                INSERT INTO media_assets
-                    (id, uploader_id, post_id, media_type, object_key, hls_key, play_mode, transcode_status,
-                     metadata, uploaded_at, sort_order, created_at, updated_at)
-                VALUES (?::uuid, ?::uuid, ?::uuid, 'VIDEO', ?, ?, 'HLS', 'READY', ?::jsonb, now(), 0, now(), now())
-                """,
-                assetId.toString(),
-                authorId.toString(),
-                postId.toString(),
-                "media/it/" + assetId + "/original.mp4",
-                MediaTranscodeService.streamKey(assetId),
-                objectMapper.writeValueAsString(metadata));
-
-        createdPostIds.add(postId);
-        createdAssetIds.add(assetId);
-        return new Seeded(postId, assetId, authorId, streamBytes);
-    }
-
-    private int put(PresignedRequest presigned, byte[] content) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(presigned.url()))
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(content));
-        presigned.headers().forEach(builder::header);
-        try {
-            return httpClient
-                    .send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
-                    .statusCode();
-        } catch (java.io.IOException ex) {
-            throw new IllegalStateException("Failed to PUT " + presigned.url(), ex);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Failed to PUT " + presigned.url(), ex);
-        }
+        UUID authorId = fixture.registerUser("playlist_author_");
+        createdUserIds.add(authorId);
+        BusinessApiFixture.SeededVideoPost seeded = fixture.seedVideoPost(authorId, "播放列表作品", visibility, true);
+        createdPostIds.add(seeded.postId());
+        createdAssetIds.add(seeded.assetId());
+        return new Seeded(seeded.postId(), seeded.assetId(), authorId, seeded.streamBytes());
     }
 
     private HttpResponse<byte[]> httpGet(String url) {
@@ -301,18 +224,7 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
     }
 
     private UUID registerUser(String prefix) throws Exception {
-        String username =
-                prefix + UuidV7Generator.generate().toString().replace("-", "").substring(24);
-        MvcResult result = mockMvc.perform(post("/api/v1/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "username", username, "email", username + "@landfall.dev", "password", "Pass123456"))))
-                .andExpect(status().isOk())
-                .andReturn();
-        UUID userId = UUID.fromString(objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .at("/data/userId")
-                .asText());
+        UUID userId = fixture.registerUser(prefix);
         createdUserIds.add(userId);
         return userId;
     }

@@ -8,10 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -39,15 +39,21 @@ class ActivityLogStatsIT extends AbstractIntegrationTest {
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
     private final ActivityLogQuery activityLogQuery;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
 
     @Autowired
     ActivityLogStatsIT(
-            MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate, ActivityLogQuery activityLogQuery) {
+            MockMvc mockMvc,
+            ObjectMapper objectMapper,
+            JdbcTemplate jdbcTemplate,
+            ActivityLogQuery activityLogQuery,
+            ActivityLogRecorder activityLogRecorder) {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.activityLogQuery = activityLogQuery;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate, activityLogRecorder);
     }
 
     @AfterEach
@@ -55,6 +61,7 @@ class ActivityLogStatsIT extends AbstractIntegrationTest {
         // user_activity_logs 经 user_id 外键 ON DELETE CASCADE 随测试用户一并清理
         deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -154,12 +161,7 @@ class ActivityLogStatsIT extends AbstractIntegrationTest {
     }
 
     private void insertActivityLog(UUID userId, String actionType, Instant createdAt) {
-        jdbcTemplate.update(
-                "INSERT INTO user_activity_logs (id, user_id, action_type, created_at) VALUES (?, ?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                actionType,
-                createdAt.atOffset(ZoneOffset.UTC));
+        fixture.recordActivityAt(userId, ActivityAction.valueOf(actionType), null, createdAt);
     }
 
     private UUID registerUser(String usernamePrefix) throws Exception {

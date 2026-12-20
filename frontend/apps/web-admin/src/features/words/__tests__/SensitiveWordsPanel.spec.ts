@@ -1,12 +1,21 @@
 import {
   AUTH_ERROR_CODES,
-  ApiError,
   type PageResultSensitiveWordResp,
   type SensitiveWordCheckResp,
   type SensitiveWordResp,
 } from "@landfall/shared";
+import {
+  getCheckSensitiveTextMockHandler,
+  getCreateSensitiveWordMockHandler,
+  getDeleteSensitiveWordMockHandler,
+  getListSensitiveWordsMockHandler,
+  getUpdateSensitiveWordMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
-import { fireEvent, render } from "@testing-library/vue";
+import { fireEvent, render, waitFor } from "@testing-library/vue";
+import { http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import SensitiveWordsPanel from "../SensitiveWordsPanel.vue";
@@ -16,18 +25,6 @@ const createSensitiveWordMock = vi.fn<() => Promise<SensitiveWordResp>>();
 const updateSensitiveWordMock = vi.fn<() => Promise<SensitiveWordResp>>();
 const deleteSensitiveWordMock = vi.fn<() => Promise<void>>();
 const checkSensitiveTextMock = vi.fn<() => Promise<SensitiveWordCheckResp>>();
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    listSensitiveWords: (...args: unknown[]) => listSensitiveWordsMock(...(args as [])),
-    createSensitiveWord: (...args: unknown[]) => createSensitiveWordMock(...(args as [])),
-    updateSensitiveWord: (...args: unknown[]) => updateSensitiveWordMock(...(args as [])),
-    deleteSensitiveWord: (...args: unknown[]) => deleteSensitiveWordMock(...(args as [])),
-    checkSensitiveText: (...args: unknown[]) => checkSensitiveTextMock(...(args as [])),
-  };
-});
 
 function createWord(overrides: Partial<SensitiveWordResp> = {}): SensitiveWordResp {
   return {
@@ -80,6 +77,13 @@ describe("SensitiveWordsPanel", () => {
     updateSensitiveWordMock.mockReset();
     deleteSensitiveWordMock.mockReset();
     checkSensitiveTextMock.mockReset();
+    useMockHandlers(
+      getListSensitiveWordsMockHandler(() => listSensitiveWordsMock()),
+      getCreateSensitiveWordMockHandler(() => createSensitiveWordMock()),
+      getUpdateSensitiveWordMockHandler(() => updateSensitiveWordMock()),
+      getDeleteSensitiveWordMockHandler(() => deleteSensitiveWordMock()),
+      getCheckSensitiveTextMockHandler(() => checkSensitiveTextMock()),
+    );
   });
 
   it("renders word list, toggles status, deletes entry, and runs live DFA text check", async () => {
@@ -107,19 +111,24 @@ describe("SensitiveWordsPanel", () => {
 
     await fireEvent.click(getByRole("button", { name: "停用敏感词 违禁广告" }));
     expect(await findByText("已停用")).toBeTruthy();
+    await waitFor(() => {
+      expect(getByRole("button", { name: "启用敏感词 违禁广告" })).toHaveProperty(
+        "disabled",
+        false,
+      );
+    });
 
     await fireEvent.click(getByRole("button", { name: "删除敏感词 违禁广告" }));
+    await waitFor(() => expect(deleteSensitiveWordMock).toHaveBeenCalled());
+    await waitFor(() => expect(listSensitiveWordsMock).toHaveBeenCalledTimes(3));
     expect(await findByText(/当前条件下暂无敏感词/)).toBeTruthy();
   });
 
   it("shows forbidden alert with traceId when admin lacks admin:word:manage permission", async () => {
-    listSensitiveWordsMock.mockRejectedValueOnce(
-      new ApiError({
-        code: AUTH_ERROR_CODES.FORBIDDEN,
-        message: "无权执行该操作",
-        httpStatus: 403,
-        traceId: "trace-word-403",
-      }),
+    useMockHandlers(
+      http.get("*/api/v1/admin/sensitive-words", () =>
+        mockError(403, AUTH_ERROR_CODES.FORBIDDEN, "无权执行该操作", "trace-word-403"),
+      ),
     );
 
     const { findByRole } = await renderPanel();

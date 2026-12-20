@@ -16,6 +16,7 @@ import com.landfall.storage.ObjectInfo;
 import com.landfall.storage.PresignedRequest;
 import com.landfall.storage.StorageAdapter;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -35,7 +36,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -47,31 +47,17 @@ import org.springframework.test.web.servlet.MvcResult;
  * ③ 回报是条件更新，重复或迟到的回报不会覆盖新状态。
  */
 @AutoConfigureMockMvc
-@TestPropertySource(
-        properties = {
-            "landfall.media.transcode.worker-token=it-worker-token",
-            "landfall.media.transcode.timeout-minutes=5",
-            "landfall.media.transcode.max-attempts=3",
-            "landfall.media.transcode.max-playlist-bytes=65536"
-        })
 class MediaTranscodeJobIT extends AbstractIntegrationTest {
 
     private static final String WORKER_TOKEN = "it-worker-token";
     private static final String JOBS_PATH = "/api/v1/internal/media/jobs";
     private static final String CLAIM_PATH = JOBS_PATH + "/claim";
 
-    private static final String INSERT_VIDEO_SQL =
-            """
-            INSERT INTO media_assets
-                (id, uploader_id, media_type, object_key, play_mode, transcode_status,
-                 metadata, uploaded_at, sort_order, created_at, updated_at)
-            VALUES (?::uuid, ?::uuid, 'VIDEO', ?, 'RANGE', 'FALLBACK_READY', ?::jsonb, now(), 0, now(), now())
-            """;
-
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
     private final StorageAdapter storageAdapter;
+    private final BusinessApiFixture fixture;
     private final HttpClient httpClient =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final List<UUID> createdAssetIds = new ArrayList<>();
@@ -84,6 +70,7 @@ class MediaTranscodeJobIT extends AbstractIntegrationTest {
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.storageAdapter = storageAdapter;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @BeforeEach
@@ -109,6 +96,7 @@ class MediaTranscodeJobIT extends AbstractIntegrationTest {
         }
         createdAssetIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -247,26 +235,10 @@ class MediaTranscodeJobIT extends AbstractIntegrationTest {
 
     private Seed seedVideoAsset() throws Exception {
         UUID userId = registerUser();
-        UUID assetId = UuidV7Generator.generate();
-        byte[] sourceBytes = randomBytes(2048);
-        String sourceKey = "media/it/" + assetId + "/original.mp4";
-        assertEquals(200, put(storageAdapter.presignPut(sourceKey, "video/mp4", sha256Hex(sourceBytes)), sourceBytes));
-
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("mimeType", "video/mp4");
-        metadata.put("sizeBytes", sourceBytes.length);
-        metadata.put("width", 1280);
-        metadata.put("height", 720);
-        metadata.put("durationSeconds", 12.5);
-        jdbcTemplate.update(
-                INSERT_VIDEO_SQL,
-                assetId.toString(),
-                userId.toString(),
-                sourceKey,
-                objectMapper.writeValueAsString(metadata));
-
-        createdAssetIds.add(assetId);
-        return new Seed(assetId, sourceKey, sourceBytes);
+        String token = fixture.loginUser(userId);
+        BusinessApiFixture.UploadedAsset uploaded = fixture.uploadVideo(token, BusinessApiFixture.validMp4Bytes(2048));
+        createdAssetIds.add(uploaded.assetId());
+        return new Seed(uploaded.assetId(), uploaded.bytes());
     }
 
     private JsonNode claimOk() throws Exception {
@@ -402,5 +374,5 @@ class MediaTranscodeJobIT extends AbstractIntegrationTest {
         return bytes;
     }
 
-    private record Seed(UUID assetId, String sourceKey, byte[] sourceBytes) {}
+    private record Seed(UUID assetId, byte[] sourceBytes) {}
 }

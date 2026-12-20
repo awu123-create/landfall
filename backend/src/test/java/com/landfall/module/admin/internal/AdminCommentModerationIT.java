@@ -10,23 +10,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
-import java.sql.Connection;
+import com.landfall.support.BusinessApiFixture;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,6 +43,7 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<UUID> createdTagIds = new ArrayList<>();
@@ -60,6 +55,7 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -87,6 +83,7 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
         createdTagIds.clear();
         createdRoleIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -283,8 +280,7 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
         UUID publicAuthor = registerUser("ac_pub_author_");
         String privateKeyword = "私密隔离_" + suffix();
         UUID privatePost = insertPost(privateAuthor, "PRIVATE");
-        UUID publicPost = insertPost(publicAuthor, "PUBLIC");
-        jdbcTemplate.update("UPDATE posts SET title = ? WHERE id = ?", "含" + privateKeyword + "的公开作品", publicPost);
+        UUID publicPost = insertPost(publicAuthor, "含" + privateKeyword + "的公开作品", "PUBLIC", List.of());
         String privateToken = login(accountOf(privateAuthor));
         String publicToken = login(accountOf(publicAuthor));
         createComment(privateToken, privatePost, "私密作品下的评论 " + privateKeyword);
@@ -342,8 +338,10 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
     @Test
     void adminPostsAndTagsEndpoints_enforceFullPermissionMatrix() throws Exception {
         UUID authorId = registerUser("pt_author_");
-        UUID postId = insertPost(authorId, "PUBLIC");
-        UUID tagId = insertTag("矩阵标签_" + suffix());
+        String tagName = "矩阵标签_" + suffix();
+        UUID postId = insertPost(authorId, "评论治理矩阵作品", "PUBLIC", List.of(tagName));
+        UUID tagId = fixture.tagIdByName(tagName);
+        createdTagIds.add(tagId);
 
         // 未登录 20001
         mockMvc.perform(get("/api/v1/admin/posts"))
@@ -414,7 +412,8 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
         UUID commenter = registerUser("rp_commenter_");
         UUID reporter = registerUser("rp_reporter_");
         UUID publicPost = insertPost(author, "PUBLIC");
-        UUID privatePost = insertPost(author, "PRIVATE");
+        // 先公开态完成真实举报，再转为私密，验证私密作品评论在后台彻底隔离
+        UUID privatePost = insertPost(author, "PUBLIC");
         String commenterToken = login(accountOf(commenter));
         String authorToken = login(accountOf(author));
 
@@ -428,7 +427,7 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
         seedCommentReport(highReported, author, "较旧原因", 20);
         seedCommentReport(highReported, reporter, "最新举报原因", 5);
         seedCommentReport(privateReported, reporter, "私密评论原因", 10);
-
+        fixture.updatePost(authorToken, privatePost, "评论治理矩阵作品", "正文", "PRIVATE", List.of(), List.of());
         // reportedOnly=true：只返回被举报评论，按举报次数倒序，并带出最近一条举报原因
         mockMvc.perform(get("/api/v1/admin/comments")
                         .param("reportedOnly", "true")
@@ -487,112 +486,15 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
     }
 
     private int countCommentsSqlDuringListing(UUID postId, int rootRows) throws Exception {
-        CommentSqlCounter.reset();
-        mockMvc.perform(get("/api/v1/public/posts/{postId}/comments", postId)
-                        .param("pageSize", String.valueOf(rootRows)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.items.length()").value(rootRows));
-        int count = CommentSqlCounter.currentCount();
-        CommentSqlCounter.clear();
-        return count;
-    }
-
-    /** DataSource 代理：全程包一层，仅在计数窗口内统计命中 comments 表的 SQL。 */
-    @TestConfiguration
-    static class CommentSqlCounterConfig {
-
-        @Bean
-        static BeanPostProcessor commentSqlCounterDataSourceWrapper() {
-            return new BeanPostProcessor() {
-                @Override
-                public Object postProcessAfterInitialization(Object bean, String beanName) {
-                    if (bean instanceof DataSource dataSource) {
-                        return Proxy.newProxyInstance(
-                                DataSource.class.getClassLoader(),
-                                new Class<?>[] {DataSource.class},
-                                new DataSourceInvocationHandler(dataSource));
-                    }
-                    return bean;
-                }
-            };
-        }
-    }
-
-    private static final class DataSourceInvocationHandler implements InvocationHandler {
-
-        private final DataSource delegate;
-
-        private DataSourceInvocationHandler(DataSource delegate) {
-            this.delegate = delegate;
-        }
-
-        @Override
-        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-            Object result = method.invoke(delegate, args);
-            if ("getConnection".equals(method.getName()) && result instanceof Connection connection) {
-                return Proxy.newProxyInstance(
-                        Connection.class.getClassLoader(),
-                        new Class<?>[] {Connection.class},
-                        new ConnectionInvocationHandler(connection));
-            }
-            return result;
-        }
-    }
-
-    private static final class ConnectionInvocationHandler implements InvocationHandler {
-
-        private final Connection delegate;
-
-        private ConnectionInvocationHandler(Connection delegate) {
-            this.delegate = delegate;
-        }
-
-        @Override
-        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-            Object result = method.invoke(delegate, args);
-            if (args != null
-                    && args.length == 1
-                    && args[0] instanceof String sql
-                    && sql.contains("comments")
-                    && (sql.contains("FROM comments")
-                            || sql.contains("INTO comments")
-                            || sql.contains("UPDATE comments"))) {
-                CommentSqlCounter.record();
-            }
-            return result;
-        }
-    }
-
-    static final class CommentSqlCounter {
-
-        private static final AtomicInteger COUNT = new AtomicInteger();
-        private static final AtomicInteger ACTIVE = new AtomicInteger();
-
-        private CommentSqlCounter() {}
-
-        static void reset() {
-            COUNT.set(0);
-            ACTIVE.set(1);
-        }
-
-        static void clear() {
-            ACTIVE.set(0);
-            COUNT.set(0);
-        }
-
-        static boolean active() {
-            return ACTIVE.get() == 1;
-        }
-
-        static void record() {
-            if (active()) {
-                COUNT.incrementAndGet();
-            }
-        }
-
-        static int currentCount() {
-            return COUNT.get();
-        }
+        return countSqlMatching(
+                sql -> sql.contains("comments")
+                        && (sql.contains("FROM comments")
+                                || sql.contains("INTO comments")
+                                || sql.contains("UPDATE comments")),
+                () -> mockMvc.perform(get("/api/v1/public/posts/{postId}/comments", postId)
+                                .param("pageSize", String.valueOf(rootRows)))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.items.length()").value(rootRows)));
     }
 
     private void registerSensitiveWord(String adminToken, String word, String level) throws Exception {
@@ -642,78 +544,31 @@ class AdminCommentModerationIT extends AbstractIntegrationTest {
         return rows == null ? 0 : rows;
     }
 
-    /** 直接写入一条举报明细并同步 comments.report_count，模拟前台举报接口落库后的状态。 */
-    private void seedCommentReport(UUID commentId, UUID reporterId, String reason, int minutesAgo) {
-        jdbcTemplate.update(
-                """
-                INSERT INTO comment_reports (id, comment_id, reporter_id, reason, created_at)
-                VALUES (?, ?, ?, ?, now() - (? * interval '1 minute'))
-                """,
-                UuidV7Generator.generate(),
-                commentId,
-                reporterId,
-                reason,
-                minutesAgo);
-        jdbcTemplate.update(
-                """
-                UPDATE comments
-                   SET report_count = (SELECT COUNT(*) FROM comment_reports WHERE comment_id = ?)
-                 WHERE id = ?
-                """,
-                commentId,
-                commentId);
+    /** 经真实举报接口写入举报明细与 report_count，再回拨举报时间到指定分钟前。 */
+    private void seedCommentReport(UUID commentId, UUID reporterId, String reason, int minutesAgo) throws Exception {
+        fixture.reportComment(login(accountOf(reporterId)), commentId, reason);
+        fixture.backdateCommentReportCreatedAt(
+                commentId, reporterId, Instant.now().minus(Duration.ofMinutes(minutesAgo)));
     }
 
-    private UUID insertPost(UUID authorId, String visibility) {
-        UUID postId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status)
-                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', ?, 'PUBLISHED', 'AI_PASSED')
-                """,
-                postId.toString(),
-                authorId.toString(),
-                "评论治理矩阵作品",
-                "正文",
-                visibility);
+    private UUID insertPost(UUID authorId, String visibility) throws Exception {
+        return insertPost(authorId, "评论治理矩阵作品", visibility, List.of());
+    }
+
+    private UUID insertPost(UUID authorId, String title, String visibility, List<String> tagNames) throws Exception {
+        UUID postId = fixture.createPostWithState(authorId, title, "正文", visibility, "PUBLISHED", tagNames, List.of());
         createdPostIds.add(postId);
         return postId;
     }
 
-    private UUID insertTag(String name) {
-        UUID tagId = UuidV7Generator.generate();
-        jdbcTemplate.update("INSERT INTO tags (id, name) VALUES (?::uuid, ?)", tagId.toString(), name);
-        createdTagIds.add(tagId);
-        return tagId;
-    }
-
-    private UUID createRoleWithPermissions(String code, List<String> permissionCodes) {
-        UUID roleId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                "INSERT INTO sys_role (id, code, name, description, is_builtin) VALUES (?, ?, ?, ?, false)",
-                roleId,
-                code,
-                code,
-                "测试角色");
+    private UUID createRoleWithPermissions(String code, List<String> permissionCodes) throws Exception {
+        UUID roleId = fixture.createRole(code, permissionCodes);
         createdRoleIds.add(roleId);
-        for (String permCode : permissionCodes) {
-            UUID permId =
-                    jdbcTemplate.queryForObject("SELECT id FROM sys_permission WHERE code = ?", UUID.class, permCode);
-            jdbcTemplate.update(
-                    "INSERT INTO sys_role_permission (id, role_id, permission_id) VALUES (?, ?, ?)",
-                    UuidV7Generator.generate(),
-                    roleId,
-                    permId);
-        }
         return roleId;
     }
 
-    private void bindRole(UUID userId, UUID roleId) {
-        jdbcTemplate.update(
-                "INSERT INTO sys_user_role (id, user_id, role_id) VALUES (?, ?, ?)",
-                UuidV7Generator.generate(),
-                userId,
-                roleId);
+    private void bindRole(UUID userId, UUID roleId) throws Exception {
+        fixture.replaceUserRoles(userId, List.of(roleId));
     }
 
     private UUID registerUser(String usernamePrefix) throws Exception {

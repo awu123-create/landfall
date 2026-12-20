@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,7 @@ class InteractionConcurrencyIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
 
@@ -49,6 +51,7 @@ class InteractionConcurrencyIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -63,6 +66,7 @@ class InteractionConcurrencyIT extends AbstractIntegrationTest {
         deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdPostIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -270,17 +274,9 @@ class InteractionConcurrencyIT extends AbstractIntegrationTest {
                 .asText());
     }
 
-    private UUID insertPost(UUID authorId) {
-        UUID postId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status)
-                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', 'PUBLIC', 'PUBLISHED', 'AI_PASSED')
-                """,
-                postId.toString(),
-                authorId.toString(),
-                "并发回归作品",
-                "正文");
+    private UUID insertPost(UUID authorId) throws Exception {
+        UUID postId =
+                fixture.createPostWithState(authorId, "并发回归作品", "正文", "PUBLIC", "PUBLISHED", List.of(), List.of());
         createdPostIds.add(postId);
         return postId;
     }

@@ -1,7 +1,19 @@
-import { ApiError } from "@landfall/shared";
+import {
+  getFollowMockHandler,
+  getFollowersMockHandler,
+  getFollowingMockHandler,
+  getListFeedMockHandler,
+  getMeMockHandler,
+  getProfileMockHandler,
+  getUnfollowMockHandler,
+  getUpdateProfileMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import type { AuthUserResp, PageResultUserSummaryResp, UserProfileResp } from "@landfall/shared";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
+import { http } from "msw";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,21 +41,6 @@ const {
   listFeedMock: vi.fn(),
   updateProfileMock: vi.fn(),
 }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    profile: profileMock,
-    followers: followersMock,
-    following: followingMock,
-    follow: followMock,
-    unfollow: unfollowMock,
-    me: meMock,
-    listFeed: listFeedMock,
-    updateProfile: updateProfileMock,
-  };
-});
 
 function emptyFeedPage() {
   return { items: [], page: 1, pageSize: 24, total: 0, hasMore: false };
@@ -136,6 +133,31 @@ describe("social profile and follow interactions", () => {
     vi.stubEnv("VITE_USE_MOCK_FEED", "false");
     listFeedMock.mockResolvedValue(emptyFeedPage());
     profileMock.mockResolvedValue(createProfile());
+    useMockHandlers(
+      getProfileMockHandler(({ params }) => profileMock(params.userId)),
+      getFollowersMockHandler(({ params, request }) =>
+        followersMock(params.userId, {
+          page: Number(new URL(request.url).searchParams.get("page") ?? 1),
+        }),
+      ),
+      getFollowingMockHandler(({ params, request }) =>
+        followingMock(params.userId, {
+          page: Number(new URL(request.url).searchParams.get("page") ?? 1),
+        }),
+      ),
+      getFollowMockHandler(({ params }) => followMock(params.userId)),
+      getUnfollowMockHandler(({ params }) => unfollowMock(params.userId)),
+      getMeMockHandler(() => meMock()),
+      getListFeedMockHandler(({ request }) => {
+        const searchParams = new URL(request.url).searchParams;
+        return listFeedMock({
+          authorId: searchParams.get("authorId"),
+          page: Number(searchParams.get("page") ?? 1),
+          pageSize: Number(searchParams.get("pageSize") ?? 24),
+        });
+      }),
+      getUpdateProfileMockHandler(async ({ request }) => updateProfileMock(await request.json())),
+    );
   });
 
   afterEach(() => {
@@ -320,8 +342,15 @@ describe("social profile and follow interactions", () => {
   });
 
   it("shows a retry button when the profile fails and refetches on click", async () => {
-    profileMock.mockRejectedValueOnce(
-      new ApiError({ code: 50002, message: "该用户不存在或已停用", httpStatus: 404 }),
+    useMockHandlers(
+      http.get(
+        "*/api/v1/public/users/u-1/profile",
+        () => {
+          profileMock("u-1");
+          return mockError(404, 50002, "该用户不存在或已停用");
+        },
+        { once: true },
+      ),
     );
     profileMock.mockResolvedValueOnce(createProfile());
 
@@ -353,8 +382,8 @@ describe("social profile and follow interactions", () => {
 
   it("shows the sensitive word error when saving a rejected nickname", async () => {
     profileMock.mockResolvedValueOnce(createProfile({ self: true }));
-    updateProfileMock.mockRejectedValueOnce(
-      new ApiError({ code: 30004, message: "内容包含敏感词：测试", httpStatus: 400 }),
+    useMockHandlers(
+      http.put("*/api/v1/auth/profile", () => mockError(400, 30004, "内容包含敏感词：测试")),
     );
 
     const { findByRole, findByText } = renderView(ProfilePanel, { userId: "u-1" });

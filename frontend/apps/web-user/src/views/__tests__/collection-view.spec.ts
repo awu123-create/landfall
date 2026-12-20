@@ -4,6 +4,12 @@ import {
   type MyCollectedPostRow,
   type PageResultMyCollectedPostRow,
 } from "@landfall/shared";
+import {
+  getLogoutMockHandler,
+  getMyCollectionsMockHandler,
+  getUncollectMockHandler,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/vue";
 import { createPinia } from "pinia";
@@ -19,16 +25,6 @@ const { myCollectionsMock, uncollectMock, logoutMock } = vi.hoisted(() => ({
   uncollectMock: vi.fn(),
   logoutMock: vi.fn(),
 }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    myCollections: myCollectionsMock,
-    uncollect: uncollectMock,
-    logout: logoutMock,
-  };
-});
 
 vi.mock("@/layouts", () => ({
   AppShell: defineComponent({ name: "AppShell", template: "<div><slot /></div>" }),
@@ -96,6 +92,20 @@ describe("collection view", () => {
       collectCount: 0,
     });
     logoutMock.mockResolvedValue(undefined);
+    useMockHandlers(
+      getMyCollectionsMockHandler(({ request }) => {
+        const searchParams = new URL(request.url).searchParams;
+        return myCollectionsMock(
+          {
+            page: Number(searchParams.get("page") ?? 1),
+            pageSize: Number(searchParams.get("pageSize") ?? 20),
+          },
+          { signal: request.signal },
+        );
+      }),
+      getUncollectMockHandler(({ params }) => uncollectMock(params.postId)),
+      getLogoutMockHandler(() => logoutMock()),
+    );
   });
 
   afterEach(() => {

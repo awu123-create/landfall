@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ class PostRatingCommentIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
 
     @Autowired
@@ -41,6 +43,7 @@ class PostRatingCommentIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -50,6 +53,7 @@ class PostRatingCommentIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
         }
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -208,18 +212,9 @@ class PostRatingCommentIT extends AbstractIntegrationTest {
                 .content(objectMapper.writeValueAsString(body)));
     }
 
-    private UUID createTextPost(UUID authorId) {
-        UUID postId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status)
-                VALUES (?, ?, ?, ?, 'TEXT', 'PUBLIC', 'PUBLISHED', 'AI_PASSED')
-                """,
-                postId,
-                authorId,
-                "评分评论测试作品",
-                "用于验证评分与两级评论的纯文本正文。");
-        return postId;
+    private UUID createTextPost(UUID authorId) throws Exception {
+        return fixture.createPostWithState(
+                authorId, "评分评论测试作品", "用于验证评分与两级评论的纯文本正文。", "PUBLIC", "PUBLISHED", List.of(), List.of());
     }
 
     private UUID registerUser(String usernamePrefix) throws Exception {

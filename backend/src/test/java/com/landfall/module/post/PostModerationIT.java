@@ -13,6 +13,7 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageResult;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,7 @@ class PostModerationIT extends AbstractIntegrationTest {
     private final PostModerationService postModerationService;
     private final TagModerationService tagModerationService;
     private final PostAccessPolicy postAccessPolicy;
+    private final BusinessApiFixture fixture;
 
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
@@ -55,6 +57,7 @@ class PostModerationIT extends AbstractIntegrationTest {
         this.postModerationService = postModerationService;
         this.tagModerationService = tagModerationService;
         this.postAccessPolicy = postAccessPolicy;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -78,6 +81,7 @@ class PostModerationIT extends AbstractIntegrationTest {
         createdPostIds.clear();
         createdTagIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -181,11 +185,10 @@ class PostModerationIT extends AbstractIntegrationTest {
         String tagSuffix = suffix();
         String javaName = "java_tag_" + tagSuffix;
         UUID alice = registerUser("mod_tag_");
-        UUID first = createPost(alice, "tagged one " + tagSuffix, "PUBLISHED");
-        UUID second = createPost(alice, "tagged two " + tagSuffix, "PUBLISHED");
-        UUID javaTag = createTag(javaName);
-        linkTag(first, javaTag);
-        linkTag(second, javaTag);
+        createPost(alice, "tagged one " + tagSuffix, "PUBLISHED", "PUBLIC", List.of(javaName));
+        createPost(alice, "tagged two " + tagSuffix, "PUBLISHED", "PUBLIC", List.of(javaName));
+        UUID javaTag = fixture.tagIdByName(javaName);
+        createdTagIds.add(javaTag);
 
         PageResult<TagSummary> found = tagModerationService.search(new TagAdminQuery(javaName, 1, 10));
         assertEquals(1, found.total());
@@ -206,10 +209,11 @@ class PostModerationIT extends AbstractIntegrationTest {
         String tagSuffix = suffix();
         UUID alice = registerUser("mod_priv_");
         UUID publicPost = createPost(alice, "public story " + tagSuffix, "PUBLISHED");
-        UUID privatePost = createPost(alice, "private diary " + tagSuffix, "PUBLISHED", "PRIVATE");
         String privateTagName = "priv_only_tag_" + tagSuffix;
-        UUID privateTag = createTag(privateTagName);
-        linkTag(privatePost, privateTag);
+        UUID privatePost =
+                createPost(alice, "private diary " + tagSuffix, "PUBLISHED", "PRIVATE", List.of(privateTagName));
+        UUID privateTag = fixture.tagIdByName(privateTagName);
+        createdTagIds.add(privateTag);
 
         // PRIVATE 作品在后台列表不可见：关键词只搜到公开作品
         PageResult<PostAdminSummary> byKeyword =
@@ -242,7 +246,14 @@ class PostModerationIT extends AbstractIntegrationTest {
                         .getErrorCode());
 
         // 公开作品与私密作品共用同一标签时，后台只统计公开作品
-        linkTag(publicPost, privateTag);
+        fixture.updatePost(
+                fixture.loginUser(alice),
+                publicPost,
+                "public story " + tagSuffix,
+                "content of public story " + tagSuffix,
+                "PUBLIC",
+                List.of(privateTagName),
+                List.of());
         PageResult<TagSummary> sharedFound = tagModerationService.search(new TagAdminQuery(privateTagName, 1, 10));
         assertEquals(1, sharedFound.total());
         assertEquals(1L, sharedFound.items().get(0).postCount());
@@ -251,8 +262,12 @@ class PostModerationIT extends AbstractIntegrationTest {
     @Test
     void softDelete_unbindsBoundMediaAssets() throws Exception {
         UUID alice = registerUser("mod_unbind_");
-        UUID postId = createPost(alice, "unbind media " + suffix(), "PUBLISHED");
-        UUID assetId = createBoundAsset(alice, postId);
+        String title = "unbind media " + suffix();
+        BusinessApiFixture.UploadedAsset asset = fixture.uploadImage(alice);
+        UUID postId = fixture.createPostWithState(
+                alice, title, "content of " + title, "PUBLIC", "PUBLISHED", List.of(), List.of(asset.assetId()));
+        createdPostIds.add(postId);
+        UUID assetId = asset.assetId();
         assertEquals(postId.toString(), boundPostIdOf(assetId));
 
         postModerationService.softDelete(postId);
@@ -261,60 +276,25 @@ class PostModerationIT extends AbstractIntegrationTest {
         assertNull(boundPostIdOf(assetId), "后台逻辑删除应解绑媒体供孤儿清理任务回收 S3 对象");
     }
 
-    private UUID createPost(UUID authorId, String title, String status) {
+    private UUID createPost(UUID authorId, String title, String status) throws Exception {
         return createPost(authorId, title, status, "PUBLIC");
     }
 
-    private UUID createPost(UUID authorId, String title, String status, String visibility) {
-        UUID postId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status)
-                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', ?, ?, 'PENDING_AI')
-                """,
-                postId.toString(),
-                authorId.toString(),
-                title,
-                "content of " + title,
-                visibility,
-                status);
-        createdPostIds.add(postId);
-        return postId;
+    private UUID createPost(UUID authorId, String title, String status, String visibility) throws Exception {
+        return createPost(authorId, title, status, visibility, List.of());
     }
 
-    private UUID createBoundAsset(UUID uploaderId, UUID postId) {
-        UUID assetId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO media_assets (id, uploader_id, media_type, object_key, play_mode, transcode_status, uploaded_at, sort_order, post_id)
-                VALUES (?::uuid, ?::uuid, 'IMAGE', ?, 'IMAGE', 'READY', now(), 0, ?::uuid)
-                """,
-                assetId.toString(),
-                uploaderId.toString(),
-                "media/" + assetId + "/original.jpg",
-                postId.toString());
-        createdAssetIds.add(assetId);
-        return assetId;
+    private UUID createPost(UUID authorId, String title, String status, String visibility, List<String> tagNames)
+            throws Exception {
+        UUID postId = fixture.createPostWithState(
+                authorId, title, "content of " + title, visibility, status, tagNames, List.of());
+        createdPostIds.add(postId);
+        return postId;
     }
 
     private String boundPostIdOf(UUID assetId) {
         return jdbcTemplate.queryForObject(
                 "SELECT post_id::text FROM media_assets WHERE id = ?::uuid", String.class, assetId.toString());
-    }
-
-    private UUID createTag(String name) {
-        UUID tagId = UuidV7Generator.generate();
-        jdbcTemplate.update("INSERT INTO tags (id, name) VALUES (?::uuid, ?)", tagId.toString(), name);
-        createdTagIds.add(tagId);
-        return tagId;
-    }
-
-    private void linkTag(UUID postId, UUID tagId) {
-        jdbcTemplate.update(
-                "INSERT INTO post_tags (id, post_id, tag_id) VALUES (?::uuid, ?::uuid, ?::uuid)",
-                UuidV7Generator.generate().toString(),
-                postId.toString(),
-                tagId.toString());
     }
 
     private Map<String, Object> queryPost(UUID postId) {

@@ -1,6 +1,12 @@
-import { ApiError } from "@landfall/shared";
+import {
+  getPublishAssistMockHandler,
+  getSummarizePostMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
+import { http } from "msw";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
@@ -11,15 +17,6 @@ const { publishAssistMock, summarizePostMock } = vi.hoisted(() => ({
   publishAssistMock: vi.fn(),
   summarizePostMock: vi.fn(),
 }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    publishAssist: publishAssistMock,
-    summarizePost: summarizePostMock,
-  };
-});
 
 function createTestPlugins() {
   const pinia = createPinia();
@@ -38,6 +35,10 @@ describe("ai-assist components", () => {
     window.localStorage.clear();
     publishAssistMock.mockReset();
     summarizePostMock.mockReset();
+    useMockHandlers(
+      getPublishAssistMockHandler(async ({ request }) => publishAssistMock(await request.json())),
+      getSummarizePostMockHandler(({ params }) => summarizePostMock(params.postId)),
+    );
   });
 
   afterEach(() => {
@@ -121,13 +122,16 @@ describe("ai-assist components", () => {
 
   it("AiPublishHelper 在 429 配额耗尽与 503 服务不可用时给出内联降级提示", async () => {
     window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "token-user-1");
-    publishAssistMock
-      .mockRejectedValueOnce(
-        new ApiError({ code: 60001, httpStatus: 429, message: "今日 AI 助手调用次数已达上限" }),
-      )
-      .mockRejectedValueOnce(
-        new ApiError({ code: 60002, httpStatus: 503, message: "AI 服务暂不可用，请稍后再试" }),
-      );
+    let publishAssistAttempts = 0;
+    useMockHandlers(
+      http.post("*/api/v1/ai/publish-assist", async ({ request }) => {
+        publishAssistMock(await request.json());
+        publishAssistAttempts += 1;
+        return publishAssistAttempts === 1
+          ? mockError(429, 60001, "今日 AI 助手调用次数已达上限")
+          : mockError(503, 60002, "AI 服务暂不可用，请稍后再试");
+      }),
+    );
 
     const { plugins } = createTestPlugins();
     const { getByRole, findByTestId } = render(AiPublishHelper, {
@@ -188,8 +192,11 @@ describe("ai-assist components", () => {
     expect(auth.isAuthDialogOpen).toBe(true);
 
     auth.setToken("token-user-2");
-    summarizePostMock.mockRejectedValueOnce(
-      new ApiError({ code: 60002, httpStatus: 503, message: "AI 服务暂不可用，请稍后再试" }),
+    useMockHandlers(
+      http.post<{ postId: string }>("*/api/v1/ai/posts/post-2/summary", ({ params }) => {
+        summarizePostMock(params.postId);
+        return mockError(503, 60002, "AI 服务暂不可用，请稍后再试");
+      }),
     );
     await fireEvent.click(getByRole("button", { name: "生成 AI 总结" }));
     const alert = await findByTestId("ai-summary-notice");

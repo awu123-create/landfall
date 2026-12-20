@@ -1,7 +1,13 @@
 import type { AxiosAdapter, AxiosResponseHeaders, InternalAxiosRequestConfig } from "axios";
 import axios, { AxiosHeaders, CanceledError } from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { health, login, logout } from "../../api/generated";
+import { health, login, logout, search } from "../../api/generated";
+import {
+  getSearchMockHandler,
+  getSearchResponseMock,
+  mockServer,
+  useMockHandlers,
+} from "../../mocks";
 import { AUTH_ERROR_CODES, ApiError, isApiError } from "../api-error";
 import { configureApiClient, customInstance } from "../mutator";
 
@@ -343,5 +349,46 @@ describe("@landfall/shared mutator", () => {
     );
 
     expect(capturedContentType).toBe("multipart/form-data");
+  });
+
+  it("serializes array query parameters without brackets (?tagIds=a&tagIds=b) over real MSW HTTP interception", async () => {
+    mockServer.listen({ onUnhandledRequest: "error" });
+    try {
+      let rawQuery = "";
+      let parsedTagIds: string[] = [];
+      useMockHandlers(
+        getSearchMockHandler(({ request }) => {
+          const url = new URL(request.url);
+          rawQuery = url.search;
+          parsedTagIds = url.searchParams.getAll("tagIds");
+          return getSearchResponseMock({
+            items: [],
+            page: 1,
+            pageSize: 20,
+            total: 0,
+            hasMore: false,
+          });
+        }),
+      );
+
+      const page = await search(
+        {
+          tagIds: ["01950000-0000-7000-8000-000000000011", "01950000-0000-7000-8000-000000000022"],
+        },
+        { baseURL: "http://localhost:5173" },
+      );
+
+      expect(page.items).toEqual([]);
+      expect(rawQuery).toBe(
+        "?tagIds=01950000-0000-7000-8000-000000000011&tagIds=01950000-0000-7000-8000-000000000022",
+      );
+      expect(parsedTagIds).toEqual([
+        "01950000-0000-7000-8000-000000000011",
+        "01950000-0000-7000-8000-000000000022",
+      ]);
+    } finally {
+      mockServer.resetHandlers();
+      mockServer.close();
+    }
   });
 });

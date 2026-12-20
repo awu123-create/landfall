@@ -1,11 +1,18 @@
 import {
-  ApiError,
   type CommentAdminSummary,
   type ListComments1Params,
   type PageResultCommentAdminSummary,
 } from "@landfall/shared";
+import {
+  getListComments1MockHandler,
+  getRestoreCommentMockHandler,
+  getTakedownCommentMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/vue";
+import { http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import CommentsPanel from "../CommentsPanel.vue";
@@ -14,19 +21,8 @@ const listCommentsMock =
   vi.fn<
     (params?: ListComments1Params, options?: unknown) => Promise<PageResultCommentAdminSummary>
   >();
-const takedownCommentMock = vi.fn<() => Promise<void>>();
-const restoreCommentMock = vi.fn<() => Promise<void>>();
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    listComments1: (...args: unknown[]) =>
-      listCommentsMock(...(args as [params?: ListComments1Params, options?: unknown])),
-    takedownComment: (...args: unknown[]) => takedownCommentMock(...(args as [])),
-    restoreComment: (...args: unknown[]) => restoreCommentMock(...(args as [])),
-  };
-});
+const takedownCommentMock = vi.fn<(commentId: string) => Promise<void>>();
+const restoreCommentMock = vi.fn<(commentId: string) => Promise<void>>();
 
 function createComment(overrides: Partial<CommentAdminSummary> = {}): CommentAdminSummary {
   return {
@@ -79,6 +75,23 @@ describe("CommentsPanel", () => {
     listCommentsMock.mockReset();
     takedownCommentMock.mockReset();
     restoreCommentMock.mockReset();
+    useMockHandlers(
+      getListComments1MockHandler(({ request }) => {
+        const searchParams = new URL(request.url).searchParams;
+        const params: ListComments1Params = {
+          page: Number(searchParams.get("page") ?? 1),
+          pageSize: Number(searchParams.get("pageSize") ?? 10),
+        };
+        const postId = searchParams.get("postId");
+        if (postId) params.postId = postId;
+        if (searchParams.has("reportedOnly")) {
+          params.reportedOnly = searchParams.get("reportedOnly") === "true";
+        }
+        return listCommentsMock(params, { signal: request.signal });
+      }),
+      getTakedownCommentMockHandler(({ params }) => takedownCommentMock(params.commentId)),
+      getRestoreCommentMockHandler(({ params }) => restoreCommentMock(params.commentId)),
+    );
   });
 
   it("按四种评论状态展示对应治理动作与二级回复提示", async () => {
@@ -118,12 +131,10 @@ describe("CommentsPanel", () => {
 
   it("下架失败时确认弹窗保持打开并在弹窗内展示错误", async () => {
     listCommentsMock.mockResolvedValueOnce(createPage([createComment()]));
-    takedownCommentMock.mockRejectedValueOnce(
-      new ApiError({
-        code: 40900,
-        message: "评论状态已变化",
-        httpStatus: 409,
-        traceId: "trace-comment-takedown",
+    useMockHandlers(
+      http.post("*/api/v1/admin/comments/comment-normal/takedown", () => {
+        takedownCommentMock("comment-normal");
+        return mockError(409, 40900, "评论状态已变化", "trace-comment-takedown");
       }),
     );
 

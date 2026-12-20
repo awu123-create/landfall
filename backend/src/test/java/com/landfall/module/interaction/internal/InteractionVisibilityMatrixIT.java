@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +40,7 @@ class InteractionVisibilityMatrixIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
     private final List<UUID> createdPostIds = new ArrayList<>();
 
@@ -47,6 +49,7 @@ class InteractionVisibilityMatrixIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -62,6 +65,7 @@ class InteractionVisibilityMatrixIT extends AbstractIntegrationTest {
         deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdPostIds.clear();
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -434,27 +438,13 @@ class InteractionVisibilityMatrixIT extends AbstractIntegrationTest {
         }
     }
 
-    private void follow(UUID followerId, UUID followeeId) {
-        jdbcTemplate.update(
-                "INSERT INTO user_follows (id, follower_id, followee_id) VALUES (?::uuid, ?::uuid, ?::uuid) ON CONFLICT DO NOTHING",
-                UuidV7Generator.generate().toString(),
-                followerId.toString(),
-                followeeId.toString());
+    private void follow(UUID followerId, UUID followeeId) throws Exception {
+        fixture.follow(followerId, followeeId);
     }
 
-    private UUID insertPost(UUID authorId, String visibility, String status) {
-        UUID postId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO posts (id, author_id, title, content, post_type, visibility, status, audit_status)
-                VALUES (?::uuid, ?::uuid, ?, ?, 'TEXT', ?, ?, 'AI_PASSED')
-                """,
-                postId.toString(),
-                authorId.toString(),
-                "可见性矩阵作品 " + visibility + "/" + status,
-                "正文",
-                visibility,
-                status);
+    private UUID insertPost(UUID authorId, String visibility, String status) throws Exception {
+        UUID postId = fixture.createPostWithState(
+                authorId, "可见性矩阵作品 " + visibility + "/" + status, "正文", visibility, status, List.of(), List.of());
         createdPostIds.add(postId);
         return postId;
     }

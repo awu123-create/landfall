@@ -1,20 +1,11 @@
 import type { StatOverviewResp } from "@landfall/shared";
+import { getStatOverviewMockHandler, useMockHandlers } from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, render, within } from "@testing-library/vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StatsDashboardPanel from "../StatsDashboardPanel.vue";
 
-const { statOverviewMock } = vi.hoisted(() => ({
-  statOverviewMock: vi.fn<() => Promise<StatOverviewResp>>(),
-}));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    statOverview: () => statOverviewMock(),
-  };
-});
+const statOverviewMock = vi.fn<() => Promise<StatOverviewResp>>();
 
 // 图表画布在 happy-dom 中无意义，用空实现替换，面板断言只关注可访问的表格与文案。
 vi.mock("../echarts-runtime", () => ({
@@ -66,6 +57,7 @@ function renderPanel() {
 describe("StatsDashboardPanel", () => {
   beforeEach(() => {
     statOverviewMock.mockReset();
+    useMockHandlers(getStatOverviewMockHandler(() => statOverviewMock()));
   });
 
   afterEach(cleanup);

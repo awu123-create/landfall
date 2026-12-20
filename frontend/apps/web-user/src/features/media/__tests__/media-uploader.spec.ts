@@ -1,19 +1,21 @@
 import type {
+  CompleteMediaUploadReq,
+  CreateMediaUploadReq,
   CreateMediaUploadResp,
   MediaUploadResp,
   PresignedUploadTargetResp,
 } from "@landfall/shared";
+import {
+  getCompleteMediaUploadMockHandler,
+  getCreateMediaUploadMockHandler,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { createPinia } from "pinia";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UploadedMedia, UploadLimits } from "../models";
 import { FALLBACK_LIMITS } from "../validation";
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return { ...actual, createMediaUpload: vi.fn(), completeMediaUpload: vi.fn() };
-});
 
 vi.mock("../direct-upload", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../direct-upload")>();
@@ -28,14 +30,15 @@ vi.mock("../video-duration", async (importOriginal) => {
   return { ...actual, probeVideoDuration: vi.fn() };
 });
 
-import { completeMediaUpload, createMediaUpload } from "@landfall/shared";
 import MediaUploader from "../MediaUploader.vue";
 import { deriveMedia } from "../derived-media";
 import { computeSha256Hex, putPresignedObject } from "../direct-upload";
 import { probeVideoDuration } from "../video-duration";
 
-const createMediaUploadMock = vi.mocked(createMediaUpload);
-const completeMediaUploadMock = vi.mocked(completeMediaUpload);
+const createMediaUploadMock =
+  vi.fn<(req: CreateMediaUploadReq) => Promise<CreateMediaUploadResp>>();
+const completeMediaUploadMock =
+  vi.fn<(assetId: string, req: CompleteMediaUploadReq) => Promise<MediaUploadResp>>();
 const deriveMediaMock = vi.mocked(deriveMedia);
 const computeSha256HexMock = vi.mocked(computeSha256Hex);
 const putPresignedObjectMock = vi.mocked(putPresignedObject);
@@ -107,6 +110,14 @@ beforeEach(() => {
   createMediaUploadMock.mockImplementation(async (req) => uploadAuthorization(req.fileName));
   putPresignedObjectMock.mockResolvedValue(undefined);
   completeMediaUploadMock.mockImplementation(async (assetId) => uploadResponse(assetId));
+  useMockHandlers(
+    getCreateMediaUploadMockHandler(async ({ request }) =>
+      createMediaUploadMock(await request.json()),
+    ),
+    getCompleteMediaUploadMockHandler(async ({ params, request }) =>
+      completeMediaUploadMock(params.assetId, await request.json()),
+    ),
+  );
 });
 
 afterEach(() => {

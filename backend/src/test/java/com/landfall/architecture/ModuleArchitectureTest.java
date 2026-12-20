@@ -69,6 +69,13 @@ class ModuleArchitectureTest {
     /** 扫描根：module/<m> 归属 <m>，common 归属 common，storage 归属 storage，其余不归属不检查。 */
     private static final Path PRODUCTION_SOURCE_ROOT = Path.of("src", "main", "java", "com", "landfall");
 
+    private static final Path TEST_SOURCE_ROOT = Path.of("src", "test", "java");
+
+    private static final Pattern FORBIDDEN_IT_CONTEXT_OVERRIDE = Pattern.compile(
+            "@(?:TestPropertySource|DynamicPropertySource|SpringBootTest|MockBean|MockitoBean|SpyBean|MockitoSpyBean|DirtiesContext|TestConfiguration|Import|ActiveProfiles|ContextConfiguration)\\b");
+
+    private static final Pattern RAW_SQL_INSERT = Pattern.compile("(?i)INSERT\\s+INTO");
+
     private static final JavaClasses PRODUCTION_CLASSES = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages(PRODUCTION_ROOT);
@@ -278,6 +285,108 @@ class ModuleArchitectureTest {
         assertEquals(1, offenders.get("tags").size());
         assertEquals(1, offenders.get("posts").size());
         assertEquals(1, offenders.get("comments").size());
+    }
+
+    @Test
+    void integrationTests_keepSingleSpringContextWithoutOverridesOrMockBeans() throws IOException {
+        assertTrue(Files.isDirectory(TEST_SOURCE_ROOT), "应从 backend/ 工作目录扫描测试源码: " + TEST_SOURCE_ROOT.toAbsolutePath());
+        List<String> offenders = findIntegrationAnnotationOffenders(TEST_SOURCE_ROOT);
+        assertTrue(offenders.isEmpty(), "*IT 严禁使用单上下文破坏性注解: " + offenders);
+    }
+
+    @Test
+    void testSources_containNoRawSqlInserts() throws IOException {
+        assertTrue(Files.isDirectory(TEST_SOURCE_ROOT), "应从 backend/ 工作目录扫描测试源码: " + TEST_SOURCE_ROOT.toAbsolutePath());
+        List<String> offenders = findRawSqlInsertOffenders(TEST_SOURCE_ROOT);
+        assertTrue(offenders.isEmpty(), "测试源码严禁裸 SQL 插库，请走真实接口或夹具: " + offenders);
+    }
+
+    @Test
+    void integrationAnnotationScan_flagsOverridesOnlyInItSources(@TempDir Path tempRoot) throws IOException {
+        Path allowed = tempRoot.resolve("OpenApiContractExportTest.java");
+        Files.writeString(
+                allowed,
+                "class OpenApiContractExportTest { @TestPropertySource void ok() {} }",
+                StandardCharsets.UTF_8);
+        Path commentOnly = tempRoot.resolve("CommentedIT.java");
+        Files.writeString(
+                commentOnly, "class CommentedIT {\n// @MockBean\n/* @DirtiesContext */\n}", StandardCharsets.UTF_8);
+        Path offender = tempRoot.resolve("OffendingIT.java");
+        Files.writeString(
+                offender,
+                "@MockBean class OffendingIT { @MockitoBean void x() {} @DirtiesContext class Inner {} }",
+                StandardCharsets.UTF_8);
+        Path secondOffender = tempRoot.resolve("CustomBootIT.java");
+        Files.writeString(
+                secondOffender,
+                "@SpringBootTest(properties = \"a=1\") class CustomBootIT { @DynamicPropertySource static void p() {} @MockitoSpyBean Object spy; }",
+                StandardCharsets.UTF_8);
+
+        List<String> offenders = findIntegrationAnnotationOffenders(tempRoot);
+
+        assertEquals(
+                List.of("CustomBootIT.java", "OffendingIT.java"),
+                offenders.stream().sorted().toList());
+    }
+
+    @Test
+    void rawSqlInsertScan_flagsNonCommentInsertsCaseInsensitively(@TempDir Path tempRoot) throws IOException {
+        String forbiddenSql = "insert " + "into posts (id) VALUES (1)";
+        Path offender = tempRoot.resolve(Path.of("module", "BadSqlTest.java"));
+        Files.createDirectories(offender.getParent());
+        Files.writeString(
+                offender, "class BadSqlTest { String sql = \"" + forbiddenSql + "\"; }", StandardCharsets.UTF_8);
+        Path commentOnly = tempRoot.resolve("CommentOnlyTest.java");
+        Files.writeString(
+                commentOnly,
+                "class CommentOnlyTest {\n// " + forbiddenSql + "\n/* " + forbiddenSql + " */\n}",
+                StandardCharsets.UTF_8);
+
+        List<String> offenders = findRawSqlInsertOffenders(tempRoot);
+
+        assertEquals(List.of(Path.of("module", "BadSqlTest.java").toString()), offenders);
+    }
+
+    private static List<String> findIntegrationAnnotationOffenders(Path scanRoot) {
+        List<String> offenders = new ArrayList<>();
+        try (Stream<Path> paths = Files.walk(scanRoot)) {
+            paths.filter(Files::isRegularFile)
+                    .filter(file -> file.getFileName().toString().endsWith("IT.java"))
+                    .forEach(file -> {
+                        try {
+                            String source = stripJavaComments(Files.readString(file, StandardCharsets.UTF_8));
+                            if (FORBIDDEN_IT_CONTEXT_OVERRIDE.matcher(source).find()) {
+                                offenders.add(scanRoot.relativize(file).toString());
+                            }
+                        } catch (IOException ex) {
+                            throw new UncheckedIOException(ex);
+                        }
+                    });
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+        return offenders;
+    }
+
+    private static List<String> findRawSqlInsertOffenders(Path scanRoot) {
+        List<String> offenders = new ArrayList<>();
+        try (Stream<Path> paths = Files.walk(scanRoot)) {
+            paths.filter(Files::isRegularFile)
+                    .filter(file -> file.getFileName().toString().endsWith(".java"))
+                    .forEach(file -> {
+                        try {
+                            String source = stripJavaComments(Files.readString(file, StandardCharsets.UTF_8));
+                            if (RAW_SQL_INSERT.matcher(source).find()) {
+                                offenders.add(scanRoot.relativize(file).toString());
+                            }
+                        } catch (IOException ex) {
+                            throw new UncheckedIOException(ex);
+                        }
+                    });
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+        return offenders;
     }
 
     @Test

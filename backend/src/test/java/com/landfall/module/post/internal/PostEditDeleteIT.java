@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.support.AbstractIntegrationTest;
+import com.landfall.support.BusinessApiFixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ class PostEditDeleteIT extends AbstractIntegrationTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final BusinessApiFixture fixture;
     private final List<UUID> createdUserIds = new ArrayList<>();
 
     @Autowired
@@ -43,6 +45,7 @@ class PostEditDeleteIT extends AbstractIntegrationTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.fixture = new BusinessApiFixture(mockMvc, objectMapper, jdbcTemplate);
     }
 
     @AfterEach
@@ -54,6 +57,7 @@ class PostEditDeleteIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
         }
         createdUserIds.clear();
+        fixture.cleanup();
     }
 
     @Test
@@ -212,18 +216,8 @@ class PostEditDeleteIT extends AbstractIntegrationTest {
                 .asText());
     }
 
-    private UUID createImageAsset(UUID uploaderId) {
-        UUID assetId = UuidV7Generator.generate();
-        jdbcTemplate.update(
-                """
-                INSERT INTO media_assets
-                    (id, uploader_id, media_type, object_key, play_mode, transcode_status, uploaded_at, metadata)
-                VALUES (?::uuid, ?::uuid, 'IMAGE', ?, 'IMAGE', 'READY', now(), '{}'::jsonb)
-                """,
-                assetId.toString(),
-                uploaderId.toString(),
-                "media/" + assetId + "/original.jpg");
-        return assetId;
+    private UUID createImageAsset(UUID uploaderId) throws Exception {
+        return fixture.uploadImage(uploaderId).assetId();
     }
 
     private int sortOrderOf(UUID assetId) {
