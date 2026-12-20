@@ -1,4 +1,15 @@
 import { ApiError } from "@landfall/shared";
+import {
+  getFollowMockHandler,
+  getInteractionStateMockHandler,
+  getListCommentsMockHandler,
+  getListFollowingFeedMockHandler,
+  getLogoutMockHandler,
+  getMeMockHandler,
+  getProfileMockHandler,
+  getUnfollowMockHandler,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import type {
   AuthUserResp,
   PostInteractionStateResp,
@@ -40,21 +51,6 @@ const {
   followMock: vi.fn(),
   unfollowMock: vi.fn(),
 }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    me: meMock,
-    logout: logoutMock,
-    profile: profileMock,
-    listFollowingFeed: listFollowingFeedMock,
-    listComments: listCommentsMock,
-    interactionState: interactionStateMock,
-    follow: followMock,
-    unfollow: unfollowMock,
-  };
-});
 
 const FRIENDS_POST_ID = "post-friends-1";
 const FOLLOWING_KEY = [...feedKeys.lists(), "following", "infinite"] as const;
@@ -146,6 +142,16 @@ describe("social viewer-dependent cache isolation", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
+    useMockHandlers(
+      getMeMockHandler(() => meMock()),
+      getLogoutMockHandler(() => logoutMock()),
+      getProfileMockHandler(({ params }) => profileMock(params.userId)),
+      getListFollowingFeedMockHandler(() => listFollowingFeedMock()),
+      getListCommentsMockHandler(() => listCommentsMock()),
+      getInteractionStateMockHandler(() => interactionStateMock()),
+      getFollowMockHandler(({ params }) => followMock(params.userId)),
+      getUnfollowMockHandler(({ params }) => unfollowMock(params.userId)),
+    );
   });
 
   afterEach(() => {

@@ -1,4 +1,9 @@
 import type { CreatePostReq } from "@landfall/shared";
+import {
+  getDeletePostMockHandler,
+  getUpdatePostMockHandler,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,11 +15,6 @@ const { updatePostMock, deletePostMock } = vi.hoisted(() => ({
   updatePostMock: vi.fn(),
   deletePostMock: vi.fn(),
 }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return { ...actual, updatePost: updatePostMock, deletePost: deletePostMock };
-});
 
 const POST_ID = "post-1";
 const req: CreatePostReq = { title: "修改后的标题", content: "修改后的正文" };
@@ -60,6 +60,12 @@ describe("post editor mutations", () => {
     deletePostMock.mockReset();
     updatePostMock.mockResolvedValue(undefined);
     deletePostMock.mockResolvedValue(undefined);
+    useMockHandlers(
+      getUpdatePostMockHandler(async ({ params, request }) =>
+        updatePostMock(params.postId, await request.json()),
+      ),
+      getDeletePostMockHandler(({ params }) => deletePostMock(params.postId)),
+    );
   });
 
   afterEach(() => {

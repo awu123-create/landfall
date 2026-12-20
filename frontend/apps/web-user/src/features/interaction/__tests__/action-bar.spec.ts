@@ -1,4 +1,12 @@
 import type { PostInteractionStateResp } from "@landfall/shared";
+import {
+  getCollectMockHandler,
+  getInteractionStateMockHandler,
+  getLikeMockHandler,
+  getUncollectMockHandler,
+  getUnlikeMockHandler,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { createPinia } from "pinia";
@@ -15,18 +23,6 @@ const { interactionStateMock, likeMock, unlikeMock, collectMock, uncollectMock }
     uncollectMock: vi.fn(),
   }),
 );
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    interactionState: interactionStateMock,
-    like: likeMock,
-    unlike: unlikeMock,
-    collect: collectMock,
-    uncollect: uncollectMock,
-  };
-});
 
 const POST_ID = "019ac0d6-d400-7000-8000-000000000001";
 
@@ -52,6 +48,13 @@ describe("post action bar", () => {
     vi.clearAllMocks();
     // 组件测试验证真实接口分支：关掉演示数据开关，走被桩替换的请求函数。
     vi.stubEnv("VITE_USE_MOCK_FEED", "false");
+    useMockHandlers(
+      getInteractionStateMockHandler(({ params }) => interactionStateMock(params.postId)),
+      getLikeMockHandler(({ params }) => likeMock(params.postId)),
+      getUnlikeMockHandler(({ params }) => unlikeMock(params.postId)),
+      getCollectMockHandler(({ params }) => collectMock(params.postId)),
+      getUncollectMockHandler(({ params }) => uncollectMock(params.postId)),
+    );
   });
 
   afterEach(() => {

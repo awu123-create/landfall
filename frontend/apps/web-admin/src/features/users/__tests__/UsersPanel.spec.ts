@@ -1,12 +1,19 @@
 import {
-  ApiError,
   type AdminRoleResp,
   type AdminUserResp,
   type AuthUserResp,
   type PageResultAdminUserResp,
 } from "@landfall/shared";
+import {
+  getListRolesMockHandler,
+  getListUsersMockHandler,
+  getReplaceUserRolesMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/vue";
+import { http } from "msw";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -16,16 +23,6 @@ import UsersPanel from "../UsersPanel.vue";
 const listUsersMock = vi.fn<() => Promise<PageResultAdminUserResp>>();
 const listRolesMock = vi.fn<() => Promise<AdminRoleResp[]>>();
 const replaceUserRolesMock = vi.fn<() => Promise<void>>();
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    listUsers: (...args: unknown[]) => listUsersMock(...(args as [])),
-    listRoles: (...args: unknown[]) => listRolesMock(...(args as [])),
-    replaceUserRoles: (...args: unknown[]) => replaceUserRolesMock(...(args as [])),
-  };
-});
 
 const ROLE: AdminRoleResp = {
   roleId: "019ac0d6-d400-7000-8000-000000000401",
@@ -96,6 +93,11 @@ describe("UsersPanel", () => {
       total: 1,
       hasMore: false,
     });
+    useMockHandlers(
+      getListUsersMockHandler(() => listUsersMock()),
+      getListRolesMockHandler(() => listRolesMock()),
+      getReplaceUserRolesMockHandler(() => replaceUserRolesMock()),
+    );
   });
 
   it("缺少角色管理权限时挂载不预拉角色列表，并禁用角色按钮", async () => {
@@ -109,13 +111,10 @@ describe("UsersPanel", () => {
 
   it("保存角色失败时错误展示在弹窗内且弹窗不关闭", async () => {
     listRolesMock.mockResolvedValueOnce([ROLE]);
-    replaceUserRolesMock.mockRejectedValueOnce(
-      new ApiError({
-        code: 40900,
-        message: "角色绑定已变化",
-        httpStatus: 409,
-        traceId: "trace-user-roles",
-      }),
+    useMockHandlers(
+      http.put(`*/api/v1/admin/users/${createUser().userId}/roles`, () =>
+        mockError(409, 40900, "角色绑定已变化", "trace-user-roles"),
+      ),
     );
     const { findByRole, getByRole } = await renderPanel([
       "admin:access",

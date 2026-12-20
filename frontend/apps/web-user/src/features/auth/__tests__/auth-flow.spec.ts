@@ -1,6 +1,15 @@
 import { AUTH_ERROR_CODES, ApiError, type AuthUserResp, type LoginResp } from "@landfall/shared";
+import {
+  getLoginMockHandler,
+  getLogoutMockHandler,
+  getMeMockHandler,
+  getRegisterMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
+import { http } from "msw";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
@@ -16,17 +25,6 @@ const { loginMock, registerMock, meMock, logoutMock } = vi.hoisted(() => ({
   meMock: vi.fn(),
   logoutMock: vi.fn(),
 }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    login: loginMock,
-    register: registerMock,
-    me: meMock,
-    logout: logoutMock,
-  };
-});
 
 function renderAuthHarness(router?: Router) {
   const pinia = createPinia();
@@ -64,6 +62,12 @@ describe("user auth dialog and account menu flow", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
+    useMockHandlers(
+      getLoginMockHandler(async ({ request }) => loginMock(await request.json())),
+      getRegisterMockHandler(async ({ request }) => registerMock(await request.json())),
+      getMeMockHandler(() => meMock()),
+      getLogoutMockHandler(() => logoutMock()),
+    );
   });
 
   afterEach(() => {
@@ -176,12 +180,10 @@ describe("user auth dialog and account menu flow", () => {
   });
 
   it("displays mapped business error and resets draft naturally when closed and reopened", async () => {
-    loginMock.mockRejectedValueOnce(
-      new ApiError({
-        code: USER_AUTH_ERROR_CODES.INVALID_CREDENTIALS,
-        message: "bad credentials",
-        httpStatus: 400,
-      }),
+    useMockHandlers(
+      http.post("*/api/v1/auth/login", () =>
+        mockError(400, USER_AUTH_ERROR_CODES.INVALID_CREDENTIALS, "bad credentials"),
+      ),
     );
 
     const { getByRole, findByRole, getByLabelText, findByText, queryByRole, queryByText } =
@@ -282,7 +284,12 @@ describe("user auth dialog and account menu flow", () => {
     async (path) => {
       window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-logout-error");
       meMock.mockResolvedValueOnce(createAuthUser({ nickname: "待退出用户" }));
-      logoutMock.mockRejectedValueOnce(new Error("offline"));
+      useMockHandlers(
+        http.post("*/api/v1/auth/logout", () => {
+          logoutMock();
+          return mockError(500, 50000, "offline");
+        }),
+      );
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [

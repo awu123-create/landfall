@@ -1,6 +1,16 @@
-import { ApiError, type CommentItemResp, type PageResultCommentItemResp } from "@landfall/shared";
+import type { CommentItemResp, PageResultCommentItemResp } from "@landfall/shared";
+import {
+  getCreateCommentMockHandler,
+  getDeleteCommentMockHandler,
+  getListCommentsMockHandler,
+  getRateMockHandler,
+  getRatingStateMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
+import { http } from "msw";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
@@ -14,18 +24,6 @@ const { ratingStateMock, rateMock, listCommentsMock, createCommentMock, deleteCo
     createCommentMock: vi.fn(),
     deleteCommentMock: vi.fn(),
   }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    ratingState: ratingStateMock,
-    rate: rateMock,
-    listComments: listCommentsMock,
-    createComment: createCommentMock,
-    deleteComment: deleteCommentMock,
-  };
-});
 
 vi.mock("@/features/auth", () => ({
   useCurrentUserQuery: () => ({ data: { value: { userId: "viewer-1" } } }),
@@ -110,6 +108,27 @@ describe("rating box and comment panel", () => {
     listCommentsMock.mockResolvedValue(emptyPage());
     createCommentMock.mockResolvedValue(rootComment({ commentId: "new-comment" }));
     deleteCommentMock.mockResolvedValue(undefined);
+    useMockHandlers(
+      getRatingStateMockHandler(({ params }) => ratingStateMock(params.postId)),
+      getRateMockHandler(async ({ params, request }) =>
+        rateMock(params.postId, await request.json()),
+      ),
+      getListCommentsMockHandler(({ params, request }) => {
+        const searchParams = new URL(request.url).searchParams;
+        const rootId = searchParams.get("rootId");
+        const sort = searchParams.get("sort");
+        return listCommentsMock(params.postId, {
+          page: Number(searchParams.get("page") ?? 1),
+          pageSize: Number(searchParams.get("pageSize") ?? 20),
+          ...(sort ? { sort } : {}),
+          ...(rootId ? { rootId } : {}),
+        });
+      }),
+      getCreateCommentMockHandler(async ({ params, request }) =>
+        createCommentMock(params.postId, await request.json()),
+      ),
+      getDeleteCommentMockHandler(({ params }) => deleteCommentMock(params.commentId)),
+    );
   });
 
   afterEach(() => {
@@ -254,8 +273,8 @@ describe("rating box and comment panel", () => {
   it("回复目标不可用时展示友好提示", async () => {
     window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
     listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
-    createCommentMock.mockRejectedValue(
-      new ApiError({ code: 40003, message: "unavailable", httpStatus: 400 }),
+    useMockHandlers(
+      http.post(`*/api/v1/posts/${POST_ID}/comments`, () => mockError(400, 40003, "unavailable")),
     );
     const { findByRole, getByLabelText, getByRole, findByText } = renderComponent(CommentPanel);
 

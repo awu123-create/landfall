@@ -1,6 +1,15 @@
 import { AUTH_ERROR_CODES, ApiError, type LoginResp } from "@landfall/shared";
+import {
+  getChangePasswordMockHandler,
+  getLoginMockHandler,
+  getLogoutMockHandler,
+  getMeMockHandler,
+  mockError,
+  useMockHandlers,
+} from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/vue";
+import { http } from "msw";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
@@ -18,17 +27,6 @@ const { changePasswordMock, loginMock, logoutMock, meMock } = vi.hoisted(() => (
   logoutMock: vi.fn(),
   meMock: vi.fn(),
 }));
-
-vi.mock("@landfall/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@landfall/shared")>();
-  return {
-    ...actual,
-    changePassword: changePasswordMock,
-    login: loginMock,
-    logout: logoutMock,
-    me: meMock,
-  };
-});
 
 function renderAuthHarness(isAuthenticated = true) {
   const pinia = createPinia();
@@ -99,6 +97,12 @@ describe("user change password flow", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
+    useMockHandlers(
+      getChangePasswordMockHandler(async ({ request }) => changePasswordMock(await request.json())),
+      getLoginMockHandler(async ({ request }) => loginMock(await request.json())),
+      getLogoutMockHandler(() => logoutMock()),
+      getMeMockHandler(() => meMock()),
+    );
   });
 
   afterEach(() => {
@@ -157,6 +161,7 @@ describe("user change password flow", () => {
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
 
     const pendingButton = await findByRole("button", { name: "修改中..." });
+    await waitFor(() => expect(changePasswordMock).toHaveBeenCalledTimes(1));
     expect(pendingButton.hasAttribute("disabled")).toBe(true);
     expect(getByRole("button", { name: "取消" }).hasAttribute("disabled")).toBe(true);
 
@@ -190,6 +195,7 @@ describe("user change password flow", () => {
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
     await findByRole("button", { name: "修改中..." });
+    await waitFor(() => expect(changePasswordMock).toHaveBeenCalledTimes(1));
 
     await fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
     await waitFor(() => {
@@ -230,6 +236,7 @@ describe("user change password flow", () => {
     });
     await fireEvent.click(getByRole("button", { name: "确认修改" }));
     await findByRole("button", { name: "修改中..." });
+    await waitFor(() => expect(changePasswordMock).toHaveBeenCalledTimes(1));
     await fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
 
     const nextUser = createAuthUser({ username: "another_user", nickname: "另一账号" });
@@ -247,12 +254,10 @@ describe("user change password flow", () => {
   });
 
   it("shows the mapped 20104 error without clearing the session or opening login", async () => {
-    changePasswordMock.mockRejectedValueOnce(
-      new ApiError({
-        code: USER_AUTH_ERROR_CODES.INVALID_OLD_PASSWORD,
-        message: "raw",
-        httpStatus: 400,
-      }),
+    useMockHandlers(
+      http.put("*/api/v1/auth/password", () =>
+        mockError(400, USER_AUTH_ERROR_CODES.INVALID_OLD_PASSWORD, "raw"),
+      ),
     );
     const harness = renderAuthHarness();
     const { getByRole, findByRole, queryByRole, queryClient, user } = harness;
@@ -379,6 +384,7 @@ describe("user change password flow", () => {
     const { getByRole, findByRole, queryByRole } = harness;
 
     await fireEvent.click(getByRole("button", { name: "退出登录" }));
+    await waitFor(() => expect(logoutMock).toHaveBeenCalledTimes(1));
 
     const changePasswordButton = getByRole("button", { name: "修改密码" });
     expect(changePasswordButton.hasAttribute("disabled")).toBe(true);
