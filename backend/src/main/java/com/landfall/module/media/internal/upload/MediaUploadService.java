@@ -1,4 +1,4 @@
-package com.landfall.module.media.internal;
+package com.landfall.module.media.internal.upload;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +10,6 @@ import com.landfall.module.media.MediaProperties;
 import com.landfall.storage.ObjectInfo;
 import com.landfall.storage.PresignedRequest;
 import com.landfall.storage.StorageAdapter;
-import com.landfall.storage.StorageProperties;
 import java.io.IOException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -74,19 +73,16 @@ class MediaUploadService {
     private static final String DISCARD_INTENT_SQL =
             "DELETE FROM media_assets WHERE id = ?::uuid AND uploaded_at IS NULL AND post_id IS NULL";
 
-    private final StorageProperties storageProperties;
     private final MediaProperties mediaProperties;
     private final StorageAdapter storageAdapter;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
 
     MediaUploadService(
-            StorageProperties storageProperties,
             MediaProperties mediaProperties,
             StorageAdapter storageAdapter,
             JdbcTemplate jdbcTemplate,
             ObjectMapper objectMapper) {
-        this.storageProperties = storageProperties;
         this.mediaProperties = mediaProperties;
         this.storageAdapter = storageAdapter;
         this.jdbcTemplate = jdbcTemplate;
@@ -96,14 +92,14 @@ class MediaUploadService {
     CreateMediaUploadResp createUpload(UUID uploaderId, CreateMediaUploadReq req) {
         String extension = extensionOf(req.fileName());
         if (!EXTENSION_MIME.containsKey(extension)
-                || !storageProperties.allowedExtensions().contains(extension)) {
+                || !mediaProperties.allowedExtensions().contains(extension)) {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION, "不支持的文件扩展名: " + extension);
         }
         String mimeType = EXTENSION_MIME.get(extension);
         if (!mimeType.equalsIgnoreCase(baseContentType(req.contentType()))) {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION, "MIME 类型与扩展名不符: " + req.contentType());
         }
-        if (req.sizeBytes() > storageProperties.maxFileSize().toBytes()) {
+        if (req.sizeBytes() > mediaProperties.maxFileSize().toBytes()) {
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }
         boolean isImage = mimeType.startsWith("image/");
@@ -113,8 +109,7 @@ class MediaUploadService {
                 throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION, "派生文件必须是 JPEG 缩略图或封面");
             }
             if (req.derived().sizeBytes()
-                    > Math.min(
-                            MAX_DERIVED_BYTES, storageProperties.maxFileSize().toBytes())) {
+                    > Math.min(MAX_DERIVED_BYTES, mediaProperties.maxFileSize().toBytes())) {
                 throw new BusinessException(ErrorCode.FILE_TOO_LARGE, "派生文件超出大小限制");
             }
         }
@@ -191,8 +186,8 @@ class MediaUploadService {
     }
 
     MediaUploadConfigResp uploadConfig() {
-        long maxBytes = storageProperties.maxFileSize().toBytes();
-        List<String> allowedExtensions = storageProperties.allowedExtensions();
+        long maxBytes = mediaProperties.maxFileSize().toBytes();
+        List<String> allowedExtensions = mediaProperties.allowedExtensions();
         return new MediaUploadConfigResp(
                 maxBytes,
                 maxBytes,
@@ -212,7 +207,7 @@ class MediaUploadService {
         if (actual.sizeBytes() <= 0) {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }
-        if (actual.sizeBytes() > storageProperties.maxFileSize().toBytes()) {
+        if (actual.sizeBytes() > mediaProperties.maxFileSize().toBytes()) {
             discardIntent(assetId, row);
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }

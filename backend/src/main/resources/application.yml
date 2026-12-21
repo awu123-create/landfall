@@ -60,11 +60,11 @@ landfall:
     auto-create-bucket: ${S3_AUTO_CREATE_BUCKET:true}
     upload-url-ttl: 10m
     read-url-ttl: 15m
+  media:
+    # 上传准入：单文件大小上限与允许的扩展名，经公开配置接口下发前端预检
     max-file-size: ${MEDIA_MAX_FILE_SIZE:50MB}
     allowed-extensions: jpg,jpeg,png,mp4
-  media:
-    # 瀑布流缩略图长边、单篇作品图片上限、视频时长上限（秒），经公开配置接口下发前端预检
-    thumbnail-max-edge: 640
+    # 单篇作品图片上限、视频时长上限（秒），经公开配置接口下发前端预检
     max-images-per-post: 9
     max-video-duration-seconds: 60
     # 孤儿素材清理：上传超过保留期仍未绑定任何作品时删除记录与文件

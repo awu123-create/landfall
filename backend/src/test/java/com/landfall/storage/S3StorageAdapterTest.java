@@ -10,7 +10,6 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.util.unit.DataSize;
 
 /**
  * 免容器单测：只覆盖纯本地离线行为（入参校验与预签名输出形状），不发起任何网络调用。
@@ -120,8 +119,6 @@ class S3StorageAdapterTest {
                 true,
                 true,
                 Duration.ofMinutes(10),
-                Duration.ofMinutes(15),
-                DataSize.ofMegabytes(50),
-                java.util.List.of("jpg", "jpeg", "png", "mp4"));
+                Duration.ofMinutes(15));
     }
 }

@@ -21,6 +21,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
+import org.springframework.util.unit.DataSize;
 
 class PaginationContractTest {
 
@@ -111,18 +112,18 @@ class PaginationContractTest {
     void mediaProperties_bindsSpringDefaultsWhenUnset() {
         mediaRunner().run(context -> {
             MediaProperties props = context.getBean(MediaProperties.class);
-            assertEquals(640, props.thumbnailMaxEdge());
             assertEquals(9, props.maxImagesPerPost());
             assertEquals(60, props.maxVideoDurationSeconds());
             assertEquals(24, props.orphanRetentionHours());
             assertEquals(200, props.cleanupBatchSize());
+            assertEquals(DataSize.ofMegabytes(50), props.maxFileSize());
+            assertEquals(List.of("jpg", "jpeg", "png", "mp4"), props.allowedExtensions());
         });
     }
 
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "thumbnail-max-edge",
                 "max-images-per-post",
                 "max-video-duration-seconds",
                 "orphan-retention-hours",
@@ -141,18 +142,20 @@ class PaginationContractTest {
     void mediaProperties_bindsValidExplicitOverrides() {
         mediaRunner()
                 .withPropertyValues(
-                        "landfall.media.thumbnail-max-edge=512",
                         "landfall.media.max-images-per-post=12",
                         "landfall.media.max-video-duration-seconds=90",
                         "landfall.media.orphan-retention-hours=48",
-                        "landfall.media.cleanup-batch-size=500")
+                        "landfall.media.cleanup-batch-size=500",
+                        "landfall.media.max-file-size=25MB",
+                        "landfall.media.allowed-extensions=png,jpg")
                 .run(context -> {
                     MediaProperties props = context.getBean(MediaProperties.class);
-                    assertEquals(512, props.thumbnailMaxEdge());
                     assertEquals(12, props.maxImagesPerPost());
                     assertEquals(90, props.maxVideoDurationSeconds());
                     assertEquals(48, props.orphanRetentionHours());
                     assertEquals(500, props.cleanupBatchSize());
+                    assertEquals(DataSize.ofMegabytes(25), props.maxFileSize());
+                    assertEquals(List.of("png", "jpg"), props.allowedExtensions());
                 });
     }
 
