@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;

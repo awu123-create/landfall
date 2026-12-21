@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import com.landfall.common.api.ApiResponse;
 import com.landfall.common.api.PageQuery;
@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 作品公开读取入口（包 3）。
  *
  * <p>路径挂在 {@code /api/v1/public/**} 下，由安全配置逐条显式放行；携带有效令牌时注入访问者上下文，
- * 用于作者本人可见自己的私密作品。写入链路归包 2 的 {@link PostController}，本类只读。
+ * 用于作者本人可见自己的私密作品。写入链路归包 2 的 PostController，本类只读。
  */
 @Tag(name = "public-post", description = "作品公开读取")
 @RestController

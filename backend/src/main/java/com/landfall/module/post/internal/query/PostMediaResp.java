@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import com.landfall.module.media.MediaAssetView;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -17,7 +17,7 @@ public record PostMediaResp(
         Integer height,
         Integer durationSeconds) {
 
-    static PostMediaResp from(MediaAssetView view) {
+    public static PostMediaResp from(MediaAssetView view) {
         return new PostMediaResp(
                 view.assetId(),
                 view.mediaType(),

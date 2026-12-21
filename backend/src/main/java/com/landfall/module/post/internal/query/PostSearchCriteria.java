@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import java.time.LocalDate;
 import java.util.List;

@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import com.landfall.common.api.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;

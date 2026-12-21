@@ -1,20 +1,21 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.UUID;
 
-/** 「我的作品」条目：在公开摘要之上补出可见范围与治理状态，供作者管理自己的内容。 */
-@Schema(description = "我的作品条目")
-public record MyPostSummaryResp(
+/** 详情聚合，对应契约里的 {@code PostDetailResp}。 */
+@Schema(description = "作品详情")
+public record PostDetailResp(
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID postId,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String title,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String content,
         String coverUrl,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String contentType,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) PostAuthorResp author,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) List<PostTagResp> tags,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) List<PostMediaResp> media,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) PostStatsResp stats,
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) PostRatingResp rating,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String createdAt,
-        @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "PUBLIC / FRIENDS / PRIVATE")
-                String visibility,
-        @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "PUBLISHED / TAKEDOWN") String status) {}
+        @Schema(description = "当前访问者互动状态；游客或依赖未接入时为 null") PostViewerStateResp currentUser) {}

@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.authoring;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.UUID;

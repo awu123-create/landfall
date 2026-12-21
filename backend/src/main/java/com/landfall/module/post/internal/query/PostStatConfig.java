@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import com.landfall.module.auth.UserDirectory;
 import com.landfall.module.auth.UserSummary;

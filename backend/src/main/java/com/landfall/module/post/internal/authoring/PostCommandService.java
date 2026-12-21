@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.authoring;
 
 import com.landfall.common.activity.ActivityAction;
 import com.landfall.common.activity.ActivityLogRecorder;
@@ -11,6 +11,7 @@ import com.landfall.module.media.MediaAssetQuery;
 import com.landfall.module.media.MediaSelection;
 import com.landfall.module.moderation.SensitiveWordGuard;
 import com.landfall.module.post.PostVisibility;
+import com.landfall.module.post.internal.query.PostMediaResp;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;

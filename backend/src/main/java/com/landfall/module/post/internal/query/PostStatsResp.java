@@ -1,4 +1,4 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.query;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;

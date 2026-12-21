@@ -1,6 +1,7 @@
-package com.landfall.module.post.internal;
+package com.landfall.module.post.internal.authoring;
 
 import com.landfall.module.post.PostVisibility;
+import com.landfall.module.post.internal.query.PostMediaResp;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.UUID;
