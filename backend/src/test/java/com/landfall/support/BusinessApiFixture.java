@@ -1,6 +1,7 @@
 package com.landfall.support;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -334,11 +335,6 @@ public final class BusinessApiFixture {
         return sessionId;
     }
 
-    /** 兼容旧调用名：返回未 complete 的上传会话 ID（不是素材 ID）。 */
-    public UUID createIncompleteUpload(String uploaderToken, String mediaType) throws Exception {
-        return createIncompleteUploadSession(uploaderToken, mediaType);
-    }
-
     public UploadedAsset uploadImage(UUID uploaderId) throws Exception {
         return uploadImage(loginUser(uploaderId));
     }
@@ -447,7 +443,7 @@ public final class BusinessApiFixture {
         }
         assertEquals(targetAssetId.toString(), claimed.path("assetId").asText());
         int attempt = claimed.path("attempt").asInt();
-        assertEquals(attempt, Math.max(1, attempt));
+        assertTrue(attempt >= 1, "领单响应必须带正数 attempt 世代号");
 
         String digest = AbstractIntegrationTest.sha256Hex(streamBytes);
         Map<String, Object> uploadTargetBody = new LinkedHashMap<>();

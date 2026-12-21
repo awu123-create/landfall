@@ -302,6 +302,7 @@ class MediaUploadService {
                 || !session.mimeType().equalsIgnoreCase(baseContentType(actual.contentType()))) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
         }
+        verifyChecksum(session, actual.checksumSha256Hex(), session.sha256(), "原始文件");
         return actual;
     }
 
@@ -332,9 +333,22 @@ class MediaUploadService {
                 || !MediaFormat.JPEG.mimeType().equalsIgnoreCase(baseContentType(actual.contentType()))) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
         }
+        verifyChecksum(session, actual.checksumSha256Hex(), session.derivedSha256(), "派生文件");
         if (!isJpeg(storageAdapter.readHeader(derivedKey))) {
             discardSession(session);
             throw new BusinessException(ErrorCode.INVALID_FILE_HEADER);
+        }
+    }
+
+    /**
+     * 摘要对账：对象存储 HEAD 必须回传与声明一致的 SHA-256；拿不到摘要一律拒绝，不静默放行。
+     *
+     * <p>完整性由预签名 PUT 绑定的 {@code checksumSHA256} 在存储层强制，这里再对一次账，防止对象被绕过签名链路替换。
+     */
+    private void verifyChecksum(UploadSession session, String actualHex, String declaredHex, String label) {
+        if (actualHex == null || !actualHex.equalsIgnoreCase(declaredHex)) {
+            discardSession(session);
+            throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH, label + "摘要与声明不符，或对象存储未回传摘要");
         }
     }
 

@@ -4,9 +4,11 @@ import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -28,6 +30,7 @@ class MediaTranscodeControllerTest {
     private static final String TOKEN = "local-dev-token";
     private static final String CLAIM_PATH = "/api/v1/internal/media/jobs/claim";
     private static final String COMPLETE_PATH = "/api/v1/internal/media/jobs/{assetId}/complete";
+    private static final String RENEW_PATH = "/api/v1/internal/media/jobs/{assetId}/renew";
     private static final String FAIL_PATH = "/api/v1/internal/media/jobs/{assetId}/fail";
 
     private MediaTranscodeService service;
@@ -214,6 +217,25 @@ class MediaTranscodeControllerTest {
     }
 
     @Test
+    void renew_withWorkerToken_returns204AndDelegates() throws Exception {
+        UUID assetId = UUID.randomUUID();
+
+        mockMvc.perform(post(RENEW_PATH, assetId).param("attempt", "2").header("X-Worker-Token", TOKEN))
+                .andExpect(status().isNoContent());
+
+        verify(service).renewLease(assetId, 2);
+    }
+
+    @Test
+    void renew_withoutWorkerToken_returns403WithCredentialError() throws Exception {
+        mockMvc.perform(post(RENEW_PATH, UUID.randomUUID()).param("attempt", "2"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(30118));
+
+        verify(service, never()).renewLease(any(), anyInt());
+    }
+
+    @Test
     void controllerIsHiddenFromOpenApiContract() {
         assertNotNull(
                 MediaTranscodeController.class.getAnnotation(Hidden.class), "内部转码接口必须 @Hidden，否则 204 无响应体会击穿契约导出测试");
@@ -240,6 +262,7 @@ class MediaTranscodeControllerTest {
                 204, entity.getStatusCode().value());
         org.junit.jupiter.api.Assertions.assertEquals(0, coordinator.pendingCount());
 
+        clearInvocations(service);
         Object afterShutdown = coordinator.claim(15);
         org.junit.jupiter.api.Assertions.assertInstanceOf(
                 org.springframework.http.ResponseEntity.class, afterShutdown, "停机后新请求应直接同步返回 204");
@@ -248,5 +271,33 @@ class MediaTranscodeControllerTest {
                 ((org.springframework.http.ResponseEntity<?>) afterShutdown)
                         .getStatusCode()
                         .value());
+        // 停机排空期间不得再查库
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void coordinatorAtCapacity_rejectsWithoutTouchingDatabase() {
+        when(service.claim()).thenReturn(java.util.Optional.empty());
+        MediaTranscodeCoordinator coordinator = new MediaTranscodeCoordinator(service);
+        try {
+            for (int index = 0; index < 32; index++) {
+                coordinator.claim(15);
+            }
+            org.junit.jupiter.api.Assertions.assertEquals(32, coordinator.pendingCount(), "等待者应填满容量");
+
+            clearInvocations(service);
+            Object rejected = coordinator.claim(15);
+            org.junit.jupiter.api.Assertions.assertInstanceOf(
+                    org.springframework.http.ResponseEntity.class, rejected, "过载时应同步返回 204 而不是挂起");
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    204,
+                    ((org.springframework.http.ResponseEntity<?>) rejected)
+                            .getStatusCode()
+                            .value());
+            // 过载拒绝不得先查库再拒绝
+            verifyNoInteractions(service);
+        } finally {
+            coordinator.shutdown();
+        }
     }
 }

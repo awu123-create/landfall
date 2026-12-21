@@ -65,7 +65,6 @@ class MediaPlaylistSignerTest {
 
         Query query = Query.parse(signer.signedPlaylistPath(ASSET_ID).orElseThrow());
 
-        assertTrue(signer.isEnabled());
         assertTrue(signer.verify(ASSET_ID, query.expiresAt(), query.signature()));
         assertFalse(otherSigner.verify(ASSET_ID, query.expiresAt(), query.signature()));
     }
@@ -77,7 +76,6 @@ class MediaPlaylistSignerTest {
 
         Query query = Query.parse(signer.signedPlaylistPath(ASSET_ID).orElseThrow());
 
-        assertTrue(signer.isEnabled());
         assertTrue(signer.verify(ASSET_ID, query.expiresAt(), query.signature()));
         assertFalse(anotherSigner.verify(ASSET_ID, query.expiresAt(), query.signature()));
     }

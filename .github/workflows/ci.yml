@@ -176,12 +176,12 @@ jobs:
 
       - name: Build and start full-stack containers
         env:
-          MEDIA_WORKER_TOKEN: ci-worker-token
+          MEDIA_WORKER_TOKEN: ci-worker-token-0123456789abcdef0123
         run: make up
 
       - name: Build and start media worker (FFmpeg HLS transcode)
         env:
-          MEDIA_WORKER_TOKEN: ci-worker-token
+          MEDIA_WORKER_TOKEN: ci-worker-token-0123456789abcdef0123
         run: make worker
 
       - name: Set up Python for seed / smoke scripts
@@ -190,7 +190,7 @@ jobs:
           python-version: "3.12"
       - name: Inject demo seed data and run full-stack E2E smoke tests (require HLS)
         env:
-          MEDIA_WORKER_TOKEN: ci-worker-token
+          MEDIA_WORKER_TOKEN: ci-worker-token-0123456789abcdef0123
         run: |
           make seed
           make smoke SMOKE_FLAGS=--require-hls

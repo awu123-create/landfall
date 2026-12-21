@@ -64,7 +64,6 @@ class MediaPlaylistControllerTest {
 
     @Test
     void playlist_withValidSignature_returnsRewrittenM3u8() throws Exception {
-        when(signer.isEnabled()).thenReturn(true);
         when(signer.verify(eq(ASSET_ID), anyLong(), eq(SIGNATURE))).thenReturn(true);
         when(signer.render(PLAYLIST, STREAM_URL)).thenReturn(PLAYLIST.replace("stream.ts", STREAM_URL));
         when(playlistService.findReadyPlaylist(ASSET_ID))
@@ -89,7 +88,6 @@ class MediaPlaylistControllerTest {
 
     @Test
     void playlist_clampsCacheControlByPresignedExpiry() throws Exception {
-        when(signer.isEnabled()).thenReturn(true);
         when(signer.verify(eq(ASSET_ID), anyLong(), eq(SIGNATURE))).thenReturn(true);
         when(signer.render(PLAYLIST, STREAM_URL)).thenReturn(PLAYLIST.replace("stream.ts", STREAM_URL));
         when(playlistService.findReadyPlaylist(ASSET_ID))
@@ -110,7 +108,6 @@ class MediaPlaylistControllerTest {
 
     @Test
     void playlist_withInvalidSignature_returns30116() throws Exception {
-        when(signer.isEnabled()).thenReturn(true);
         when(signer.verify(eq(ASSET_ID), anyLong(), eq("b".repeat(64)))).thenReturn(false);
 
         mockMvc.perform(get("/api/v1/public/media/{assetId}/index.m3u8", ASSET_ID)
@@ -122,7 +119,6 @@ class MediaPlaylistControllerTest {
 
     @Test
     void playlist_withoutSignature_returns30116() throws Exception {
-        when(signer.isEnabled()).thenReturn(true);
         when(signer.verify(eq(ASSET_ID), any(), any())).thenReturn(false);
 
         mockMvc.perform(get("/api/v1/public/media/{assetId}/index.m3u8", ASSET_ID))
@@ -132,7 +128,6 @@ class MediaPlaylistControllerTest {
 
     @Test
     void playlist_whenAssetNotReady_returns30115() throws Exception {
-        when(signer.isEnabled()).thenReturn(true);
         when(signer.verify(eq(ASSET_ID), anyLong(), eq(SIGNATURE))).thenReturn(true);
         when(playlistService.findReadyPlaylist(ASSET_ID)).thenReturn(Optional.empty());
 

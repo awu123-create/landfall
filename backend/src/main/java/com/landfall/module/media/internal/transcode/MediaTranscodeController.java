@@ -62,6 +62,16 @@ class MediaTranscodeController {
         return mediaTranscodeCoordinator.claim(waitSeconds);
     }
 
+    @PostMapping("/{assetId}/renew")
+    ResponseEntity<Void> renew(
+            @PathVariable UUID assetId,
+            @RequestHeader(name = WorkerTokenGuard.HEADER_NAME, required = false) String workerToken,
+            @RequestParam(name = "attempt", defaultValue = "0") int attempt) {
+        workerTokenGuard.verify(workerToken);
+        mediaTranscodeService.renewLease(assetId, attempt);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/{assetId}/upload-target")
     TranscodeUploadTargetResp uploadTarget(
             @PathVariable UUID assetId,

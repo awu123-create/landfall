@@ -31,14 +31,21 @@
 
 - 前端 Nginx 显式拦截 `/api/v1/internal/` 返回 `404`，后端仅凭 `X-Worker-Token` 放行。
 - `POST /api/v1/internal/media/jobs/claim?waitSeconds=15`（钳位 `0..15`）：无任务时挂起 `DeferredResult(waitSeconds * 1000L, 204)` 释放线程与数据库连接；新视频 `completeUpload` 落库后内存瞬时唤醒（`<10ms`），停机 `@PreDestroy` 立即以 `204` 排空。
-- 每次领单递增 `transcode_attempt` 并设置 `transcode_lease_until`，切片键按 `media/{assetId}/attempts/{attempt}/stream.ts` 世代隔离；`upload-target`（续租）、`complete`（相同已完成 `attempt` 幂等成功）、`fail` 均校验当前世代，旧 Worker 迟到回报统一返回 `404 / 30114`。
+- 每次领单递增 `transcode_attempt` 并设置 `transcode_lease_until`（默认 2 分钟），worker 处理期间每 20 秒调 `POST /api/v1/internal/media/jobs/{assetId}/renew?attempt={n}` 心跳续租；切片键按 `media/{assetId}/attempts/{attempt}/stream.ts` 世代隔离；`renew`、`upload-target`（续租并绑定输出摘要）、`complete`（相同已完成 `attempt` 幂等成功）、`fail` 均校验当前世代，旧 Worker 迟到回报统一返回 `404 / 30114`。
 
 ## 四、错误码
 
 | 码 | HTTP | 语义 | 抛出点 |
 | :--- | :--- | :--- | :--- |
-| `30114` | 404 | 转码任务不存在、不在处理中或 `attempt` 世代已过期 | `upload-target` / `complete` / `fail` |
+| `30114` | 404 | 转码任务不存在、不在处理中或 `attempt` 世代已过期 | `renew` / `upload-target` / `complete` / `fail` |
 | `30115` | 404 | 播放列表尚未就绪或关联作品已不可播放 | `index.m3u8` |
 | `30116` | 404 | 播放列表签名无效或已过期 | `index.m3u8` |
 | `30117` | 400 | m3u8 文本超过 64KB 上限 | `complete` |
 | `30118` | 403 | worker 凭据无效或服务端未配置密钥 | `/internal/media/jobs/**` |
+
+## 五、验证落点
+
+- `MediaPlaylistSignerTest`（7）：签发与验签、篡改签名、换素材、过期与畸形输入、独立密钥、留空随机密钥、URI 改写。
+- `MediaPlaylistControllerTest`（6）：`200` 改写响应、`Cache-Control` 钳位、`30116`（篡改 / 缺参）、`30115`、`@Hidden` 契约可见性。
+- `HlsPlaylistParserTest`（5）：多字节 Range 单文件播放列表、禁用标签与 `URI=` 参数、缺 `#EXTM3U` / `ENDLIST` / 切片引用、64KB 上限 `30117`。
+- `MediaPlaylistIT`（6）：真实 PG + MinIO 的详情下发与切片真取、篡改 / 过期签名、未就绪 `30115`、未授权观众不下发、下架与软删后签名即刻失效、Range 视频不下发 `hlsUrl`。

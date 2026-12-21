@@ -2,8 +2,13 @@ package com.landfall.module.media.internal.transcode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.api.BusinessException;
@@ -33,6 +38,33 @@ class MediaTranscodeServiceTest {
                 storageAdapter,
                 new MediaTranscodeProperties("local-token", "", 5, 3, 10, 64),
                 new ObjectMapper());
+    }
+
+    @Test
+    void renewLease_rejectsNonPositiveAttemptWithoutTouchingDatabase() {
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.renewLease(UUID.randomUUID(), 0));
+
+        assertEquals(ErrorCode.BAD_REQUEST, ex.getErrorCode());
+        verifyNoInteractions(jdbcTemplate, storageAdapter);
+    }
+
+    @Test
+    void renewLease_extendsLeaseForCurrentGeneration() {
+        UUID assetId = UUID.randomUUID();
+        when(jdbcTemplate.update(anyString(), any(), any(), any())).thenReturn(1);
+
+        service.renewLease(assetId, 3);
+
+        verify(jdbcTemplate).update(anyString(), eq(5), eq(assetId.toString()), eq(3));
+    }
+
+    @Test
+    void renewLease_rejectsWhenGenerationAlreadyMovedOn() {
+        when(jdbcTemplate.update(anyString(), any(), any(), any())).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.renewLease(UUID.randomUUID(), 3));
+
+        assertEquals(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND, ex.getErrorCode());
     }
 
     @Test

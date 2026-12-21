@@ -55,7 +55,7 @@ class MediaPlaylistController {
             @PathVariable UUID assetId,
             @RequestParam(name = "exp", required = false) Long expiresAt,
             @RequestParam(name = "sig", required = false) String signature) {
-        if (!mediaPlaylistSigner.isEnabled() || !mediaPlaylistSigner.verify(assetId, expiresAt, signature)) {
+        if (!mediaPlaylistSigner.verify(assetId, expiresAt, signature)) {
             throw new BusinessException(ErrorCode.MEDIA_PLAYLIST_SIGNATURE_INVALID);
         }
 

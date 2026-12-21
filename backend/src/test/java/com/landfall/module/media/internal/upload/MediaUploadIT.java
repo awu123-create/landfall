@@ -206,6 +206,30 @@ class MediaUploadIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void complete_checksumMismatchWithDeclaration_isRejected30113AndDiscardsSession() throws Exception {
+        UUID author = registerUser("up_checksum_");
+        String token = login(accountOf(author));
+        byte[] original = jpegBytes(64);
+        JsonNode created =
+                createUpload(token, uploadBody("photo.jpg", "image/jpeg", original.length, sha256Hex(original)));
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
+        UUID targetAssetId = sessionTargetAssetId(sessionId);
+        String objectKey = (String) sessionRowValue(sessionId, "object_key");
+
+        // 绕开会话签发的预签名，用另一份同长度内容覆盖同一对象 Key：大小、MIME 与魔数全部合法，只有摘要对不上。
+        byte[] tampered = original.clone();
+        tampered[tampered.length - 1] ^= 0x55;
+        var forged = storageAdapter.presignPut(objectKey, "image/jpeg", sha256Hex(tampered));
+        assertEquals(200, putBytes(forged.url(), forged.headers(), tampered));
+
+        completeExpecting(token, sessionId, Map.of("derivedUploaded", false), 30113, 400);
+
+        assertNull(sessionRowValue(sessionId, "status"), "摘要不符必须丢弃会话");
+        assertTrue(storageAdapter.inspect(objectKey).isEmpty(), "违规对象必须一并删除");
+        assertEquals(0, countAssets(targetAssetId), "摘要不符不得落入 media_assets");
+    }
+
+    @Test
     void complete_sizeMismatchWithDeclaration_isRejected30113() throws Exception {
         UUID author = registerUser("up_mismatch_");
         String token = login(accountOf(author));

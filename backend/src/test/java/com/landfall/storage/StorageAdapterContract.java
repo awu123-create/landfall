@@ -46,6 +46,18 @@ public interface StorageAdapterContract {
     }
 
     @Test
+    default void inspect_existingObject_reportsChecksumMatchingContent() {
+        String key = uniqueKey();
+        byte[] content = bytesOfLength(64);
+        seed(key, "application/octet-stream", content);
+
+        Optional<ObjectInfo> info = adapter().inspect(key);
+
+        assertTrue(info.isPresent());
+        assertEquals(sha256Hex(content), info.get().checksumSha256Hex(), "HEAD 必须回传对象摘要，否则上传完成时无法对账（缺失即拒绝）");
+    }
+
+    @Test
     default void readHeader_returnsLeadingBytes_whenObjectLongerThan32() {
         String key = uniqueKey();
         byte[] content = bytesOfLength(100);
@@ -98,6 +110,16 @@ public interface StorageAdapterContract {
 
     private static String uniqueKey() {
         return "contract/" + UUID.randomUUID();
+    }
+
+    private static String sha256Hex(byte[] content) {
+        try {
+            return java.util.HexFormat.of()
+                    .formatHex(
+                            java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private static byte[] bytesOfLength(int length) {

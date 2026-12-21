@@ -209,6 +209,22 @@ class MediaTranscodeService {
     }
 
     /**
+     * 心跳续租：worker 在下载/转码/探测期间周期性调用，保证「仍在正常干活」的租约不会过期。
+     *
+     * <p>条件与 {@link #presignStreamUpload} 完全一致（{@code PROCESSING + transcode_attempt}）：
+     * 0 行即代表世代已被别人领走，调用方必须立刻停止本地转码。
+     */
+    void renewLease(UUID assetId, int attempt) {
+        if (attempt <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "attempt 必须大于 0");
+        }
+        int renewed = jdbcTemplate.update(RENEW_LEASE_SQL, properties.timeoutMinutes(), assetId.toString(), attempt);
+        if (renewed != 1) {
+            throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
+        }
+    }
+
+    /**
      * 为当前世代（PROCESSING）的素材续租并签发 stream.ts 直传凭证。
      */
     PresignedRequest presignStreamUpload(UUID assetId, int attempt, String sha256Hex) {
@@ -246,7 +262,7 @@ class MediaTranscodeService {
             throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
         }
 
-        ObjectInfo actual = inspectStream(expectedHlsKey, req.sizeBytes());
+        ObjectInfo actual = inspectStream(expectedHlsKey, req.sizeBytes(), req.sha256());
         int updated = jdbcTemplate.update(
                 COMPLETE_SQL, expectedHlsKey, completedMetadata(req, actual), assetId.toString(), req.attempt());
         if (updated != 1) {
@@ -325,7 +341,7 @@ class MediaTranscodeService {
         return "READY".equals(state.status()) && expectedHlsKey.equals(state.hlsKey());
     }
 
-    private ObjectInfo inspectStream(String streamKey, long declaredSize) {
+    private ObjectInfo inspectStream(String streamKey, long declaredSize, String declaredSha256) {
         Optional<ObjectInfo> info = storageAdapter.inspect(streamKey);
         if (info.isEmpty()) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_INCOMPLETE, "stream.ts 尚未上传完成");
@@ -337,6 +353,9 @@ class MediaTranscodeService {
         String contentType = actual.contentType();
         if (contentType == null || !contentType.startsWith("video/")) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH, "stream.ts 的内容类型不是视频");
+        }
+        if (actual.checksumSha256Hex() == null || !actual.checksumSha256Hex().equalsIgnoreCase(declaredSha256)) {
+            throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH, "stream.ts 摘要与回报不符，或对象存储未回传摘要");
         }
         return actual;
     }

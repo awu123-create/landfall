@@ -53,7 +53,7 @@ import org.springframework.test.web.servlet.MvcResult;
 @AutoConfigureMockMvc
 class MediaTranscodeJobIT extends AbstractIntegrationTest {
 
-    private static final String WORKER_TOKEN = "it-worker-token";
+    private static final String WORKER_TOKEN = AbstractIntegrationTest.WORKER_TEST_TOKEN;
     private static final String JOBS_PATH = "/api/v1/internal/media/jobs";
     private static final String CLAIM_PATH = JOBS_PATH + "/claim";
 
@@ -111,6 +111,30 @@ class MediaTranscodeJobIT extends AbstractIntegrationTest {
         createdAssetIds.clear();
         createdUserIds.clear();
         fixture.cleanup();
+    }
+
+    @Test
+    void renew_extendsCurrentGenerationAndRejectsStaleOrMissingAttempt() throws Exception {
+        Seed seed = seedVideoAsset();
+        JsonNode job = claimOk();
+        int attempt = job.path("attempt").asInt();
+        assertEquals(seed.assetId().toString(), job.path("assetId").asText());
+
+        mockMvc.perform(post(JOBS_PATH + "/{assetId}/renew", seed.assetId())
+                        .param("attempt", String.valueOf(attempt))
+                        .header("X-Worker-Token", WORKER_TOKEN))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post(JOBS_PATH + "/{assetId}/renew", seed.assetId())
+                        .param("attempt", String.valueOf(attempt + 1))
+                        .header("X-Worker-Token", WORKER_TOKEN))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30114));
+
+        mockMvc.perform(post(JOBS_PATH + "/{assetId}/renew", seed.assetId())
+                        .param("attempt", "0")
+                        .header("X-Worker-Token", WORKER_TOKEN))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

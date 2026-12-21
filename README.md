@@ -64,6 +64,9 @@ S3_CORS_ALLOW_ORIGIN=http://<HOST_A_IP>:5173,http://<HOST_A_IP>:5174
 MEDIA_WORKER_TOKEN=<与主机 B 相同的强随机令牌>
 ```
 
+> `MEDIA_WORKER_TOKEN` 与 `MEDIA_PLAYLIST_SECRET` 显式配置时至少 32 字符，否则后端启动失败。
+> `MEDIA_PLAYLIST_SECRET` 留空时每个后端进程启动生成随机内存密钥：后端重启会让已下发的 `hlsUrl` 失效，多副本必须显式配置相同值。
+
 2. PostgreSQL 与 Redis 默认只绑定回环地址，不要改成 `0.0.0.0`：
 
 ```dotenv

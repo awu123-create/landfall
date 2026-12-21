@@ -1,5 +1,6 @@
 package com.landfall.module.media.internal.read;
 
+import com.landfall.module.media.internal.HlsPlaylistParser;
 import com.landfall.module.media.internal.transcode.MediaTranscodeProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -41,10 +42,6 @@ class MediaPlaylistSigner {
                 ? randomKeyBytes()
                 : properties.playlistSecret().getBytes(StandardCharsets.UTF_8);
         this.signingKey = new SecretKeySpec(keyBytes, HMAC_ALGORITHM);
-    }
-
-    boolean isEnabled() {
-        return true;
     }
 
     /** 详情聚合用：为素材签发带 exp 的播放列表地址。 */

@@ -24,6 +24,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.ChecksumMode;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
@@ -232,8 +233,10 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
             HeadObjectResponse response = s3Client.headObject(HeadObjectRequest.builder()
                     .bucket(properties.bucket())
                     .key(objectKey)
+                    .checksumMode(ChecksumMode.ENABLED)
                     .build());
-            return Optional.of(new ObjectInfo(response.contentLength(), response.contentType()));
+            return Optional.of(
+                    new ObjectInfo(response.contentLength(), response.contentType(), toHex(response.checksumSHA256())));
         } catch (NoSuchKeyException missing) {
             return Optional.empty();
         } catch (S3Exception ex) {
@@ -312,6 +315,14 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
                 throw new IllegalArgumentException("objectKey must not contain whitespace or control chars");
             }
         }
+    }
+
+    /** HEAD 回传的摘要按 S3 规范是 base64；统一转成 64 位小写十六进制，与库内声明值同形。 */
+    private static String toHex(String base64Checksum) {
+        if (base64Checksum == null || base64Checksum.isBlank()) {
+            return null;
+        }
+        return java.util.HexFormat.of().formatHex(Base64.getDecoder().decode(base64Checksum));
     }
 
     private static byte[] decodeSha256Hex(String sha256Hex) {

@@ -146,23 +146,12 @@ class MediaAssetQueryService {
         return objectKey == null ? null : storageAdapter.presignGet(objectKey).url();
     }
 
-    /** metadata 由服务端写入；有限范围校验失败时返回 null，防脏元数据导致详情接口 500。 */
+    /** metadata 由服务端写入；解析失败即大声抛出，不做静默兜底。 */
     private static Integer parseInteger(String raw) {
         if (raw == null) {
             return null;
         }
-        try {
-            double value = Double.parseDouble(raw.strip());
-            if (!Double.isFinite(value)) {
-                return null;
-            }
-            long rounded = Math.round(value);
-            if (rounded < Integer.MIN_VALUE || rounded > Integer.MAX_VALUE) {
-                return null;
-            }
-            return (int) rounded;
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        // durationSeconds 可能存为小数秒（如 12.5），契约对外取整秒；宽度高度本就是整数。
+        return (int) Math.round(Double.parseDouble(raw));
     }
 }
