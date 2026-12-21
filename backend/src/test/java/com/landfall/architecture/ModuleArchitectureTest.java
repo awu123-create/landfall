@@ -18,10 +18,16 @@ import com.landfall.architecture.fixture.module.alpha.AlphaConsumer;
 import com.landfall.architecture.fixture.module.alpha.AlphaViolator;
 import com.landfall.architecture.fixture.module.beta.BetaPublicApi;
 import com.landfall.architecture.fixture.module.beta.internal.BetaSecret;
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.Dependency;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -80,6 +86,40 @@ class ModuleArchitectureTest {
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages(PRODUCTION_ROOT);
 
+    private static final DescribedPredicate<JavaClass> MODULE_INTERNAL_PACKAGE_ROOT =
+            new DescribedPredicate<>("reside directly in a com.landfall.module.<m>.internal package root") {
+                @Override
+                public boolean test(JavaClass javaClass) {
+                    String packageName = javaClass.getPackageName();
+                    return packageName.startsWith("com.landfall.module.") && packageName.endsWith(".internal");
+                }
+            };
+
+    private static final DescribedPredicate<JavaClass> MODULE_INTERNAL_SUBPACKAGE =
+            new DescribedPredicate<>("reside in a com.landfall.module.<m>.internal.<subpackage>") {
+                @Override
+                public boolean test(JavaClass javaClass) {
+                    return javaClass.getPackageName().contains(".internal.");
+                }
+            };
+
+    private static final ArchCondition<JavaClass> NOT_DEPEND_ON_OWN_MODULE_INTERNAL_SUBPACKAGE =
+            new ArchCondition<>("not depend on internal subpackages of its own module") {
+                @Override
+                public void check(JavaClass source, ConditionEvents events) {
+                    String ownInternalSubpackagePrefix = source.getPackageName() + ".";
+                    for (Dependency dependency : source.getDirectDependenciesFromSelf()) {
+                        JavaClass target = dependency.getTargetClass();
+                        if (MODULE_INTERNAL_SUBPACKAGE.test(target)
+                                && target.getPackageName().startsWith(ownInternalSubpackagePrefix)) {
+                            events.add(SimpleConditionEvent.violated(
+                                    dependency,
+                                    source.getName() + " depends on internal subpackage class " + target.getName()));
+                        }
+                    }
+                }
+            };
+
     @Test
     void productionClasses_areScannedNonEmpty() {
         assertFalse(PRODUCTION_CLASSES.isEmpty());
@@ -89,6 +129,14 @@ class ModuleArchitectureTest {
     @Test
     void productionModules_doNotAccessOtherModulesInternalPackages() {
         noExternalAccessToModuleInternal(PRODUCTION_ROOT).check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void moduleInternalPackageRoots_doNotDependOnOwnModuleInternalSubpackages() {
+        ArchRuleDefinition.classes()
+                .that(MODULE_INTERNAL_PACKAGE_ROOT)
+                .should(NOT_DEPEND_ON_OWN_MODULE_INTERNAL_SUBPACKAGE)
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
