@@ -2,7 +2,6 @@ package com.landfall.module.media.internal.cleanup;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /** 定时触发孤儿素材清理；调度开关与 cron 见 {@link MediaCleanupConfig} 与 {@code landfall.media.cleanup-*}。 */
@@ -17,7 +16,6 @@ class MediaOrphanCleanupJob {
         this.mediaOrphanCleanupService = mediaOrphanCleanupService;
     }
 
-    @Scheduled(cron = "${landfall.media.cleanup-cron:0 17 * * * *}")
     void run() {
         try {
             int deleted = mediaOrphanCleanupService.cleanupExpiredOrphans();

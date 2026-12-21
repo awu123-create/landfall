@@ -1,5 +1,6 @@
 package com.landfall.storage;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.net.URI;
@@ -33,7 +34,14 @@ public record StorageProperties(
         publicEndpoint = publicEndpoint == null ? endpoint : publicEndpoint;
         region = (region == null || region.isBlank()) ? "us-east-1" : region.strip();
         bucket = (bucket == null || bucket.isBlank()) ? "landfall-media" : bucket.strip();
-        uploadUrlTtl = uploadUrlTtl == null ? Duration.ofMinutes(10) : uploadUrlTtl;
-        readUrlTtl = readUrlTtl == null ? Duration.ofMinutes(15) : readUrlTtl;
+    }
+
+    @AssertTrue(message = "landfall.storage.upload-url-ttl and read-url-ttl must be positive") public boolean isTtlPositive() {
+        return uploadUrlTtl != null
+                && !uploadUrlTtl.isNegative()
+                && !uploadUrlTtl.isZero()
+                && readUrlTtl != null
+                && !readUrlTtl.isNegative()
+                && !readUrlTtl.isZero();
     }
 }

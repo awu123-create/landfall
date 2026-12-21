@@ -1,4 +1,4 @@
-package com.landfall.module.ai;
+package com.landfall.module.ai.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,29 +54,20 @@ class AiPropertiesTest {
                 });
     }
 
-    @Test
-    void keepsDefaultBaseUrlAndModelWhenBlank() {
-        aiRunner()
-                .withPropertyValues("landfall.ai.base-url=  ", "landfall.ai.model=")
-                .run(context -> {
-                    AiProperties props = context.getBean(AiProperties.class);
-                    assertEquals("https://api.deepseek.com/v1", props.baseUrl());
-                    assertEquals("deepseek-chat", props.model());
-                });
-    }
-
     @ParameterizedTest
     @ValueSource(
             strings = {
                 "landfall.ai.daily-user-limit=0",
                 "landfall.ai.daily-user-limit=-1",
                 "landfall.ai.timeout=0s",
-                "landfall.ai.timeout=-1s"
+                "landfall.ai.timeout=-1s",
+                "landfall.ai.base-url=  ",
+                "landfall.ai.model="
             })
-    void failsFastWhenLimitOrTimeoutNotPositive(String property) {
+    void failsFastWhenRequiredValueInvalidOrNonPositive(String property) {
         aiRunner()
                 .withPropertyValues(property)
-                .run(context -> assertNotNull(context.getStartupFailure(), "非正配置应在启动期直接失败"));
+                .run(context -> assertNotNull(context.getStartupFailure(), "非法配置应在启动期直接失败"));
     }
 
     @Configuration(proxyBeanMethods = false)

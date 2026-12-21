@@ -61,12 +61,9 @@ landfall:
     upload-url-ttl: 10m
     read-url-ttl: 15m
   media:
-    # 上传准入：单文件大小上限与允许的扩展名，经公开配置接口下发前端预检
+    # 上传准入：单文件大小上限，经公开配置接口下发前端预检
     max-file-size: ${MEDIA_MAX_FILE_SIZE:50MB}
-    allowed-extensions: jpg,jpeg,png,mp4
-    # 单篇作品图片上限、视频时长上限（秒），经公开配置接口下发前端预检
-    max-images-per-post: 9
-    max-video-duration-seconds: 60
+    # 允许的扩展名、单篇图片上限与视频时长上限是绑定代码实现的固定产品规则
     # 孤儿素材清理：上传超过保留期仍未绑定任何作品时删除记录与文件
     orphan-retention-hours: ${MEDIA_ORPHAN_RETENTION_HOURS:24}
     cleanup-batch-size: 200

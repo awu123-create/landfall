@@ -1,6 +1,6 @@
 package com.landfall.module.media.internal.cleanup;
 
-import com.landfall.module.media.MediaProperties;
+import com.landfall.module.media.internal.MediaProperties;
 import com.landfall.storage.StorageAdapter;
 import java.sql.ResultSet;
 import java.sql.SQLException;

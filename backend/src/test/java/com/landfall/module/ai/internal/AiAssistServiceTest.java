@@ -16,7 +16,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
-import com.landfall.module.ai.AiProperties;
 import com.landfall.module.interaction.CommentAiContentQuery;
 import com.landfall.module.post.PostAiContent;
 import com.landfall.module.post.PostAiContentQuery;
@@ -266,6 +265,6 @@ class AiAssistServiceTest {
     }
 
     private static AiProperties defaultProperties(String apiKey) {
-        return new AiProperties("https://api.deepseek.com/v1", apiKey, "deepseek-chat", 30, Duration.ofSeconds(12));
+        return AiProperties.defaultsWithApiKey(apiKey);
     }
 }

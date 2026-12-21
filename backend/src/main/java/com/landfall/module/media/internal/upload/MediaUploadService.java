@@ -6,7 +6,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
-import com.landfall.module.media.MediaProperties;
+import com.landfall.module.media.MediaLimits;
+import com.landfall.module.media.internal.MediaProperties;
 import com.landfall.storage.ObjectInfo;
 import com.landfall.storage.PresignedRequest;
 import com.landfall.storage.StorageAdapter;
@@ -34,11 +35,47 @@ import org.springframework.stereotype.Service;
 @Service
 class MediaUploadService {
 
-    /** 扩展名 → 标准 MIME（jpeg 与 jpg 同属 image/jpeg）。 */
-    private static final Map<String, String> EXTENSION_MIME =
-            Map.of("jpg", "image/jpeg", "jpeg", "image/jpeg", "png", "image/png", "mp4", "video/mp4");
+    /** 受支持媒体格式的单一代码真源：MIME、形态与头部魔数校验合并在同一枚举中。 */
+    private enum MediaFormat {
+        JPEG("image/jpeg", true, MediaUploadService::isJpeg),
+        PNG("image/png", true, MediaUploadService::isPng),
+        MP4("video/mp4", false, MediaUploadService::isMp4);
 
-    private static final String JPEG_MIME = "image/jpeg";
+        private final String mimeType;
+        private final boolean image;
+        private final java.util.function.Predicate<byte[]> magicValidator;
+
+        MediaFormat(String mimeType, boolean image, java.util.function.Predicate<byte[]> magicValidator) {
+            this.mimeType = mimeType;
+            this.image = image;
+            this.magicValidator = magicValidator;
+        }
+
+        String mimeType() {
+            return mimeType;
+        }
+
+        boolean isImage() {
+            return image;
+        }
+
+        boolean matchesMagic(byte[] header) {
+            return magicValidator.test(header);
+        }
+
+        static MediaFormat fromMime(String mimeType) {
+            for (MediaFormat format : values()) {
+                if (format.mimeType.equalsIgnoreCase(mimeType)) {
+                    return format;
+                }
+            }
+            return null;
+        }
+    }
+
+    /** 扩展名 → 媒体格式（唯一扩展名清单；jpeg 与 jpg 同属 image/jpeg）。 */
+    private static final Map<String, MediaFormat> EXTENSION_FORMAT = createExtensionFormat();
+
     private static final long MAX_DERIVED_BYTES = 5L * 1024 * 1024;
     /** 延续 Slice 1 的像素炸弹防护：PNG IHDR 宽高乘积上限。 */
     private static final long MAX_IMAGE_PIXELS = 80_000_000L;
@@ -91,21 +128,23 @@ class MediaUploadService {
 
     CreateMediaUploadResp createUpload(UUID uploaderId, CreateMediaUploadReq req) {
         String extension = extensionOf(req.fileName());
-        if (!EXTENSION_MIME.containsKey(extension)
-                || !mediaProperties.allowedExtensions().contains(extension)) {
+        MediaFormat format = EXTENSION_FORMAT.get(extension);
+        if (format == null) {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION, "不支持的文件扩展名: " + extension);
         }
-        String mimeType = EXTENSION_MIME.get(extension);
+        String mimeType = format.mimeType();
         if (!mimeType.equalsIgnoreCase(baseContentType(req.contentType()))) {
             throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION, "MIME 类型与扩展名不符: " + req.contentType());
         }
         if (req.sizeBytes() > mediaProperties.maxFileSize().toBytes()) {
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }
-        boolean isImage = mimeType.startsWith("image/");
+        boolean isImage = format.isImage();
 
         if (req.derived() != null) {
-            if (!JPEG_MIME.equalsIgnoreCase(baseContentType(req.derived().contentType()))) {
+            if (!MediaFormat.JPEG
+                    .mimeType()
+                    .equalsIgnoreCase(baseContentType(req.derived().contentType()))) {
                 throw new BusinessException(ErrorCode.INVALID_FILE_EXTENSION, "派生文件必须是 JPEG 缩略图或封面");
             }
             if (req.derived().sizeBytes()
@@ -124,7 +163,8 @@ class MediaUploadService {
         PresignedRequest originalUpload = storageAdapter.presignPut(objectKey, mimeType, req.sha256());
         PresignedRequest derivedUpload = derivedKey == null
                 ? null
-                : storageAdapter.presignPut(derivedKey, JPEG_MIME, req.derived().sha256());
+                : storageAdapter.presignPut(
+                        derivedKey, MediaFormat.JPEG.mimeType(), req.derived().sha256());
 
         insertIntentRow(uploaderId, assetId, isImage, objectKey, derivedKey, mimeType, req);
 
@@ -187,14 +227,13 @@ class MediaUploadService {
 
     MediaUploadConfigResp uploadConfig() {
         long maxBytes = mediaProperties.maxFileSize().toBytes();
-        List<String> allowedExtensions = mediaProperties.allowedExtensions();
         return new MediaUploadConfigResp(
                 maxBytes,
                 maxBytes,
-                mediaProperties.maxImagesPerPost(),
-                mimeTypesOf(List.of("jpg", "jpeg", "png"), allowedExtensions),
-                mimeTypesOf(List.of("mp4"), allowedExtensions),
-                mediaProperties.maxVideoDurationSeconds());
+                MediaLimits.MAX_IMAGES_PER_POST,
+                allowedMimeTypes(true),
+                allowedMimeTypes(false),
+                MediaLimits.MAX_VIDEO_DURATION_SECONDS);
     }
 
     /** 核验原始对象：缺失、空文件、超限与声明不符各自独立错误码；超限违规对象与意向行立即幂等清除。 */
@@ -224,30 +263,17 @@ class MediaUploadService {
     private void verifyOriginalHeader(UUID assetId, AssetRow row) {
         byte[] header = storageAdapter.readHeader(row.objectKey());
         String declaredMime = row.metadata().path("mimeType").asText("");
-        switch (declaredMime) {
-            case JPEG_MIME -> {
-                if (!isJpeg(header)) {
-                    discardIntent(assetId, row);
-                    throw new BusinessException(ErrorCode.INVALID_FILE_HEADER);
-                }
-            }
-            case "image/png" -> {
-                if (!isPng(header)) {
-                    discardIntent(assetId, row);
-                    throw new BusinessException(ErrorCode.INVALID_FILE_HEADER);
-                }
-                if (pngPixelBomb(header)) {
-                    discardIntent(assetId, row);
-                    throw new BusinessException(ErrorCode.FILE_TOO_LARGE, "图片像素超出上限");
-                }
-            }
-            case "video/mp4" -> {
-                if (!isMp4(header)) {
-                    discardIntent(assetId, row);
-                    throw new BusinessException(ErrorCode.INVALID_FILE_HEADER);
-                }
-            }
-            default -> throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
+        MediaFormat format = MediaFormat.fromMime(declaredMime);
+        if (format == null) {
+            throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
+        }
+        if (!format.matchesMagic(header)) {
+            discardIntent(assetId, row);
+            throw new BusinessException(ErrorCode.INVALID_FILE_HEADER);
+        }
+        if (format == MediaFormat.PNG && pngPixelBomb(header)) {
+            discardIntent(assetId, row);
+            throw new BusinessException(ErrorCode.FILE_TOO_LARGE, "图片像素超出上限");
         }
     }
 
@@ -260,7 +286,7 @@ class MediaUploadService {
         ObjectInfo actual = info.get();
         if (!declared.hasNonNull("derivedSizeBytes")
                 || actual.sizeBytes() != declared.path("derivedSizeBytes").asLong()
-                || !JPEG_MIME.equalsIgnoreCase(baseContentType(actual.contentType()))) {
+                || !MediaFormat.JPEG.mimeType().equalsIgnoreCase(baseContentType(actual.contentType()))) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
         }
         if (!isJpeg(storageAdapter.readHeader(derivedKey))) {
@@ -457,22 +483,27 @@ class MediaUploadService {
         return width <= 0 || height <= 0 || width > MAX_IMAGE_PIXELS / height;
     }
 
-    private static boolean isMp4(byte[] header) {
-        return header.length >= 12 && header[4] == 'f' && header[5] == 't' && header[6] == 'y' && header[7] == 'p';
+    private static Map<String, MediaFormat> createExtensionFormat() {
+        Map<String, MediaFormat> formats = new java.util.LinkedHashMap<>();
+        formats.put("jpg", MediaFormat.JPEG);
+        formats.put("jpeg", MediaFormat.JPEG);
+        formats.put("png", MediaFormat.PNG);
+        formats.put("mp4", MediaFormat.MP4);
+        return java.util.Collections.unmodifiableMap(formats);
     }
 
-    private static List<String> mimeTypesOf(List<String> extensions, List<String> allowedExtensions) {
+    private static List<String> allowedMimeTypes(boolean image) {
         List<String> types = new ArrayList<>();
-        for (String extension : extensions) {
-            if (!allowedExtensions.contains(extension)) {
-                continue;
-            }
-            String mimeType = EXTENSION_MIME.get(extension);
-            if (mimeType != null && !types.contains(mimeType)) {
-                types.add(mimeType);
+        for (MediaFormat format : EXTENSION_FORMAT.values()) {
+            if (format.isImage() == image && !types.contains(format.mimeType())) {
+                types.add(format.mimeType());
             }
         }
         return List.copyOf(types);
+    }
+
+    private static boolean isMp4(byte[] header) {
+        return header.length >= 12 && header[4] == 'f' && header[5] == 't' && header[6] == 'y' && header[7] == 'p';
     }
 
     private record AssetRow(

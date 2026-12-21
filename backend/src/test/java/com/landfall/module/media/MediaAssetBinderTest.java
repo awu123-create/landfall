@@ -12,14 +12,11 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.util.unit.DataSize;
 
 class MediaAssetBinderTest {
 
     private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-    private final MediaAssetBinder binder = new MediaAssetBinder(
-            jdbcTemplate,
-            new MediaProperties(9, 60, 24, 200, DataSize.ofMegabytes(50), List.of("jpg", "jpeg", "png", "mp4")));
+    private final MediaAssetBinder binder = new MediaAssetBinder(jdbcTemplate);
 
     @Test
     void inspect_rejectsNullAssetIdElement() {
