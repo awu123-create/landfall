@@ -163,10 +163,6 @@ public class AuthRbacStore {
                 .toList();
     }
 
-    public boolean existsRoleCodeByUserId(UUID userId, String roleCode) {
-        return sysUserRoleMapper.existsRoleCodeByUserId(userId, roleCode);
-    }
-
     private List<RoleWithPermissions> assembleRoles(List<SysRoleEntity> roles) {
         if (roles.isEmpty()) {
             return List.of();
