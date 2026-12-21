@@ -50,6 +50,7 @@ down:
 	docker compose --profile worker down
 
 worker:
+	@test -n "$${MEDIA_WORKER_TOKEN:-}" || (echo "MEDIA_WORKER_TOKEN must be set before running make worker" >&2 && exit 2)
 	docker compose --profile worker up -d --build media-worker
 
 worker-logs:
@@ -61,7 +62,9 @@ seed:
 smoke:
 	$(PYTHON) tests/smoke/smoke.py $(SMOKE_FLAGS)
 
-verify: up worker
+verify:
+	MEDIA_WORKER_TOKEN="$${MEDIA_WORKER_TOKEN:-local-verify-worker-token}" docker compose up -d --build --wait
+	MEDIA_WORKER_TOKEN="$${MEDIA_WORKER_TOKEN:-local-verify-worker-token}" docker compose --profile worker up -d --build media-worker
 	$(PYTHON) scripts/seed.py
 	$(PYTHON) tests/smoke/smoke.py --require-hls
 

@@ -5,6 +5,7 @@ import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
@@ -81,7 +82,7 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
                 .build();
-        // 预签名纯本地离线计算：浏览器用 publicEndpoint，容器内服务（media-worker）用内网 endpoint。
+        // 预签名纯本地离线计算：浏览器用 publicEndpoint，容器内服务（media-worker）按需用内网 endpoint。
         this.presigner = buildPresigner(properties.publicEndpoint());
         this.internalPresigner = buildPresigner(properties.endpoint());
     }
@@ -121,6 +122,7 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
     @PreDestroy
     public void close() {
         presigner.close();
+        internalPresigner.close();
         s3Client.close();
         httpClient.close();
     }
@@ -162,12 +164,36 @@ public class S3StorageAdapter implements StorageAdapter, AutoCloseable {
 
     @Override
     public PresignedRequest presignGetInternal(String objectKey) {
-        return presignGetWith(internalPresigner, objectKey);
+        return presignGetWith(internalPresignerForWorkspace(), objectKey);
     }
 
     @Override
     public PresignedRequest presignPutInternal(String objectKey, String contentType, String sha256Hex) {
-        return presignPutWith(internalPresigner, objectKey, contentType, sha256Hex);
+        return presignPutWith(internalPresignerForWorkspace(), objectKey, contentType, sha256Hex);
+    }
+
+    /**
+     * 容器内 Worker 的预签名端点选择：仅做词法回环判断（绝不触发 DNS 解析）。若浏览器可达的
+     * {@code publicEndpoint} 本身是局域网 IP 或公网域名，则容器内 Worker 也能直接复用同一 Host 签名。
+     */
+    private S3Presigner internalPresignerForWorkspace() {
+        return isLoopbackHost(properties.publicEndpoint().getHost()) ? internalPresigner : presigner;
+    }
+
+    static boolean isLoopbackHost(String rawHost) {
+        if (rawHost == null) {
+            return true;
+        }
+        String host = rawHost.strip().toLowerCase(Locale.ROOT);
+        if (host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+            host = host.substring(1, host.length() - 1);
+        }
+        return host.isEmpty()
+                || "localhost".equals(host)
+                || host.endsWith(".localhost")
+                || "::1".equals(host)
+                || "0:0:0:0:0:0:0:1".equals(host)
+                || host.startsWith("127.");
     }
 
     private PresignedRequest presignGetWith(S3Presigner targetPresigner, String objectKey) {

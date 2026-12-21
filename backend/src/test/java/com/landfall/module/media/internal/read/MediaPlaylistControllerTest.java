@@ -1,6 +1,8 @@
 package com.landfall.module.media.internal.read;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,18 +22,21 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-/** 播放列表端点的 HTTP 契约：签名优先、状态次之，响应体是改写后的 m3u8 文本。 */
+/** 播放列表端点的 HTTP 契约：签名优先、状态次之，响应体是改写后的 m3u8 文本，Cache-Control 按双 TTL 钳位。 */
 class MediaPlaylistControllerTest {
 
     private static final UUID ASSET_ID = UUID.fromString("01900000-0000-7000-8000-000000000002");
     private static final String SIGNATURE = "a".repeat(64);
-    private static final String STREAM_URL =
-            "https://minio.local/landfall/media/" + ASSET_ID + "/stream.ts?X-Amz-Signature=abc";
+    private static final String STREAM_KEY = "media/" + ASSET_ID + "/attempts/1/stream.ts";
+    private static final String STREAM_URL = "https://minio.local/landfall/" + STREAM_KEY + "?X-Amz-Signature=abc";
     private static final String PLAYLIST =
             """
             #EXTM3U
@@ -61,22 +66,46 @@ class MediaPlaylistControllerTest {
     void playlist_withValidSignature_returnsRewrittenM3u8() throws Exception {
         when(signer.isEnabled()).thenReturn(true);
         when(signer.verify(eq(ASSET_ID), anyLong(), eq(SIGNATURE))).thenReturn(true);
-        when(signer.playlistTtlSeconds()).thenReturn(600L);
         when(signer.render(PLAYLIST, STREAM_URL)).thenReturn(PLAYLIST.replace("stream.ts", STREAM_URL));
         when(playlistService.findReadyPlaylist(ASSET_ID))
-                .thenReturn(Optional.of(
-                        new MediaPlaylistService.ReadyPlaylist("media/" + ASSET_ID + "/stream.ts", PLAYLIST)));
-        when(storageAdapter.presignGet(any()))
+                .thenReturn(Optional.of(new MediaPlaylistService.ReadyPlaylist(STREAM_KEY, PLAYLIST)));
+        when(storageAdapter.presignGet(STREAM_KEY))
                 .thenReturn(new PresignedRequest(
-                        "GET", STREAM_URL, Map.of(), Instant.now().plusSeconds(600)));
+                        "GET", STREAM_URL, Map.of(), Instant.now().plusSeconds(900)));
 
-        mockMvc.perform(get("/api/v1/public/media/{assetId}/index.m3u8", ASSET_ID)
+        MvcResult result = mockMvc.perform(get("/api/v1/public/media/{assetId}/index.m3u8", ASSET_ID)
                         .param("exp", String.valueOf(Instant.now().getEpochSecond() + 600))
                         .param("sig", SIGNATURE))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith("application/vnd.apple.mpegurl"))
-                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=600")))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("X-Amz-Signature=abc")));
+                .andExpect(header().string("Cache-Control", containsString("private")))
+                .andExpect(header().string("Cache-Control", containsString("max-age=")))
+                .andExpect(content().string(containsString("X-Amz-Signature=abc")))
+                .andReturn();
+
+        int maxAge = maxAgeOf(result);
+        assertTrue(maxAge >= 590 && maxAge <= 600, "exp 与预签名有效期取小且扣 5s 安全余量，实际 max-age=" + maxAge);
+    }
+
+    @Test
+    void playlist_clampsCacheControlByPresignedExpiry() throws Exception {
+        when(signer.isEnabled()).thenReturn(true);
+        when(signer.verify(eq(ASSET_ID), anyLong(), eq(SIGNATURE))).thenReturn(true);
+        when(signer.render(PLAYLIST, STREAM_URL)).thenReturn(PLAYLIST.replace("stream.ts", STREAM_URL));
+        when(playlistService.findReadyPlaylist(ASSET_ID))
+                .thenReturn(Optional.of(new MediaPlaylistService.ReadyPlaylist(STREAM_KEY, PLAYLIST)));
+        when(storageAdapter.presignGet(STREAM_KEY))
+                .thenReturn(new PresignedRequest(
+                        "GET", STREAM_URL, Map.of(), Instant.now().plusSeconds(120)));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/public/media/{assetId}/index.m3u8", ASSET_ID)
+                        .param("exp", String.valueOf(Instant.now().getEpochSecond() + 600))
+                        .param("sig", SIGNATURE))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        int maxAge = maxAgeOf(result);
+        assertTrue(maxAge >= 110 && maxAge <= 120, "预签名有效期更短时应按 readUrlTtl - 5s 钳位，实际 max-age=" + maxAge);
     }
 
     @Test
@@ -118,5 +147,13 @@ class MediaPlaylistControllerTest {
     void controllerIsHiddenFromOpenApiContract() {
         Hidden hidden = MediaPlaylistController.class.getAnnotation(Hidden.class);
         assertNotNull(hidden, "m3u8 文本响应无法满足 ApiResponse 信封契约，必须 @Hidden");
+    }
+
+    private static int maxAgeOf(MvcResult result) {
+        String cacheControl = result.getResponse().getHeader("Cache-Control");
+        assertNotNull(cacheControl);
+        Matcher matcher = Pattern.compile("max-age=(\\d+)").matcher(cacheControl);
+        assertTrue(matcher.find(), "缺少 max-age: " + cacheControl);
+        return Integer.parseInt(matcher.group(1));
     }
 }

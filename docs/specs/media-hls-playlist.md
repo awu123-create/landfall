@@ -8,12 +8,12 @@
 
 | 条件 | `hlsUrl` |
 | :--- | :--- |
-| `media_type = 'VIDEO'` 且 `play_mode = 'HLS'` 且 `metadata.playlist` 非空 | `/api/v1/public/media/{assetId}/index.m3u8?exp={epoch秒}&sig={64位小写hex}` |
-| 其余情况（`RANGE` 回退、未转码完成、图片） | `null` |
+| 关联作品处于 `PUBLISHED` 且 `media_type = 'VIDEO'`、`play_mode = 'HLS'`、`transcode_status = 'READY'`、`hls_key` 与 `metadata.playlist` 非空 | `/api/v1/public/media/{assetId}/index.m3u8?exp={epoch秒}&sig={64位小写hex}` |
+| 其余情况（`RANGE` 回退、未转码完成、作品 `TAKEDOWN` / `DELETED`、图片） | `null` |
 
 - 地址为**相对路径**，由前端（或 hls.js）直接消费；`exp` 由 `landfall.media.transcode.playlist-ttl-minutes`（默认 10 分钟）决定。
-- 签名 = `HMAC-SHA256(key = worker 共享密钥, message = "{assetId}|{exp}")`，密钥不下发、不进前端产物。
-- **可见性由详情接口把关**：详情聚合先过 `PostAccessPolicy`；游客/非互关/下架/已删除/私密作品不会拿到 `hlsUrl`（作品不存在与无权查看统一 `404 / 30001`）。未转码完成的视频 `hlsUrl` 恒为 `null`，前端据此回退原生 Range 播放。
+- 签名 = `HMAC-SHA256(key = MEDIA_PLAYLIST_SECRET 或启动期 256-bit SecureRandom 内存密钥, message = "{assetId}|{exp}")`，与 `MEDIA_WORKER_TOKEN` 完全解耦，密钥不下发、不进前端产物。
+- **可见性由详情接口与播放列表端点双层把关**：详情聚合先过 `PostAccessPolicy`；播放列表端点额外要求 `media_assets.post_id IS NOT NULL` 且关联作品仍处于 `PUBLISHED`，作品下架或软删后旧签名在 TTL 内即刻返回 `404 / 30115`。
 
 ## 二、`GET /api/v1/public/media/{assetId}/index.m3u8`
 
@@ -21,24 +21,24 @@
 | :--- | :--- |
 | 鉴权 | **不校验登录态**（原生 `<video>` 与 hls.js 无法附加请求头），凭 `exp + sig` 防伪造 |
 | 查询参数 | `exp`（epoch 秒，必填）、`sig`（64 位小写十六进制 HMAC，必填） |
-| 成功 | `200`，`Content-Type: application/vnd.apple.mpegurl; charset=UTF-8`，`Cache-Control: max-age={剩余 TTL}, private` |
-| 响应体 | m3u8 文本；其中 `stream.ts` URI 已被改写为 `stream.ts` 对象的限时预签名 GET 地址，其余行原样保留 |
+| 成功 | `200`，`Content-Type: application/vnd.apple.mpegurl; charset=UTF-8`，`Cache-Control: max-age=max(0, min(exp - now, readUrlTtl - 5s)), private` |
+| 响应体 | 经 `HlsPlaylistParser` 逐行白名单校验后的 m3u8 文本；仅精确 URI 行 `stream.ts` 被改写为当前世代 `media/{assetId}/attempts/{attempt}/stream.ts` 对象的限时预签名 GET 地址 |
 | 签名非法 / 篡改 / 过期 / 缺参 | `404` + `30116`（与素材不存在同响应，防枚举） |
-| 素材非 HLS、`hls_key` 为空、`playlist` 缺失 | `404` + `30115` |
+| 未绑定作品、作品已下架/软删、素材非 HLS、`hls_key` 为空、`playlist` 缺失 | `404` + `30115` |
 | 契约可见性 | `@Hidden`：响应体是文本而非 `ApiResponse` 信封，不参与 `openapi.json` 生成；语义以本文件为准 |
 
-## 三、错误码
+## 三、内部长轮询与世代围栏（`/api/v1/internal/media/jobs/**`）
+
+- 前端 Nginx 显式拦截 `/api/v1/internal/` 返回 `404`，后端仅凭 `X-Worker-Token` 放行。
+- `POST /api/v1/internal/media/jobs/claim?waitSeconds=15`（钳位 `0..15`）：无任务时挂起 `DeferredResult(waitSeconds * 1000L, 204)` 释放线程与数据库连接；新视频 `completeUpload` 落库后内存瞬时唤醒（`<10ms`），停机 `@PreDestroy` 立即以 `204` 排空。
+- 每次领单递增 `transcode_attempt` 并设置 `transcode_lease_until`，切片键按 `media/{assetId}/attempts/{attempt}/stream.ts` 世代隔离；`upload-target`（续租）、`complete`（相同已完成 `attempt` 幂等成功）、`fail` 均校验当前世代，旧 Worker 迟到回报统一返回 `404 / 30114`。
+
+## 四、错误码
 
 | 码 | HTTP | 语义 | 抛出点 |
 | :--- | :--- | :--- | :--- |
-| `30114` | 404 | 转码任务不存在或不在处理中（重复/迟到回报） | `complete` / `fail` |
-| `30115` | 404 | 播放列表尚未就绪（未转码完成 / 非 HLS / 缺 playlist） | `index.m3u8` |
+| `30114` | 404 | 转码任务不存在、不在处理中或 `attempt` 世代已过期 | `upload-target` / `complete` / `fail` |
+| `30115` | 404 | 播放列表尚未就绪或关联作品已不可播放 | `index.m3u8` |
 | `30116` | 404 | 播放列表签名无效或已过期 | `index.m3u8` |
 | `30117` | 400 | m3u8 文本超过 64KB 上限 | `complete` |
 | `30118` | 403 | worker 凭据无效或服务端未配置密钥 | `/internal/media/jobs/**` |
-
-## 四、验证落点
-
-- `MediaPlaylistSignerTest`（6）：签发/验签、篡改、换素材、过期、禁用、URI 改写。
-- `MediaPlaylistControllerTest`（5）：200 改写响应、`30116`、`30115`、`@Hidden`。
-- `MediaPlaylistIT`（6）：真实 PG + MinIO 的详情下发、切片真取、篡改/过期/缺参、未就绪、`PRIVATE`/`TAKEDOWN`/`DELETED` 不下发。

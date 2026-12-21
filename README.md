@@ -89,19 +89,16 @@ docker compose port redis 6379      # 应为 127.0.0.1:6379
 
 ### 主机 B：media-worker
 
-主机 B 只需要 Docker，不需要数据库、Redis 或对象存储凭据：
+主机 B 只需要 Docker，不需要数据库、Redis 或对象存储凭据（当主机 A 已配置非回环 `S3_PUBLIC_ENDPOINT` 时，后端自动用 `S3_PUBLIC_ENDPOINT` 为 worker 签发预签名地址，无需 `--add-host`）：
 
 ```bash
-docker build -t landfall-media-worker ./tools/media-worker
+docker build --target media-worker -t landfall-media-worker ./backend
 
 docker run -d --name landfall-media-worker --restart unless-stopped \
-  --add-host minio:<HOST_A_IP> \
   -e BACKEND_URL=http://<HOST_A_IP>:8080 \
   -e MEDIA_WORKER_TOKEN=<与主机 A 相同的强随机令牌> \
   landfall-media-worker
 ```
-
-`--add-host minio:<HOST_A_IP>` 用于解析后端签发的内网 MinIO 预签名地址（默认 `http://minio:9000`）；不映射时 worker 会下载源片/上传切片失败。
 
 ### 双路径验证
 

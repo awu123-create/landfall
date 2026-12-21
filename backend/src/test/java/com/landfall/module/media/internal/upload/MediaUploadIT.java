@@ -29,6 +29,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,8 +45,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 /**
- * 两步直传全链路真库 + 真 MinIO 集成测试：预签名授权 → 原始 HTTP PUT 直传 → 完成确认核验（大小、MIME、魔数）
- * → 幂等重放与派生图降级；对象 Key 与签名头全部由真实 S3 适配器签发。
+ * 双表模型两步直传全链路真库 + 真 MinIO 集成测试：申请授权仅落 PENDING 会话 → 原始 HTTP PUT 直传 →
+ * 完成确认核验（大小、MIME、魔数）后短事务提交 COMMITTED 并首次写 media_assets → 幂等重放与派生图降级。
  */
 @AutoConfigureMockMvc
 class MediaUploadIT extends AbstractIntegrationTest {
@@ -67,6 +72,7 @@ class MediaUploadIT extends AbstractIntegrationTest {
     void cleanupCreatedData() {
         for (UUID userId : createdUserIds) {
             jdbcTemplate.update("DELETE FROM posts WHERE author_id = ?", userId);
+            jdbcTemplate.update("DELETE FROM media_upload_sessions WHERE uploader_id = ?", userId);
             jdbcTemplate.update("DELETE FROM media_assets WHERE uploader_id = ?", userId);
             jdbcTemplate.update("DELETE FROM sys_user WHERE id = ?", userId);
         }
@@ -88,15 +94,23 @@ class MediaUploadIT extends AbstractIntegrationTest {
                         sha256Hex(original),
                         thumbnail.length,
                         sha256Hex(thumbnail)));
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
+        UUID targetAssetId = sessionTargetAssetId(sessionId);
 
         assertEquals("IMAGE", created.at("/mediaType").asText());
+        assertEquals("PENDING", sessionRowValue(sessionId, "status"));
+        assertNull(sessionRowValue(sessionId, "committed_at"));
+        assertEquals(0, countAssets(targetAssetId), "未 complete 前 media_assets 必须 0 行");
         assertEquals(200, put(created.at("/originalUpload"), original));
         assertEquals(200, put(created.at("/derivedUpload"), thumbnail));
 
-        JsonNode completed = complete(token, assetId, Map.of("derivedUploaded", true, "width", 100, "height", 80));
+        JsonNode completed = complete(token, sessionId, Map.of("derivedUploaded", true, "width", 100, "height", 80));
+        UUID assetId = UUID.fromString(completed.at("/assetId").asText());
 
-        assertEquals(assetId.toString(), completed.at("/assetId").asText());
+        assertEquals(targetAssetId, assetId, "complete 后返回预分配的 targetAssetId");
+        assertEquals("COMMITTED", sessionRowValue(sessionId, "status"));
+        assertNotNull(sessionRowValue(sessionId, "committed_at"));
+        assertEquals(1, countAssets(assetId));
         assertEquals("IMAGE", completed.at("/mediaType").asText());
         assertEquals("IMAGE", completed.at("/playMode").asText());
         assertEquals(original.length, completed.at("/sizeBytes").asLong());
@@ -105,7 +119,6 @@ class MediaUploadIT extends AbstractIntegrationTest {
         assertNull(completed.at("/coverUrl").textValue());
         assertEquals(100, completed.at("/width").asInt());
         assertEquals(80, completed.at("/height").asInt());
-        assertTrue(rowValue(assetId, "uploaded_at") != null, "完成确认必须落 uploaded_at");
         assertEquals(rowValue(assetId, "thumbnail_key"), "media/" + assetId + "/thumbnail.jpg");
 
         // 直读签名 URL 可取回原始字节
@@ -114,12 +127,67 @@ class MediaUploadIT extends AbstractIntegrationTest {
                 original, httpGet(completed.at("/rawUrl").asText(), null).body());
 
         // 幂等重放：即使携带不同参数（derivedUploaded=false）重放，也不覆盖已提交的缩略图与宽高或误删 S3 缩略图
-        JsonNode replayed = complete(token, assetId, Map.of("derivedUploaded", false));
+        JsonNode replayed = complete(token, sessionId, Map.of("derivedUploaded", false));
         assertEquals(completed.at("/assetId").asText(), replayed.at("/assetId").asText());
         assertEquals(original.length, replayed.at("/sizeBytes").asLong());
         assertFalse(replayed.at("/thumbUrl").asText().isBlank());
         assertEquals(100, replayed.at("/width").asInt());
+        assertEquals(1, countAssets(assetId));
         assertTrue(storageAdapter.inspect("media/" + assetId + "/thumbnail.jpg").isPresent());
+    }
+
+    @Test
+    void concurrentComplete_returnsSameAssetIdAndPreservesMetadataAndThumbnail() throws Exception {
+        UUID author = registerUser("up_race_");
+        String token = login(accountOf(author));
+        byte[] original = jpegBytes(96);
+        byte[] thumbnail = jpegBytes(48);
+        JsonNode created = createUpload(
+                token,
+                uploadBody(
+                        "photo.jpg",
+                        "image/jpeg",
+                        original.length,
+                        sha256Hex(original),
+                        thumbnail.length,
+                        sha256Hex(thumbnail)));
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
+        assertEquals(200, put(created.at("/originalUpload"), original));
+        assertEquals(200, put(created.at("/derivedUpload"), thumbnail));
+        UUID targetAssetId = sessionTargetAssetId(sessionId);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<JsonNode>> futures = new ArrayList<>();
+            for (int index = 0; index < 2; index++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    assertTrue(go.await(10, TimeUnit.SECONDS));
+                    return complete(token, sessionId, Map.of("derivedUploaded", true, "width", 120, "height", 90));
+                }));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            go.countDown();
+            for (Future<JsonNode> future : futures) {
+                JsonNode body = future.get(20, TimeUnit.SECONDS);
+                assertEquals(targetAssetId.toString(), body.at("/assetId").asText());
+                assertFalse(body.at("/thumbUrl").asText().isBlank());
+                assertEquals(120, body.at("/width").asInt());
+                assertEquals(90, body.at("/height").asInt());
+            }
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+        }
+
+        assertEquals(1, countAssets(targetAssetId));
+        assertEquals("COMMITTED", sessionRowValue(sessionId, "status"));
+        assertEquals("media/" + targetAssetId + "/thumbnail.jpg", rowValue(targetAssetId, "thumbnail_key"));
+        assertTrue(storageAdapter
+                .inspect("media/" + targetAssetId + "/thumbnail.jpg")
+                .isPresent());
     }
 
     @Test
@@ -130,9 +198,11 @@ class MediaUploadIT extends AbstractIntegrationTest {
         JsonNode created =
                 createUpload(token, uploadBody("photo.jpg", "image/jpeg", original.length, sha256Hex(original)));
 
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
-        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30112, 400);
-        assertTrue(rowValue(assetId, "uploaded_at") == null, "未完成确认不得落 uploaded_at");
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
+        UUID targetAssetId = sessionTargetAssetId(sessionId);
+        completeExpecting(token, sessionId, Map.of("derivedUploaded", false), 30112, 400);
+        assertEquals("PENDING", sessionRowValue(sessionId, "status"));
+        assertEquals(0, countAssets(targetAssetId), "未完成确认不得落入 media_assets");
     }
 
     @Test
@@ -144,13 +214,15 @@ class MediaUploadIT extends AbstractIntegrationTest {
         JsonNode created = createUpload(token, uploadBody("photo.jpg", "image/jpeg", 1024, sha256Hex(original)));
         assertEquals(200, put(created.at("/originalUpload"), original));
 
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
-        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30113, 400);
-        assertEquals(1, countAssets(assetId), "对账失败保留意向行供客户端重传");
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
+        UUID targetAssetId = sessionTargetAssetId(sessionId);
+        completeExpecting(token, sessionId, Map.of("derivedUploaded", false), 30113, 400);
+        assertEquals("PENDING", sessionRowValue(sessionId, "status"), "对账失败保留 PENDING 会话供客户端重传");
+        assertEquals(0, countAssets(targetAssetId));
     }
 
     @Test
-    void complete_invalidMagic_deletesIntentAndObjects30104() throws Exception {
+    void complete_invalidMagic_deletesSessionAndObjects30104() throws Exception {
         UUID author = registerUser("up_magic_");
         String token = login(accountOf(author));
         // 扩展名 jpg 但内容是纯文本
@@ -158,11 +230,13 @@ class MediaUploadIT extends AbstractIntegrationTest {
         JsonNode created = createUpload(token, uploadBody("fake.jpg", "image/jpeg", fake.length, sha256Hex(fake)));
         assertEquals(200, put(created.at("/originalUpload"), fake));
 
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
-        String objectKey = (String) rowValue(assetId, "object_key");
-        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30104, 400);
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
+        UUID targetAssetId = sessionTargetAssetId(sessionId);
+        String objectKey = (String) sessionRowValue(sessionId, "object_key");
+        completeExpecting(token, sessionId, Map.of("derivedUploaded", false), 30104, 400);
 
-        assertEquals(0, countAssets(assetId), "魔数不符必须删除意向行");
+        assertEquals(0, countSessions(sessionId), "魔数不符必须删除 PENDING 会话");
+        assertEquals(0, countAssets(targetAssetId));
         assertTrue(storageAdapter.inspect(objectKey).isEmpty(), "违规对象必须一并删除");
     }
 
@@ -174,11 +248,13 @@ class MediaUploadIT extends AbstractIntegrationTest {
         JsonNode created = createUpload(token, uploadBody("huge.png", "image/png", bomb.length, sha256Hex(bomb)));
         assertEquals(200, put(created.at("/originalUpload"), bomb));
 
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
-        String objectKey = (String) rowValue(assetId, "object_key");
-        completeExpecting(token, assetId, Map.of("derivedUploaded", false), 30102, 400);
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
+        UUID targetAssetId = sessionTargetAssetId(sessionId);
+        String objectKey = (String) sessionRowValue(sessionId, "object_key");
+        completeExpecting(token, sessionId, Map.of("derivedUploaded", false), 30102, 400);
 
-        assertEquals(0, countAssets(assetId));
+        assertEquals(0, countSessions(sessionId));
+        assertEquals(0, countAssets(targetAssetId));
         assertTrue(storageAdapter.inspect(objectKey).isEmpty());
     }
 
@@ -198,15 +274,16 @@ class MediaUploadIT extends AbstractIntegrationTest {
                         sha256Hex(original),
                         thumbnail.length,
                         sha256Hex(thumbnail)));
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
         assertEquals(200, put(created.at("/originalUpload"), original));
         // 派生对象未上传；预留对象删除按幂等处理不报错
 
-        JsonNode completed = complete(token, assetId, Map.of("derivedUploaded", false));
+        JsonNode completed = complete(token, sessionId, Map.of("derivedUploaded", false));
+        UUID assetId = UUID.fromString(completed.at("/assetId").asText());
 
         assertNull(completed.at("/thumbUrl").textValue(), "未直传的派生图必须降级为 null");
         assertNull(rowValue(assetId, "thumbnail_key"));
-        assertNotNull(rowValue(assetId, "uploaded_at"), "派生缺失绝不阻断原文件完成");
+        assertEquals("COMMITTED", sessionRowValue(sessionId, "status"), "派生缺失绝不阻断原文件完成");
         Optional<ObjectInfo> originalInfo = storageAdapter.inspect((String) rowValue(assetId, "object_key"));
         assertTrue(originalInfo.isPresent());
         assertEquals(original.length, originalInfo.get().sizeBytes());
@@ -227,10 +304,11 @@ class MediaUploadIT extends AbstractIntegrationTest {
                         sha256Hex(original),
                         thumbnail.length,
                         sha256Hex(thumbnail)));
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
         assertEquals(200, put(created.at("/originalUpload"), original));
 
-        completeExpecting(token, assetId, Map.of("derivedUploaded", true), 30112, 400);
+        completeExpecting(token, sessionId, Map.of("derivedUploaded", true), 30112, 400);
+        assertEquals("PENDING", sessionRowValue(sessionId, "status"));
     }
 
     @Test
@@ -246,7 +324,7 @@ class MediaUploadIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void complete_unknownAsset404_andForeignAsset403() throws Exception {
+    void complete_unknownSession404_andForeignSession403() throws Exception {
         UUID author = registerUser("up_own_");
         UUID stranger = registerUser("up_other_");
         String authorToken = login(accountOf(author));
@@ -254,10 +332,10 @@ class MediaUploadIT extends AbstractIntegrationTest {
         byte[] original = jpegBytes(64);
         JsonNode created =
                 createUpload(authorToken, uploadBody("photo.jpg", "image/jpeg", original.length, sha256Hex(original)));
-        UUID assetId = UUID.fromString(created.at("/assetId").asText());
+        UUID sessionId = UUID.fromString(created.at("/sessionId").asText());
 
-        // 陌生人对别人的素材确认：403 / 30106
-        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", assetId)
+        // 陌生人对别人的上传会话确认：403 / 30106
+        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads/{sessionId}/complete", sessionId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header(HttpHeaders.AUTHORIZATION, bearer(strangerToken))
                         .content(objectMapper.writeValueAsString(Map.of("derivedUploaded", false))))
@@ -265,8 +343,8 @@ class MediaUploadIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(30106))
                 .andReturn();
         assertNotNull(result);
-        // 完全不存在的素材：404 / 30105
-        mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", UuidV7Generator.generate())
+        // 完全不存在的会话：404 / 30105
+        mockMvc.perform(post("/api/v1/media/uploads/{sessionId}/complete", UuidV7Generator.generate())
                         .contentType(MediaType.APPLICATION_JSON)
                         .header(HttpHeaders.AUTHORIZATION, bearer(authorToken))
                         .content(objectMapper.writeValueAsString(Map.of("derivedUploaded", false))))
@@ -294,8 +372,8 @@ class MediaUploadIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(expectedCode));
     }
 
-    private JsonNode complete(String token, UUID assetId, Map<String, Object> body) throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", assetId)
+    private JsonNode complete(String token, UUID sessionId, Map<String, Object> body) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/media/uploads/{sessionId}/complete", sessionId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header(HttpHeaders.AUTHORIZATION, bearer(token))
                         .content(objectMapper.writeValueAsString(body)))
@@ -306,8 +384,8 @@ class MediaUploadIT extends AbstractIntegrationTest {
     }
 
     private void completeExpecting(
-            String token, UUID assetId, Map<String, Object> body, int expectedCode, int httpStatus) throws Exception {
-        mockMvc.perform(post("/api/v1/media/uploads/{assetId}/complete", assetId)
+            String token, UUID sessionId, Map<String, Object> body, int expectedCode, int httpStatus) throws Exception {
+        mockMvc.perform(post("/api/v1/media/uploads/{sessionId}/complete", sessionId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header(HttpHeaders.AUTHORIZATION, bearer(token))
                         .content(objectMapper.writeValueAsString(body)))
@@ -369,6 +447,21 @@ class MediaUploadIT extends AbstractIntegrationTest {
         return body;
     }
 
+    private UUID sessionTargetAssetId(UUID sessionId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT target_asset_id FROM media_upload_sessions WHERE id = ?::uuid",
+                UUID.class,
+                sessionId.toString());
+    }
+
+    private Object sessionRowValue(UUID sessionId, String column) {
+        List<Object> values = jdbcTemplate.query(
+                "SELECT " + column + " FROM media_upload_sessions WHERE id = ?::uuid",
+                (resultSet, rowNum) -> resultSet.getObject(column),
+                sessionId.toString());
+        return values.isEmpty() ? null : values.get(0);
+    }
+
     private Object rowValue(UUID assetId, String column) {
         List<Object> values = jdbcTemplate.query(
                 "SELECT " + column + " FROM media_assets WHERE id = ?::uuid",
@@ -380,6 +473,12 @@ class MediaUploadIT extends AbstractIntegrationTest {
     private int countAssets(UUID assetId) {
         Integer rows = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM media_assets WHERE id = ?::uuid", Integer.class, assetId.toString());
+        return rows == null ? 0 : rows;
+    }
+
+    private int countSessions(UUID sessionId) {
+        Integer rows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_upload_sessions WHERE id = ?::uuid", Integer.class, sessionId.toString());
         return rows == null ? 0 : rows;
     }
 

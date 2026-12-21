@@ -26,6 +26,7 @@ class MediaTranscodePropertiesTest {
             MediaTranscodeProperties props = context.getBean(MediaTranscodeProperties.class);
             assertEquals("", props.workerToken());
             assertFalse(props.hasWorkerToken(), "空密钥必须视为未启用，否则等于人人可调");
+            assertEquals("", props.playlistSecret());
             assertEquals(5, props.timeoutMinutes());
             assertEquals(3, props.maxAttempts());
             assertEquals(10, props.playlistTtlMinutes());
@@ -38,6 +39,7 @@ class MediaTranscodePropertiesTest {
         transcodeRunner()
                 .withPropertyValues(
                         "landfall.media.transcode.worker-token=  demo-secret  ",
+                        "landfall.media.transcode.playlist-secret=  playlist-secret  ",
                         "landfall.media.transcode.timeout-minutes=8",
                         "landfall.media.transcode.max-attempts=5",
                         "landfall.media.transcode.playlist-ttl-minutes=20",
@@ -46,6 +48,7 @@ class MediaTranscodePropertiesTest {
                     MediaTranscodeProperties props = context.getBean(MediaTranscodeProperties.class);
                     assertEquals("demo-secret", props.workerToken());
                     assertTrue(props.hasWorkerToken());
+                    assertEquals("playlist-secret", props.playlistSecret());
                     assertEquals(8, props.timeoutMinutes());
                     assertEquals(5, props.maxAttempts());
                     assertEquals(20, props.playlistTtlMinutes());

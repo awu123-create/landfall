@@ -54,6 +54,7 @@ services:
   backend:
     build:
       context: ./backend
+      target: api
       args:
         MVNW_REPOURL: ${MVNW_REPOURL:-}
         MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:-}
@@ -85,7 +86,8 @@ services:
       MEDIA_MAX_FILE_SIZE: ${MEDIA_MAX_FILE_SIZE:-50MB}
       MEDIA_ORPHAN_RETENTION_HOURS: ${MEDIA_ORPHAN_RETENTION_HOURS:-24}
       MEDIA_CLEANUP_ENABLED: ${MEDIA_CLEANUP_ENABLED:-true}
-      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:-ci-worker-token}
+      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:-}
+      MEDIA_PLAYLIST_SECRET: ${MEDIA_PLAYLIST_SECRET:-}
       MEDIA_TRANSCODE_TIMEOUT_MINUTES: ${MEDIA_TRANSCODE_TIMEOUT_MINUTES:-5}
       MEDIA_TRANSCODE_MAX_ATTEMPTS: ${MEDIA_TRANSCODE_MAX_ATTEMPTS:-3}
       MEDIA_TRANSCODE_PLAYLIST_TTL_MINUTES: ${MEDIA_TRANSCODE_PLAYLIST_TTL_MINUTES:-10}
@@ -142,11 +144,15 @@ services:
       retries: 12
       start_period: 3s
 
-# 视频转码 worker：按需启动（docker compose --profile worker up -d media-worker），
-  # 默认 make up 不会拉起；只依赖后端内部接口与 MinIO，不接触数据库/Redis。
+  # 视频转码 worker：按需启动（MEDIA_WORKER_TOKEN=... docker compose --profile worker up -d media-worker），
+  # 默认 make up 不会拉起；只依赖后端内部接口与预签名对象存储地址，不启动 Spring 也不接触数据库/Redis。
   media-worker:
     build:
-      context: ./tools/media-worker
+      context: ./backend
+      target: media-worker
+      args:
+        MVNW_REPOURL: ${MVNW_REPOURL:-}
+        MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:-}
     profiles: ["worker"]
     depends_on:
       backend:
@@ -155,8 +161,8 @@ services:
         condition: service_healthy
     environment:
       BACKEND_URL: http://backend:8080
-      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:-ci-worker-token}
-      POLL_SECONDS: ${MEDIA_WORKER_POLL_SECONDS:-5}
+      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:-}
+      POLL_WAIT_SECONDS: ${MEDIA_WORKER_POLL_WAIT_SECONDS:-15}
       HTTP_TIMEOUT_SECONDS: ${MEDIA_WORKER_HTTP_TIMEOUT_SECONDS:-60}
       FFMPEG_TIMEOUT_SECONDS: ${MEDIA_WORKER_FFMPEG_TIMEOUT_SECONDS:-120}
       HLS_SEGMENT_SECONDS: ${MEDIA_WORKER_HLS_SEGMENT_SECONDS:-6}

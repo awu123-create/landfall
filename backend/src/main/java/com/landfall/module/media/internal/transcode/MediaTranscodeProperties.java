@@ -16,6 +16,7 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties(prefix = "landfall.media.transcode")
 public record MediaTranscodeProperties(
         String workerToken,
+        String playlistSecret,
         @DefaultValue("5") @Positive int timeoutMinutes,
         @DefaultValue("3") @Positive int maxAttempts,
         @DefaultValue("10") @Positive int playlistTtlMinutes,
@@ -23,6 +24,7 @@ public record MediaTranscodeProperties(
 
     public MediaTranscodeProperties {
         workerToken = workerToken == null ? "" : workerToken.strip();
+        playlistSecret = playlistSecret == null ? "" : playlistSecret.strip();
     }
 
     /** 未配置共享密钥时应拒绝所有领单，避免空密钥被当成"人人可调"。 */

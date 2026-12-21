@@ -311,6 +311,17 @@ class SmokeRunner:
                 f"{status_api} + {payload_api} + cc={headers_api_lower.get('cache-control', '')} + sec={self._format_security_headers(headers_api_lower)}",
             )
 
+            status_internal, _, _ = self.request_raw(
+                "POST", f"{base_clean}/api/v1/internal/media/jobs/claim"
+            )
+            self.check(
+                f"{label} Nginx 阻断 /api/v1/internal/ 内部路由",
+                status_internal == 404,
+                f"POST {base_clean}/api/v1/internal/media/jobs/claim",
+                "HTTP 404",
+                f"HTTP {status_internal}",
+            )
+
     @staticmethod
     def _has_security_headers(headers: dict[str, str]) -> bool:
         return (
@@ -938,14 +949,14 @@ class SmokeRunner:
                 token=self.smoke_token,
             )
             up_data = (pl_up.get("data") or {}) if isinstance(pl_up, dict) else {}
-            asset_id = up_data.get("assetId") or ""
+            session_id = up_data.get("sessionId") or ""
             orig_target = up_data.get("originalUpload") or {}
             if self.check(
-                "申请媒体两步预签名上传授权",
-                st_up == 200 and bool(asset_id) and bool(orig_target.get("url")),
+                "申请媒体两步预签名上传会话授权",
+                st_up == 200 and bool(session_id) and bool(orig_target.get("url")),
                 "POST /api/v1/media/uploads",
-                "200 + assetId + originalUpload.url",
-                f"{st_up} + assetId={asset_id}",
+                "200 + sessionId + originalUpload.url",
+                f"{st_up} + sessionId={session_id}",
             ):
                 st_put, _, _ = self.request_raw(
                     orig_target.get("method", "PUT"),
@@ -963,16 +974,19 @@ class SmokeRunner:
 
                 st_c1, _, pl_c1 = self.request_json(
                     "POST",
-                    f"/api/v1/media/uploads/{asset_id}/complete",
+                    f"/api/v1/media/uploads/{session_id}/complete",
                     body={"derivedUploaded": False, "width": 800, "height": 1067},
                     token=self.smoke_token,
                 )
                 st_c2, _, pl_c2 = self.request_json(
                     "POST",
-                    f"/api/v1/media/uploads/{asset_id}/complete",
+                    f"/api/v1/media/uploads/{session_id}/complete",
                     body={"derivedUploaded": False, "width": 800, "height": 1067},
                     token=self.smoke_token,
                 )
+                c1_asset_id = ((pl_c1.get("data") or {}).get("assetId") or "") if isinstance(pl_c1, dict) else ""
+                c2_asset_id = ((pl_c2.get("data") or {}).get("assetId") or "") if isinstance(pl_c2, dict) else ""
+                asset_id = c1_asset_id
                 self.check(
                     "媒体直传完成魔数核验与重放幂等",
                     st_c1 == 200
@@ -980,10 +994,13 @@ class SmokeRunner:
                     and isinstance(pl_c1, dict)
                     and pl_c1.get("code") == CODE_OK
                     and isinstance(pl_c2, dict)
-                    and pl_c2.get("code") == CODE_OK,
-                    f"POST /api/v1/media/uploads/{asset_id}/complete 连续两次",
-                    "两次均 200 + code 0",
-                    f"{st_c1}/{st_c2}",
+                    and pl_c2.get("code") == CODE_OK
+                    and bool(c1_asset_id)
+                    and c1_asset_id == c2_asset_id
+                    and c1_asset_id != session_id,
+                    f"POST /api/v1/media/uploads/{session_id}/complete 连续两次",
+                    "两次均 200 + code 0 + 返回相同正式 assetId",
+                    f"{st_c1}/{st_c2} assetId={c1_asset_id}/{c2_asset_id}",
                 )
 
                 st_pub, _, pl_pub = self.request_json(

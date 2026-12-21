@@ -21,7 +21,6 @@ import type {
 export const getCreateMediaUploadResponseMock = (
   overrideResponse: Partial<Extract<CreateMediaUploadResp, object>> = {},
 ): CreateMediaUploadResp => ({
-  assetId: faker.string.uuid(),
   derivedUpload: faker.helpers.arrayElement([
     {
       expiresAt: faker.string.alpha({ length: { min: 10, max: 20 } }),
@@ -42,6 +41,7 @@ export const getCreateMediaUploadResponseMock = (
     method: faker.string.alpha({ length: { min: 10, max: 20 } }),
     url: faker.string.alpha({ length: { min: 10, max: 20 } }),
   },
+  sessionId: faker.string.uuid(),
   ...overrideResponse,
 });
 
@@ -116,14 +116,14 @@ export const getCompleteMediaUploadMockHandler = (
   overrideResponse?:
     | MediaUploadResp
     | ((
-        info: Parameters<HttpResponseResolver<{ assetId: string }, CompleteMediaUploadReq>>[0],
+        info: Parameters<HttpResponseResolver<{ sessionId: string }, CompleteMediaUploadReq>>[0],
       ) => Promise<MediaUploadResp> | MediaUploadResp),
   options?: RequestHandlerOptions,
 ) => {
-  return http.post<{ assetId: string }, CompleteMediaUploadReq>(
-    "*/api/v1/media/uploads/:assetId/complete",
+  return http.post<{ sessionId: string }, CompleteMediaUploadReq>(
+    "*/api/v1/media/uploads/:sessionId/complete",
     async (
-      info: Parameters<HttpResponseResolver<{ assetId: string }, CompleteMediaUploadReq>>[0],
+      info: Parameters<HttpResponseResolver<{ sessionId: string }, CompleteMediaUploadReq>>[0],
     ) => {
       return HttpResponse.json(
         overrideResponse !== undefined

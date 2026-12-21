@@ -196,12 +196,12 @@ class ApiClient:
             }
 
         created = self.must_ok("POST", "/api/v1/media/uploads", body=create_body, token=token)
-        asset_id: str = created["assetId"]
+        session_id: str = created["sessionId"]
         self.presigned_put(created["originalUpload"], raw_bytes)
         if derived_bytes is not None:
             derived_target = created.get("derivedUpload")
             if not derived_target:
-                raise RuntimeError(f"服务端未返回派生封面预签名目标: assetId={asset_id}")
+                raise RuntimeError(f"服务端未返回派生封面预签名目标: sessionId={session_id}")
             self.presigned_put(derived_target, derived_bytes)
 
         if content_type == "image/jpeg" and (width is None or height is None):
@@ -215,8 +215,10 @@ class ApiClient:
         if duration_seconds is not None:
             complete_body["durationSeconds"] = duration_seconds
 
-        self.must_ok("POST", f"/api/v1/media/uploads/{asset_id}/complete", body=complete_body, token=token)
-        return asset_id
+        completed = self.must_ok(
+            "POST", f"/api/v1/media/uploads/{session_id}/complete", body=complete_body, token=token
+        )
+        return completed["assetId"]
 
 
 ACCOUNTS = [

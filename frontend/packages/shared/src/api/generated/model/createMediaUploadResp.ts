@@ -11,12 +11,12 @@ import type { PresignedUploadTargetResp } from "./presignedUploadTargetResp.ts";
  * 媒体直传预签名授权响应
  */
 export interface CreateMediaUploadResp {
-  /** 媒体素材 ID */
-  assetId: string;
   /** 派生缩略图或视频封面直传请求参数；未申请时为 null */
   derivedUpload?: PresignedUploadTargetResp;
   /** 媒体类型：IMAGE / VIDEO */
   mediaType: string;
   /** 原始文件直传请求参数 */
   originalUpload: PresignedUploadTargetResp;
+  /** 媒体上传会话 ID */
+  sessionId: string;
 }

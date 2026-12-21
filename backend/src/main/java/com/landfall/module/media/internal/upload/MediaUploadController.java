@@ -36,9 +36,9 @@ class MediaUploadController {
 
     @Operation(summary = "确认媒体对象存储直传完成并核验头部魔数（先传后绑第二步）")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
-    @PostMapping("/uploads/{assetId}/complete")
+    @PostMapping("/uploads/{sessionId}/complete")
     ApiResponse<MediaUploadResp> completeMediaUpload(
-            @PathVariable("assetId") UUID assetId, @Valid @RequestBody CompleteMediaUploadReq req) {
-        return ApiResponse.ok(mediaUploadService.completeUpload(authContext.requireUserId(), assetId, req));
+            @PathVariable("sessionId") UUID sessionId, @Valid @RequestBody CompleteMediaUploadReq req) {
+        return ApiResponse.ok(mediaUploadService.completeUpload(authContext.requireUserId(), sessionId, req));
     }
 }

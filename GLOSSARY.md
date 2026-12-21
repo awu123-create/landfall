@@ -5,7 +5,7 @@ Landfall（见屿）作为单一限界上下文运作，用户端与管理后台
 ## Content & Media（内容与媒体）
 
 - **Post（作品）**：创作者发布的单篇内容聚合根，形态由绑定素材自动推导为纯文本（`TEXT`）、多图图文（`IMAGE`，1~9 张）或单视频（`VIDEO`），禁止图文与视频混排。_Avoid_: `Note`, `Article`, `Topic`, `Moment`。
-- **MediaAsset（媒体素材）**：经两步预签名直传进入对象存储的图片或视频实体。完成 `HEAD` 与首部魔数核验后处于未绑定态（`post_id IS NULL AND uploaded_at IS NOT NULL`），随作品发布/编辑绑定，读取时按需离线签发限时预签名 `GET` URL（播放模式 `IMAGE` / `RANGE` / `HLS`）。_Avoid_: `PostMedia`, `Attachment`, `UploadFile`。
+- **MediaAsset（媒体素材）**：经两步预签名直传（`media_upload_sessions` 会话草稿 → `complete` 核验落库）进入对象存储的图片或视频正式实体。完成 `HEAD` 与首部魔数核验后首次写入 `media_assets` 并处于未绑定态（`post_id IS NULL`），随作品发布/编辑绑定，读取时按需离线签发限时预签名 `GET` URL（播放模式 `IMAGE` / `RANGE` / `HLS`）。_Avoid_: `PostMedia`, `Attachment`, `UploadFile`。
 - **Visibility（可见性）**：作者对 `Post` 设定的公开范围（`PUBLIC` 公开、`FRIENDS` 仅互关好友可见、`PRIVATE` 仅作者本人可见），与平台治理状态正交，下架与恢复不改写该字段。_Avoid_: `Scope`, `PrivacyLevel`。
 - **PostStatus / CommentStatus（展示生命周期）**：`PostStatus` 取 `PUBLISHED` / `TAKEDOWN` / `DELETED`；`CommentStatus` 取 `NORMAL` / `SHADOW_HIDDEN` / `TAKEDOWN` / `DELETED`。`PRIVATE` 作品完全隔离于管理后台视野之外，不支持后台检索或下架；`posts.audit_status` 仅保留建表基线默认列（同步敏感词在写入口直接裁决，未设异步 AI 复审队列）。_Avoid_: `Banned`, `Blocked`, `Offline`。
 - **Tag（标签）**：经去首尾空白、剥离前导 `#`、英文转小写及敏感词校验归一化后的作品主题词，后台仅支持按非私密有效作品口径检索与删除，不支持后台改名。_Avoid_: `Label`, `Category`, `Hashtag`。

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import com.landfall.module.media.TranscodeCompleteReq;
 import com.landfall.storage.StorageAdapter;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,7 +31,7 @@ class MediaTranscodeServiceTest {
         service = new MediaTranscodeService(
                 jdbcTemplate,
                 storageAdapter,
-                new MediaTranscodeProperties("local-token", 5, 3, 10, 64),
+                new MediaTranscodeProperties("local-token", "", 5, 3, 10, 64),
                 new ObjectMapper());
     }
 
@@ -40,7 +41,8 @@ class MediaTranscodeServiceTest {
 
         BusinessException ex = assertThrows(
                 BusinessException.class,
-                () -> service.complete(UUID.randomUUID(), new TranscodeCompleteReq(playlist, 100, DIGEST, 1.0d, 1, 1)));
+                () -> service.complete(
+                        UUID.randomUUID(), new TranscodeCompleteReq(1, playlist, 100, DIGEST, 1.0d, 1, 1)));
 
         assertEquals(ErrorCode.MEDIA_PLAYLIST_TOO_LARGE, ex.getErrorCode());
         verifyNoInteractions(jdbcTemplate, storageAdapter);
@@ -52,7 +54,7 @@ class MediaTranscodeServiceTest {
                 BusinessException.class,
                 () -> service.complete(
                         UUID.randomUUID(),
-                        new TranscodeCompleteReq("<html>error</html>", 100, DIGEST, null, null, null)));
+                        new TranscodeCompleteReq(1, "<html>error</html>", 100, DIGEST, null, null, null)));
 
         assertEquals(ErrorCode.BAD_REQUEST, ex.getErrorCode());
         verifyNoInteractions(jdbcTemplate, storageAdapter);
@@ -63,7 +65,7 @@ class MediaTranscodeServiceTest {
         BusinessException ex = assertThrows(
                 BusinessException.class,
                 () -> service.complete(
-                        UUID.randomUUID(), new TranscodeCompleteReq("   ", 100, DIGEST, null, null, null)));
+                        UUID.randomUUID(), new TranscodeCompleteReq(1, "   ", 100, DIGEST, null, null, null)));
 
         assertEquals(ErrorCode.BAD_REQUEST, ex.getErrorCode());
         verifyNoInteractions(jdbcTemplate, storageAdapter);

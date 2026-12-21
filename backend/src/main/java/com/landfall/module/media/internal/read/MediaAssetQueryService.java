@@ -1,5 +1,6 @@
 package com.landfall.module.media.internal.read;
 
+import com.landfall.module.media.BoundPostPlayabilityLookup;
 import com.landfall.module.media.MediaAssetView;
 import com.landfall.storage.StorageAdapter;
 import java.sql.Array;
@@ -47,12 +48,17 @@ class MediaAssetQueryService {
     private final JdbcTemplate jdbcTemplate;
     private final StorageAdapter storageAdapter;
     private final MediaPlaylistSigner mediaPlaylistSigner;
+    private final BoundPostPlayabilityLookup boundPostPlayabilityLookup;
 
     MediaAssetQueryService(
-            JdbcTemplate jdbcTemplate, StorageAdapter storageAdapter, MediaPlaylistSigner mediaPlaylistSigner) {
+            JdbcTemplate jdbcTemplate,
+            StorageAdapter storageAdapter,
+            MediaPlaylistSigner mediaPlaylistSigner,
+            BoundPostPlayabilityLookup boundPostPlayabilityLookup) {
         this.jdbcTemplate = jdbcTemplate;
         this.storageAdapter = storageAdapter;
         this.mediaPlaylistSigner = mediaPlaylistSigner;
+        this.boundPostPlayabilityLookup = boundPostPlayabilityLookup;
     }
 
     /**
@@ -88,6 +94,7 @@ class MediaAssetQueryService {
 
     /** 按展示顺序返回作品已绑定素材明细，全部 URL 已本地签发为限时预签名读取地址。 */
     List<MediaAssetView> findByPostId(UUID postId) {
+        boolean playable = boundPostPlayabilityLookup.isPlayable(postId);
         List<MediaAssetView> views = new ArrayList<>();
         jdbcTemplate.query(
                 POST_MEDIA_SQL,
@@ -97,7 +104,7 @@ class MediaAssetQueryService {
                             resultSet.getString("media_type"),
                             presignedUrl(resultSet.getString("object_key")),
                             coverUrlOfView(resultSet),
-                            hlsUrlOfView(resultSet),
+                            hlsUrlOfView(resultSet, playable),
                             resultSet.getString("play_mode"),
                             parseInteger(resultSet.getString("width")),
                             parseInteger(resultSet.getString("height")),
@@ -123,12 +130,11 @@ class MediaAssetQueryService {
     }
 
     /**
-     * HLS 就绪时下发「签名播放列表地址」而不是切片直链：m3u8 里的 stream.ts 需要服务端改写为预签名地址。
-     *
-     * <p>未转码完成（play_mode 仍为 RANGE）或缺少 playlist 时返回 null，前端据此回退原生 Range 播放。
+     * HLS 就绪且关联作品仍可播放时下发「签名播放列表地址」而不是切片直链：m3u8 里的 stream.ts
+     * 需要服务端改写为预签名地址。作品下架/软删时 {@code hlsUrl} 恒为 null。
      */
-    private String hlsUrlOfView(ResultSet resultSet) throws SQLException {
-        if (!"HLS".equals(resultSet.getString("play_mode")) || !resultSet.getBoolean("has_playlist")) {
+    private String hlsUrlOfView(ResultSet resultSet, boolean playable) throws SQLException {
+        if (!playable || !"HLS".equals(resultSet.getString("play_mode")) || !resultSet.getBoolean("has_playlist")) {
             return null;
         }
         return mediaPlaylistSigner
@@ -140,12 +146,23 @@ class MediaAssetQueryService {
         return objectKey == null ? null : storageAdapter.presignGet(objectKey).url();
     }
 
-    /** metadata 由服务端写入；解析失败即大声抛出，不做静默兜底。 */
+    /** metadata 由服务端写入；有限范围校验失败时返回 null，防脏元数据导致详情接口 500。 */
     private static Integer parseInteger(String raw) {
         if (raw == null) {
             return null;
         }
-        // durationSeconds 可能存为小数秒（如 12.5），契约对外取整秒；宽度高度本就是整数。
-        return (int) Math.round(Double.parseDouble(raw));
+        try {
+            double value = Double.parseDouble(raw.strip());
+            if (!Double.isFinite(value)) {
+                return null;
+            }
+            long rounded = Math.round(value);
+            if (rounded < Integer.MIN_VALUE || rounded > Integer.MAX_VALUE) {
+                return null;
+            }
+            return (int) rounded;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 }

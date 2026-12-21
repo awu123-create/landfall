@@ -38,7 +38,7 @@ import { probeVideoDuration } from "../video-duration";
 const createMediaUploadMock =
   vi.fn<(req: CreateMediaUploadReq) => Promise<CreateMediaUploadResp>>();
 const completeMediaUploadMock =
-  vi.fn<(assetId: string, req: CompleteMediaUploadReq) => Promise<MediaUploadResp>>();
+  vi.fn<(sessionId: string, req: CompleteMediaUploadReq) => Promise<MediaUploadResp>>();
 const deriveMediaMock = vi.mocked(deriveMedia);
 const computeSha256HexMock = vi.mocked(computeSha256Hex);
 const putPresignedObjectMock = vi.mocked(putPresignedObject);
@@ -51,20 +51,23 @@ const limits: UploadLimits = {
   maxImageBytes: 10 * 1024 * 1024,
 };
 
-function uploadTarget(assetId: string): PresignedUploadTargetResp {
+function uploadTarget(sessionId: string): PresignedUploadTargetResp {
   return {
     method: "PUT",
-    url: `https://object-storage.test/${assetId}/original?X-Amz-Signature=signed`,
+    url: `https://object-storage.test/${sessionId}/original?X-Amz-Signature=signed`,
     expiresAt: "2026-01-01T00:00:00Z",
     headers: { "Content-Type": "image/png" },
   };
 }
 
-function uploadAuthorization(assetId: string): CreateMediaUploadResp {
-  return { assetId, mediaType: "IMAGE", originalUpload: uploadTarget(assetId) };
+function uploadAuthorization(sessionId: string): CreateMediaUploadResp {
+  return { sessionId, mediaType: "IMAGE", originalUpload: uploadTarget(sessionId) };
 }
 
-function uploadResponse(assetId: string): MediaUploadResp {
+function uploadResponse(sessionId: string): MediaUploadResp {
+  const assetId = sessionId.startsWith("session-")
+    ? `asset-${sessionId.slice("session-".length)}`
+    : sessionId;
   return {
     assetId,
     mediaType: "IMAGE",
@@ -107,15 +110,17 @@ beforeEach(() => {
     derivedBlob: null,
   });
   computeSha256HexMock.mockResolvedValue("a".repeat(64));
-  createMediaUploadMock.mockImplementation(async (req) => uploadAuthorization(req.fileName));
+  createMediaUploadMock.mockImplementation(async (req) =>
+    uploadAuthorization(`session-${req.fileName}`),
+  );
   putPresignedObjectMock.mockResolvedValue(undefined);
-  completeMediaUploadMock.mockImplementation(async (assetId) => uploadResponse(assetId));
+  completeMediaUploadMock.mockImplementation(async (sessionId) => uploadResponse(sessionId));
   useMockHandlers(
     getCreateMediaUploadMockHandler(async ({ request }) =>
       createMediaUploadMock(await request.json()),
     ),
     getCompleteMediaUploadMockHandler(async ({ params, request }) =>
-      completeMediaUploadMock(params.assetId, await request.json()),
+      completeMediaUploadMock(params.sessionId, await request.json()),
     ),
   );
 });
@@ -167,18 +172,22 @@ describe("MediaUploader", () => {
 
     pendingUploads.get("c.png")?.();
     await waitFor(() =>
-      expect(completeMediaUploadMock).toHaveBeenCalledWith("c.png", expect.anything()),
+      expect(completeMediaUploadMock).toHaveBeenCalledWith("session-c.png", expect.anything()),
     );
     pendingUploads.get("b.png")?.();
     await waitFor(() =>
-      expect(completeMediaUploadMock).toHaveBeenCalledWith("b.png", expect.anything()),
+      expect(completeMediaUploadMock).toHaveBeenCalledWith("session-b.png", expect.anything()),
     );
     pendingUploads.get("a.png")?.();
 
     await waitFor(() => {
       const updates = result.emitted("update:modelValue");
       const latestEvent = updates?.at(-1) as [UploadedMedia[]] | undefined;
-      expect(latestEvent?.[0].map((asset) => asset.assetId)).toEqual(["a.png", "b.png", "c.png"]);
+      expect(latestEvent?.[0].map((asset) => asset.assetId)).toEqual([
+        "asset-a.png",
+        "asset-b.png",
+        "asset-c.png",
+      ]);
     });
     expect(createMediaUploadMock).toHaveBeenCalledTimes(3);
     expect(putPresignedObjectMock).toHaveBeenCalledTimes(3);
@@ -204,11 +213,11 @@ describe("MediaUploader", () => {
     await waitFor(() => expect(image.getAttribute("src")).toBe(asset.rawUrl));
   });
 
-  it("直传失败后重试会申请新 assetId 并完成上传", async () => {
+  it("直传失败后重试会申请新上传会话并完成确认拿到正式 assetId", async () => {
     createMediaUploadMock
       .mockReset()
-      .mockResolvedValueOnce(uploadAuthorization("asset-old"))
-      .mockResolvedValueOnce(uploadAuthorization("asset-new"));
+      .mockResolvedValueOnce(uploadAuthorization("session-old"))
+      .mockResolvedValueOnce(uploadAuthorization("session-new"));
     putPresignedObjectMock
       .mockReset()
       .mockRejectedValueOnce(new Error("对象存储返回 HTTP 403"))
@@ -226,6 +235,6 @@ describe("MediaUploader", () => {
     });
     expect(createMediaUploadMock).toHaveBeenCalledTimes(2);
     expect(completeMediaUploadMock).toHaveBeenCalledTimes(1);
-    expect(completeMediaUploadMock).toHaveBeenCalledWith("asset-new", expect.anything());
+    expect(completeMediaUploadMock).toHaveBeenCalledWith("session-new", expect.anything());
   });
 });

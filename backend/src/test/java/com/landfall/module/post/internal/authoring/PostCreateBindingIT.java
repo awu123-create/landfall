@@ -162,21 +162,27 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void createPost_rejectsIncompleteUploadAssetAndRollsBack() throws Exception {
+    void createPost_rejectsIncompleteUploadSessionAndRollsBack() throws Exception {
         UUID author = registerUser("bind_incomplete_");
         String token = login(accountOf(author));
-        UUID incomplete = insertIncompleteAsset(author, "IMAGE");
+        UUID incompleteSession = fixture.createIncompleteUploadSession(token, "IMAGE");
         UUID complete = insertAsset(author, "IMAGE");
+        UUID targetAssetId = jdbcTemplate.queryForObject(
+                "SELECT target_asset_id FROM media_upload_sessions WHERE id = ?", UUID.class, incompleteSession);
 
-        // 未完成直传确认（uploaded_at IS NULL）的素材必须被 30112 拒绝，且整体回滚不落任何作品
+        // 未 complete 的会话仅存在于 media_upload_sessions，拿会话 ID 发帖按 404 / 30105 拒绝并整体回滚
+        assertEquals(1, countSession(incompleteSession));
+        assertEquals(0, countAssets(targetAssetId));
         createPostExpectingFailure(
-                token, postBody("未传完", "未传完正文", List.of(incomplete.toString(), complete.toString())), 30112, 400);
+                token,
+                postBody("未传完", "未传完正文", List.of(incompleteSession.toString(), complete.toString())),
+                30105,
+                404);
 
         assertEquals(0, countPostsOf(author));
-        assertUnbound(incomplete);
         assertUnbound(complete);
-        // 素材行本身保留，等待客户端重传或孤儿清理
-        assertEquals(1, countAssets(incomplete));
+        // 会话行保留等待客户端完成上传或孤儿清理
+        assertEquals(1, countSession(incompleteSession));
     }
 
     @Test
@@ -247,13 +253,6 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
         return uploaded.assetId();
     }
 
-    /** 直传未完成确认（uploaded_at IS NULL）的意向行：发帖必须拒绝且事务回滚。 */
-    private UUID insertIncompleteAsset(UUID uploaderId, String mediaType) throws Exception {
-        UUID assetId = fixture.createIncompleteUpload(fixture.loginUser(uploaderId), mediaType);
-        createdAssetIds.add(assetId);
-        return assetId;
-    }
-
     private String postTypeOf(UUID postId) {
         return jdbcTemplate.queryForObject("SELECT post_type FROM posts WHERE id = ?", String.class, postId);
     }
@@ -278,6 +277,12 @@ class PostCreateBindingIT extends AbstractIntegrationTest {
     private int countAssets(UUID assetId) {
         Integer rows =
                 jdbcTemplate.queryForObject("SELECT COUNT(*) FROM media_assets WHERE id = ?", Integer.class, assetId);
+        return rows == null ? 0 : rows;
+    }
+
+    private int countSession(UUID sessionId) {
+        Integer rows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_upload_sessions WHERE id = ?", Integer.class, sessionId);
         return rows == null ? 0 : rows;
     }
 

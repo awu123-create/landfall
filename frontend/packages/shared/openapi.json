@@ -1604,11 +1604,6 @@
       "CreateMediaUploadResp": {
         "description": "媒体直传预签名授权响应",
         "properties": {
-          "assetId": {
-            "description": "媒体素材 ID",
-            "format": "uuid",
-            "type": "string"
-          },
           "derivedUpload": {
             "$ref": "#/components/schemas/PresignedUploadTargetResp",
             "description": "派生缩略图或视频封面直传请求参数；未申请时为 null"
@@ -1620,12 +1615,17 @@
           "originalUpload": {
             "$ref": "#/components/schemas/PresignedUploadTargetResp",
             "description": "原始文件直传请求参数"
+          },
+          "sessionId": {
+            "description": "媒体上传会话 ID",
+            "format": "uuid",
+            "type": "string"
           }
         },
         "required": [
-          "assetId",
           "mediaType",
-          "originalUpload"
+          "originalUpload",
+          "sessionId"
         ],
         "type": "object"
       },
@@ -5216,13 +5216,13 @@
         ]
       }
     },
-    "/api/v1/media/uploads/{assetId}/complete": {
+    "/api/v1/media/uploads/{sessionId}/complete": {
       "post": {
         "operationId": "completeMediaUpload",
         "parameters": [
           {
             "in": "path",
-            "name": "assetId",
+            "name": "sessionId",
             "required": true,
             "schema": {
               "format": "uuid",

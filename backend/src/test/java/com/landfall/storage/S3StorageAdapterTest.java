@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
  */
 class S3StorageAdapterTest {
 
+    private static final String DIGEST = "a".repeat(64);
+
     private final S3StorageAdapter adapter = new S3StorageAdapter(properties());
 
     @Test
@@ -92,6 +94,49 @@ class S3StorageAdapterTest {
     }
 
     @Test
+    void presignInternal_forLoopbackPublicEndpoints_usesInternalEndpoint() {
+        for (String publicEndpoint : java.util.List.of(
+                "http://localhost:9000", "http://127.0.0.1:9000", "http://[::1]:9000", "http://app.localhost:9000")) {
+            S3StorageAdapter dual = new S3StorageAdapter(properties(URI.create(publicEndpoint)));
+            String key = "media/" + UUID.randomUUID() + "/original.mp4";
+
+            PresignedRequest get = dual.presignGetInternal(key);
+            PresignedRequest put = dual.presignPutInternal(key, "video/mp4", DIGEST);
+
+            assertTrue(get.url().startsWith("http://minio:9000/"), publicEndpoint + " -> " + get.url());
+            assertTrue(put.url().startsWith("http://minio:9000/"), publicEndpoint + " -> " + put.url());
+            dual.close();
+        }
+    }
+
+    @Test
+    void presignInternal_forLanOrCloudPublicEndpoint_reusesPublicPresigner() {
+        for (String publicEndpoint : java.util.List.of("http://192.168.1.10:9000", "https://s3.example.com")) {
+            S3StorageAdapter dual = new S3StorageAdapter(properties(URI.create(publicEndpoint)));
+            String key = "media/" + UUID.randomUUID() + "/original.mp4";
+
+            PresignedRequest get = dual.presignGetInternal(key);
+            PresignedRequest put = dual.presignPutInternal(key, "video/mp4", DIGEST);
+
+            assertTrue(get.url().startsWith(publicEndpoint + "/"), publicEndpoint + " -> " + get.url());
+            assertTrue(put.url().startsWith(publicEndpoint + "/"), publicEndpoint + " -> " + put.url());
+            dual.close();
+        }
+    }
+
+    @Test
+    void isLoopbackHost_isPureLexicalCheck() {
+        assertTrue(S3StorageAdapter.isLoopbackHost(null));
+        assertTrue(S3StorageAdapter.isLoopbackHost("LOCALHOST"));
+        assertTrue(S3StorageAdapter.isLoopbackHost("foo.localhost"));
+        assertTrue(S3StorageAdapter.isLoopbackHost("[::1]"));
+        assertTrue(S3StorageAdapter.isLoopbackHost("0:0:0:0:0:0:0:1"));
+        assertTrue(S3StorageAdapter.isLoopbackHost("127.0.0.1"));
+        assertFalse(S3StorageAdapter.isLoopbackHost("192.168.1.10"));
+        assertFalse(S3StorageAdapter.isLoopbackHost("s3.example.com"));
+    }
+
+    @Test
     void delete_blankKey_isIdempotentNoop() {
         // 空串删除按契约静默幂等，不得抛异常也不得发起网络调用
         adapter.delete(null);
@@ -109,9 +154,13 @@ class S3StorageAdapterTest {
     }
 
     private static StorageProperties properties() {
+        return properties(URI.create("http://localhost:9000"));
+    }
+
+    private static StorageProperties properties(URI publicEndpoint) {
         return new StorageProperties(
-                URI.create("http://localhost:9000"),
-                URI.create("http://localhost:9000"),
+                URI.create("http://minio:9000"),
+                publicEndpoint,
                 "us-east-1",
                 "landfall-test",
                 "landfall",
