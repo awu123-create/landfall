@@ -32,11 +32,9 @@ public class MediaAssetBinder {
             """;
 
     private final JdbcTemplate jdbcTemplate;
-    private final MediaProperties mediaProperties;
 
-    public MediaAssetBinder(JdbcTemplate jdbcTemplate, MediaProperties mediaProperties) {
+    public MediaAssetBinder(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
-        this.mediaProperties = mediaProperties;
     }
 
     /**
@@ -51,9 +49,9 @@ public class MediaAssetBinder {
             return MediaSelection.none();
         }
         // 拼接 IN 查询前先拒绝超量列表，防止把无上限的客户端列表直接打进 SQL。
-        if (ordered.size() > Math.max(1, mediaProperties.maxImagesPerPost())) {
+        if (ordered.size() > MediaLimits.MAX_IMAGES_PER_POST) {
             throw new BusinessException(
-                    ErrorCode.MEDIA_COUNT_INVALID, "单个作品最多 " + mediaProperties.maxImagesPerPost() + " 张图片");
+                    ErrorCode.MEDIA_COUNT_INVALID, "单个作品最多 " + MediaLimits.MAX_IMAGES_PER_POST + " 张图片");
         }
 
         Map<UUID, AssetRow> rows = loadRows(ordered);

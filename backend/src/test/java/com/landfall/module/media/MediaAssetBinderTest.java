@@ -16,8 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class MediaAssetBinderTest {
 
     private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-    private final MediaAssetBinder binder =
-            new MediaAssetBinder(jdbcTemplate, new MediaProperties(640, 9, 60, 24, 200));
+    private final MediaAssetBinder binder = new MediaAssetBinder(jdbcTemplate);
 
     @Test
     void inspect_rejectsNullAssetIdElement() {

@@ -3,7 +3,7 @@ import { AUTH_ERROR_CODES, isApiError, type LoginReq } from "@landfall/shared";
 const MAX_ACCOUNT_LENGTH = 128;
 const MAX_PASSWORD_LENGTH = 64;
 
-/** 账号或密码错误（与 `AuthService` 的登录失败业务码一致）。 */
+/** 账号或密码错误（与 `AuthenticationService` 的登录失败业务码一致）。 */
 const INVALID_CREDENTIALS_CODE = 20103;
 
 const ADMIN_LOGIN_ERROR_MESSAGES: Record<number, string> = {

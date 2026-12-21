@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.landfall.module.media.MediaProperties;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -14,7 +13,6 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -108,61 +106,6 @@ class PaginationContractTest {
     }
 
     @Test
-    void mediaProperties_bindsSpringDefaultsWhenUnset() {
-        mediaRunner().run(context -> {
-            MediaProperties props = context.getBean(MediaProperties.class);
-            assertEquals(640, props.thumbnailMaxEdge());
-            assertEquals(9, props.maxImagesPerPost());
-            assertEquals(60, props.maxVideoDurationSeconds());
-            assertEquals(24, props.orphanRetentionHours());
-            assertEquals(200, props.cleanupBatchSize());
-        });
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "thumbnail-max-edge",
-                "max-images-per-post",
-                "max-video-duration-seconds",
-                "orphan-retention-hours",
-                "cleanup-batch-size"
-            })
-    void mediaProperties_failsFastWhenAnyComponentNonPositive(String property) {
-        mediaRunner()
-                .withPropertyValues("landfall.media." + property + "=0")
-                .run(context -> assertNotNull(context.getStartupFailure()));
-        mediaRunner()
-                .withPropertyValues("landfall.media." + property + "=-1")
-                .run(context -> assertNotNull(context.getStartupFailure()));
-    }
-
-    @Test
-    void mediaProperties_bindsValidExplicitOverrides() {
-        mediaRunner()
-                .withPropertyValues(
-                        "landfall.media.thumbnail-max-edge=512",
-                        "landfall.media.max-images-per-post=12",
-                        "landfall.media.max-video-duration-seconds=90",
-                        "landfall.media.orphan-retention-hours=48",
-                        "landfall.media.cleanup-batch-size=500")
-                .run(context -> {
-                    MediaProperties props = context.getBean(MediaProperties.class);
-                    assertEquals(512, props.thumbnailMaxEdge());
-                    assertEquals(12, props.maxImagesPerPost());
-                    assertEquals(90, props.maxVideoDurationSeconds());
-                    assertEquals(48, props.orphanRetentionHours());
-                    assertEquals(500, props.cleanupBatchSize());
-                });
-    }
-
-    private static ApplicationContextRunner mediaRunner() {
-        return new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(ValidationAutoConfiguration.class))
-                .withUserConfiguration(MediaTestConfig.class);
-    }
-
-    @Test
     void pageResult_computesHasMoreAllowsConfigurableSizeAndCopiesItems() {
         List<String> mutable = new ArrayList<>(List.of("a", "b"));
         PageResult<String> withMore = PageResult.of(mutable, new PageQuery(1, 250), 300);
@@ -187,8 +130,4 @@ class PaginationContractTest {
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(PaginationProperties.class)
     static class PaginationTestConfig {}
-
-    @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties(MediaProperties.class)
-    static class MediaTestConfig {}
 }

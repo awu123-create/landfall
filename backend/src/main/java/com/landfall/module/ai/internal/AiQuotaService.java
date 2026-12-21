@@ -2,7 +2,6 @@ package com.landfall.module.ai.internal;
 
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
-import com.landfall.module.ai.AiProperties;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;

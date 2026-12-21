@@ -18,10 +18,16 @@ import com.landfall.architecture.fixture.module.alpha.AlphaConsumer;
 import com.landfall.architecture.fixture.module.alpha.AlphaViolator;
 import com.landfall.architecture.fixture.module.beta.BetaPublicApi;
 import com.landfall.architecture.fixture.module.beta.internal.BetaSecret;
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.Dependency;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -72,13 +78,47 @@ class ModuleArchitectureTest {
     private static final Path TEST_SOURCE_ROOT = Path.of("src", "test", "java");
 
     private static final Pattern FORBIDDEN_IT_CONTEXT_OVERRIDE = Pattern.compile(
-            "@(?:TestPropertySource|DynamicPropertySource|SpringBootTest|MockBean|MockitoBean|SpyBean|MockitoSpyBean|DirtiesContext|TestConfiguration|Import|ActiveProfiles|ContextConfiguration)\\b");
+            "@(?:[A-Za-z0-9_$.]+\\.)?(?:TestPropertySource|DynamicPropertySource|SpringBootTest|MockBean|MockitoBean|SpyBean|MockitoSpyBean|DirtiesContext|TestConfiguration|Import|ActiveProfiles|ContextConfiguration)\\b");
 
     private static final Pattern RAW_SQL_INSERT = Pattern.compile("(?i)INSERT\\s+INTO");
 
     private static final JavaClasses PRODUCTION_CLASSES = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages(PRODUCTION_ROOT);
+
+    private static final DescribedPredicate<JavaClass> MODULE_INTERNAL_PACKAGE_ROOT =
+            new DescribedPredicate<>("reside directly in a com.landfall.module.<m>.internal package root") {
+                @Override
+                public boolean test(JavaClass javaClass) {
+                    String packageName = javaClass.getPackageName();
+                    return packageName.startsWith("com.landfall.module.") && packageName.endsWith(".internal");
+                }
+            };
+
+    private static final DescribedPredicate<JavaClass> MODULE_INTERNAL_SUBPACKAGE =
+            new DescribedPredicate<>("reside in a com.landfall.module.<m>.internal.<subpackage>") {
+                @Override
+                public boolean test(JavaClass javaClass) {
+                    return javaClass.getPackageName().contains(".internal.");
+                }
+            };
+
+    private static final ArchCondition<JavaClass> NOT_DEPEND_ON_OWN_MODULE_INTERNAL_SUBPACKAGE =
+            new ArchCondition<>("not depend on internal subpackages of its own module") {
+                @Override
+                public void check(JavaClass source, ConditionEvents events) {
+                    String ownInternalSubpackagePrefix = source.getPackageName() + ".";
+                    for (Dependency dependency : source.getDirectDependenciesFromSelf()) {
+                        JavaClass target = dependency.getTargetClass();
+                        if (MODULE_INTERNAL_SUBPACKAGE.test(target)
+                                && target.getPackageName().startsWith(ownInternalSubpackagePrefix)) {
+                            events.add(SimpleConditionEvent.violated(
+                                    dependency,
+                                    source.getName() + " depends on internal subpackage class " + target.getName()));
+                        }
+                    }
+                }
+            };
 
     @Test
     void productionClasses_areScannedNonEmpty() {
@@ -89,6 +129,14 @@ class ModuleArchitectureTest {
     @Test
     void productionModules_doNotAccessOtherModulesInternalPackages() {
         noExternalAccessToModuleInternal(PRODUCTION_ROOT).check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void moduleInternalPackageRoots_doNotDependOnOwnModuleInternalSubpackages() {
+        ArchRuleDefinition.classes()
+                .that(MODULE_INTERNAL_PACKAGE_ROOT)
+                .should(NOT_DEPEND_ON_OWN_MODULE_INTERNAL_SUBPACKAGE)
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -103,6 +151,40 @@ class ModuleArchitectureTest {
                 .definedByPackages(PRODUCTION_ROOT + ".common.(*)..")
                 .should()
                 .beFreeOfCycles()
+                .check(PRODUCTION_CLASSES);
+        // internal 子包切片不放 allowEmptyShould：包名漂移或切片被清空时必须报错，而不是静默放行。
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.auth.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .check(PRODUCTION_CLASSES);
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.media.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .check(PRODUCTION_CLASSES);
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.interaction.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .check(PRODUCTION_CLASSES);
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.post.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void persistenceTypes_areNotPublic() {
+        ArchRuleDefinition.classes()
+                .that()
+                .resideInAPackage(PRODUCTION_ROOT + "..")
+                .and(simpleNameEndingWith("Entity")
+                        .or(simpleNameEndingWith("Mapper"))
+                        .or(annotatedWith("com.baomidou.mybatisplus.annotation.TableName")))
+                .should()
+                .notBePublic()
                 .check(PRODUCTION_CLASSES);
     }
 
@@ -322,10 +404,16 @@ class ModuleArchitectureTest {
                 "@SpringBootTest(properties = \"a=1\") class CustomBootIT { @DynamicPropertySource static void p() {} @MockitoSpyBean Object spy; }",
                 StandardCharsets.UTF_8);
 
+        Path fullyQualifiedOffender = tempRoot.resolve("FullyQualifiedIT.java");
+        Files.writeString(
+                fullyQualifiedOffender,
+                "@org.springframework.test.context.TestPropertySource class FullyQualifiedIT {}",
+                StandardCharsets.UTF_8);
+
         List<String> offenders = findIntegrationAnnotationOffenders(tempRoot);
 
         assertEquals(
-                List.of("CustomBootIT.java", "OffendingIT.java"),
+                List.of("CustomBootIT.java", "FullyQualifiedIT.java", "OffendingIT.java"),
                 offenders.stream().sorted().toList());
     }
 
