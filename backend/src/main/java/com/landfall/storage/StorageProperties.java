@@ -29,13 +29,6 @@ public record StorageProperties(
         @NotNull Duration uploadUrlTtl,
         @NotNull Duration readUrlTtl) {
 
-    public StorageProperties {
-        endpoint = endpoint == null ? URI.create("http://localhost:9000") : endpoint;
-        publicEndpoint = publicEndpoint == null ? endpoint : publicEndpoint;
-        region = (region == null || region.isBlank()) ? "us-east-1" : region.strip();
-        bucket = (bucket == null || bucket.isBlank()) ? "landfall-media" : bucket.strip();
-    }
-
     @AssertTrue(message = "landfall.storage.upload-url-ttl and read-url-ttl must be positive") public boolean isTtlPositive() {
         return uploadUrlTtl != null
                 && !uploadUrlTtl.isNegative()
