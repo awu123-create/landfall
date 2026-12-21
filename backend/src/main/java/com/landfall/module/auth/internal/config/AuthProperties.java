@@ -9,7 +9,7 @@ import org.springframework.validation.annotation.Validated;
 
 @Validated
 @ConfigurationProperties(prefix = "landfall.auth")
-public record AuthProperties(
+record AuthProperties(
         @DefaultValue("30m") Duration permissionCacheTtl, @Valid @DefaultValue BootstrapAdmin bootstrapAdmin) {
 
     @AssertTrue(message = "landfall.auth.permission-cache-ttl must be positive") public boolean isPermissionCacheTtlPositive() {

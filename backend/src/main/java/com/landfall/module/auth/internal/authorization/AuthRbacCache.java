@@ -3,43 +3,49 @@ package com.landfall.module.auth.internal.authorization;
 import cn.dev33.satoken.stp.StpInterface;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.landfall.module.auth.AuthContext;
 import com.landfall.module.auth.AuthenticatedUser;
-import com.landfall.module.auth.internal.config.AuthConfig;
-import com.landfall.module.auth.internal.config.AuthProperties;
-import com.landfall.module.auth.internal.identity.SysUserEntity;
-import com.landfall.module.auth.internal.identity.SysUserMapper;
+import com.landfall.module.auth.internal.account.AccountUser;
+import com.landfall.module.auth.internal.account.AuthAccountStore;
+import com.landfall.module.auth.internal.account.AuthRbacStore;
+import com.landfall.module.auth.internal.account.RbacCache;
+import com.landfall.module.auth.internal.account.RbacSnapshot;
+import com.landfall.module.auth.internal.account.UserRolePermissionRow;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Component;
 
-@Component
-public class AuthRbacCache implements StpInterface {
+public class AuthRbacCache implements StpInterface, RbacCache {
 
     public static final String KEY_PREFIX = "landfall:auth:rbac:";
 
-    private final SysUserMapper sysUserMapper;
-    private final SysUserRoleMapper sysUserRoleMapper;
+    private final AuthAccountStore authAccountStore;
+    private final AuthRbacStore authRbacStore;
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
-    private final AuthProperties authProperties;
+    private final AuthContext authContext;
+    private final Duration permissionCacheTtl;
 
-    AuthRbacCache(
-            SysUserMapper sysUserMapper,
-            SysUserRoleMapper sysUserRoleMapper,
+    public AuthRbacCache(
+            AuthAccountStore authAccountStore,
+            AuthRbacStore authRbacStore,
             StringRedisTemplate stringRedisTemplate,
             ObjectMapper objectMapper,
-            AuthProperties authProperties) {
-        this.sysUserMapper = sysUserMapper;
-        this.sysUserRoleMapper = sysUserRoleMapper;
+            AuthContext authContext,
+            Duration permissionCacheTtl) {
+        this.authAccountStore = authAccountStore;
+        this.authRbacStore = authRbacStore;
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
-        this.authProperties = authProperties;
+        this.authContext = authContext;
+        this.permissionCacheTtl = permissionCacheTtl;
     }
 
+    @Override
     public RbacSnapshot loadForUser(UUID userId, long expectedRbacVersion) {
         String key = KEY_PREFIX + userId;
         String cached = stringRedisTemplate.opsForValue().get(key);
@@ -51,28 +57,30 @@ public class AuthRbacCache implements StpInterface {
             }
         }
 
-        List<SysUserRoleMapper.RolePermissionRow> rows = sysUserRoleMapper.selectRolePermissionsByUserId(userId);
+        List<UserRolePermissionRow> rows = authRbacStore.findRolePermissionsByUserId(userId);
         List<String> roles = rows.stream()
-                .map(SysUserRoleMapper.RolePermissionRow::roleCode)
+                .map(UserRolePermissionRow::roleCode)
                 .distinct()
                 .sorted()
                 .toList();
         List<String> permissions = rows.stream()
-                .map(SysUserRoleMapper.RolePermissionRow::permissionCode)
+                .map(UserRolePermissionRow::permissionCode)
                 .filter(Objects::nonNull)
                 .distinct()
                 .sorted()
                 .toList();
         RbacSnapshot loaded = new RbacSnapshot(expectedRbacVersion, roles, permissions);
-        stringRedisTemplate.opsForValue().set(key, serialize(loaded), authProperties.permissionCacheTtl());
+        stringRedisTemplate.opsForValue().set(key, serialize(loaded), permissionCacheTtl);
         return loaded;
     }
 
+    @Override
     public void evict(UUID userId) {
         stringRedisTemplate.delete(KEY_PREFIX + userId);
     }
 
-    void evictAll(Collection<UUID> userIds) {
+    @Override
+    public void evictAll(Collection<UUID> userIds) {
         if (userIds.isEmpty()) {
             return;
         }
@@ -84,29 +92,29 @@ public class AuthRbacCache implements StpInterface {
     @Override
     public List<String> getPermissionList(Object loginId, String loginType) {
         UUID userId = UUID.fromString(loginId.toString());
-        Optional<AuthenticatedUser> requestUser = AuthConfig.currentUser();
+        Optional<AuthenticatedUser> requestUser = authContext.currentUser();
         if (requestUser.isPresent() && userId.equals(requestUser.get().userId())) {
             return List.copyOf(requestUser.get().permissionCodes());
         }
-        SysUserEntity user = sysUserMapper.selectActiveById(userId);
-        if (user == null) {
+        Optional<AccountUser> user = authAccountStore.findActiveById(userId);
+        if (user.isEmpty()) {
             return List.of();
         }
-        return loadForUser(userId, user.getRbacVersion()).permissions();
+        return loadForUser(userId, user.get().rbacVersion()).permissions();
     }
 
     @Override
     public List<String> getRoleList(Object loginId, String loginType) {
         UUID userId = UUID.fromString(loginId.toString());
-        Optional<AuthenticatedUser> requestUser = AuthConfig.currentUser();
+        Optional<AuthenticatedUser> requestUser = authContext.currentUser();
         if (requestUser.isPresent() && userId.equals(requestUser.get().userId())) {
             return List.copyOf(requestUser.get().roleCodes());
         }
-        SysUserEntity user = sysUserMapper.selectActiveById(userId);
-        if (user == null) {
+        Optional<AccountUser> user = authAccountStore.findActiveById(userId);
+        if (user.isEmpty()) {
             return List.of();
         }
-        return loadForUser(userId, user.getRbacVersion()).roles();
+        return loadForUser(userId, user.get().rbacVersion()).roles();
     }
 
     private String serialize(RbacSnapshot snapshot) {
@@ -124,6 +132,4 @@ public class AuthRbacCache implements StpInterface {
             throw new IllegalStateException("Failed to deserialize RBAC snapshot", ex);
         }
     }
-
-    public record RbacSnapshot(long rbacVersion, List<String> roles, List<String> permissions) {}
 }

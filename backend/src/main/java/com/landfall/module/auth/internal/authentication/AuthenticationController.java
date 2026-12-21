@@ -2,7 +2,6 @@ package com.landfall.module.auth.internal.authentication;
 
 import com.landfall.common.api.ApiResponse;
 import com.landfall.common.openapi.OpenApiConfig;
-import com.landfall.module.auth.internal.config.AuthConfig;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -33,7 +32,7 @@ class AuthenticationController {
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
     @PostMapping("/logout")
     ApiResponse<Void> logout() {
-        authenticationService.logout(AuthConfig.requireCurrentToken());
+        authenticationService.logout(AuthSessionContext.requireCurrentToken());
         return ApiResponse.ok();
     }
 }

@@ -6,6 +6,7 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.openapi.OpenApiConfig;
 import com.landfall.module.auth.AuthContext;
 import com.landfall.module.auth.AuthenticatedUser;
+import com.landfall.module.auth.internal.account.AuthUserResp;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;

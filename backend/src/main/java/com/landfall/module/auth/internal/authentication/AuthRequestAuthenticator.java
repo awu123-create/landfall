@@ -1,16 +1,16 @@
 package com.landfall.module.auth.internal.authentication;
 
 import cn.dev33.satoken.config.SaTokenConfig;
-import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.exception.SaTokenException;
 import cn.dev33.satoken.stp.StpUtil;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.module.auth.AuthenticatedUser;
-import com.landfall.module.auth.internal.authorization.AuthRbacCache;
-import com.landfall.module.auth.internal.identity.SysUserEntity;
-import com.landfall.module.auth.internal.identity.SysUserMapper;
-import com.landfall.module.auth.internal.identity.UserStatus;
+import com.landfall.module.auth.internal.account.AccountUser;
+import com.landfall.module.auth.internal.account.AuthAccountStore;
+import com.landfall.module.auth.internal.account.RbacCache;
+import com.landfall.module.auth.internal.account.RbacSnapshot;
+import com.landfall.module.auth.internal.account.UserStatus;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -19,13 +19,13 @@ import org.springframework.stereotype.Component;
 @Component
 public class AuthRequestAuthenticator {
 
-    private final SysUserMapper sysUserMapper;
-    private final AuthRbacCache authRbacCache;
+    private final AuthAccountStore authAccountStore;
+    private final RbacCache rbacCache;
     private final SaTokenConfig saTokenConfig;
 
-    AuthRequestAuthenticator(SysUserMapper sysUserMapper, AuthRbacCache authRbacCache, SaTokenConfig saTokenConfig) {
-        this.sysUserMapper = sysUserMapper;
-        this.authRbacCache = authRbacCache;
+    AuthRequestAuthenticator(AuthAccountStore authAccountStore, RbacCache rbacCache, SaTokenConfig saTokenConfig) {
+        this.authAccountStore = authAccountStore;
+        this.rbacCache = rbacCache;
         this.saTokenConfig = saTokenConfig;
     }
 
@@ -42,15 +42,13 @@ public class AuthRequestAuthenticator {
     }
 
     private TokenResolution resolve(boolean renewSession) {
-        String token;
-        try {
-            token = StpUtil.getTokenValue();
-        } catch (NotLoginException ex) {
-            return TokenResolution.failed(ErrorCode.SESSION_EXPIRED);
-        }
+        String token = StpUtil.getTokenValue();
         if (token == null || token.isEmpty()) {
             boolean tokenSupplied = StpUtil.getTokenValueNotCut() != null;
             return TokenResolution.failed(tokenSupplied ? ErrorCode.SESSION_EXPIRED : ErrorCode.UNAUTHORIZED);
+        }
+        if (!OpaqueTokenCodec.isWellFormed(token)) {
+            return TokenResolution.failed(ErrorCode.SESSION_EXPIRED);
         }
         Object loginId = StpUtil.getLoginIdByToken(token);
         if (loginId == null) {
@@ -58,13 +56,13 @@ public class AuthRequestAuthenticator {
         }
 
         UUID userId = UUID.fromString(loginId.toString());
-        SysUserEntity user = sysUserMapper.selectActiveById(userId);
+        AccountUser user = authAccountStore.findActiveById(userId).orElse(null);
         if (user == null) {
             StpUtil.logout(userId.toString());
-            authRbacCache.evict(userId);
+            rbacCache.evict(userId);
             return TokenResolution.failed(ErrorCode.SESSION_EXPIRED);
         }
-        if (user.getStatus() == UserStatus.BANNED) {
+        if (user.status() == UserStatus.BANNED) {
             return TokenResolution.failed(ErrorCode.ACCOUNT_BANNED);
         }
 
@@ -76,9 +74,9 @@ public class AuthRequestAuthenticator {
             }
         }
 
-        AuthRbacCache.RbacSnapshot rbac = authRbacCache.loadForUser(userId, user.getRbacVersion());
+        RbacSnapshot rbac = rbacCache.loadForUser(userId, user.rbacVersion());
         AuthenticatedUser principal = new AuthenticatedUser(
-                userId, user.getUsername(), Set.copyOf(rbac.roles()), Set.copyOf(rbac.permissions()));
+                userId, user.username(), Set.copyOf(rbac.roles()), Set.copyOf(rbac.permissions()));
         return TokenResolution.active(new AuthenticatedSession(principal, token));
     }
 

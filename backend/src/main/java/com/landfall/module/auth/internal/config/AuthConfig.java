@@ -5,35 +5,35 @@ import cn.dev33.satoken.router.SaHttpMethod;
 import cn.dev33.satoken.router.SaRouter;
 import cn.dev33.satoken.strategy.SaAnnotationStrategy;
 import cn.dev33.satoken.strategy.SaStrategy;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.module.auth.AuthContext;
-import com.landfall.module.auth.AuthenticatedUser;
 import com.landfall.module.auth.UserDirectory;
 import com.landfall.module.auth.UserRegistrationMetrics;
 import com.landfall.module.auth.UserSummary;
 import com.landfall.module.auth.UserWriteGuard;
+import com.landfall.module.auth.internal.account.AccountUser;
+import com.landfall.module.auth.internal.account.AuthAccountStore;
+import com.landfall.module.auth.internal.account.AuthRbacStore;
+import com.landfall.module.auth.internal.account.RbacConstants;
+import com.landfall.module.auth.internal.account.UserStatus;
 import com.landfall.module.auth.internal.authentication.AuthRequestAuthenticator;
+import com.landfall.module.auth.internal.authentication.AuthSessionContext;
 import com.landfall.module.auth.internal.authentication.OpaqueTokenCodec;
-import com.landfall.module.auth.internal.authorization.RbacConstants;
-import com.landfall.module.auth.internal.identity.SysUserEntity;
-import com.landfall.module.auth.internal.identity.SysUserMapper;
-import com.landfall.module.auth.internal.identity.UserStatus;
+import com.landfall.module.auth.internal.authorization.AuthRbacCache;
 import jakarta.annotation.PostConstruct;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.web.context.request.RequestAttributes;
-import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -43,7 +43,6 @@ public class AuthConfig {
 
     private static final List<String> ADMIN_PATH_PATTERNS = List.of("/api/v1/admin", "/api/v1/admin/**");
     private static final SaHttpMethod[] POST_METHODS = {SaHttpMethod.POST};
-    private static final String SESSION_ATTR = AuthConfig.class.getName() + ".SESSION";
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -52,32 +51,28 @@ public class AuthConfig {
 
     @Bean
     AuthContext authContext() {
-        return new AuthContext(AuthConfig::currentUser);
+        return new AuthContext(AuthSessionContext::currentUser);
     }
 
     @Bean
-    UserDirectory userDirectory(SysUserMapper sysUserMapper) {
-        return new UserDirectory(ids -> sysUserMapper.selectActiveByIds(ids).stream()
+    UserDirectory userDirectory(AuthAccountStore authAccountStore) {
+        return new UserDirectory(ids -> authAccountStore.findActiveByIds(ids).stream()
                 .collect(Collectors.toUnmodifiableMap(
-                        SysUserEntity::getId,
-                        user -> new UserSummary(
-                                user.getId(), user.getNickname(), user.getAvatarUrl(), user.getBio()))));
+                        AccountUser::id,
+                        user -> new UserSummary(user.id(), user.nickname(), user.avatarUrl(), user.bio()))));
     }
 
     @Bean
-    UserWriteGuard userWriteGuard(SysUserMapper sysUserMapper) {
+    UserWriteGuard userWriteGuard(AuthAccountStore authAccountStore) {
         return new UserWriteGuard(
-                actorId -> assertActiveActorStatus(sysUserMapper.selectActiveStatusForShare(actorId)),
+                actorId -> assertActiveActorStatus(authAccountStore.findActiveStatusForShare(actorId)),
                 (actorId, targetUserId) -> {
                     if (actorId.equals(targetUserId)) {
-                        assertActiveActorStatus(sysUserMapper.selectActiveStatusForShare(actorId));
+                        assertActiveActorStatus(authAccountStore.findActiveStatusForShare(actorId));
                         return;
                     }
                     Map<UUID, UserStatus> locked =
-                            sysUserMapper.selectActiveStatusesForShare(Set.of(actorId, targetUserId)).stream()
-                                    .collect(Collectors.toUnmodifiableMap(
-                                            SysUserMapper.LockedUserStatusRow::id,
-                                            SysUserMapper.LockedUserStatusRow::status));
+                            authAccountStore.findActiveStatusesForShare(Set.of(actorId, targetUserId));
                     assertActiveActorStatus(locked.get(actorId));
                     if (!locked.containsKey(targetUserId)) {
                         throw new BusinessException(ErrorCode.USER_NOT_FOUND);
@@ -95,48 +90,31 @@ public class AuthConfig {
     }
 
     @Bean
-    UserRegistrationMetrics userRegistrationMetrics(SysUserMapper sysUserMapper) {
+    UserRegistrationMetrics userRegistrationMetrics(AuthAccountStore authAccountStore) {
         return new UserRegistrationMetrics(
-                sysUserMapper::countActiveUsers, (fromInclusive, toExclusive, zone) -> sysUserMapper
-                        .selectDailyRegistrations(
-                                fromInclusive.atOffset(ZoneOffset.UTC),
-                                toExclusive.atOffset(ZoneOffset.UTC),
-                                zone.getId())
-                        .stream()
-                        .collect(Collectors.toUnmodifiableMap(
-                                SysUserMapper.DailyRegistrationRow::statDate,
-                                SysUserMapper.DailyRegistrationRow::count)));
+                authAccountStore::countActiveUsers, authAccountStore::countDailyRegistrations);
+    }
+
+    @Bean
+    AuthRbacCache authRbacCache(
+            AuthAccountStore authAccountStore,
+            AuthRbacStore authRbacStore,
+            StringRedisTemplate stringRedisTemplate,
+            ObjectMapper objectMapper,
+            AuthContext authContext,
+            AuthProperties authProperties) {
+        return new AuthRbacCache(
+                authAccountStore,
+                authRbacStore,
+                stringRedisTemplate,
+                objectMapper,
+                authContext,
+                authProperties.permissionCacheTtl());
     }
 
     @PostConstruct
     void configureOpaqueTokenGenerator() {
         SaStrategy.instance.createToken = (loginId, loginType) -> OpaqueTokenCodec.generate();
-    }
-
-    public static Optional<AuthenticatedUser> currentUser() {
-        return currentSession().map(AuthRequestAuthenticator.AuthenticatedSession::user);
-    }
-
-    public static String requireCurrentToken() {
-        return currentSession()
-                .map(AuthRequestAuthenticator.AuthenticatedSession::token)
-                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
-    }
-
-    private static Optional<AuthRequestAuthenticator.AuthenticatedSession> currentSession() {
-        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
-        if (attributes == null) {
-            return Optional.empty();
-        }
-        Object value = attributes.getAttribute(SESSION_ATTR, RequestAttributes.SCOPE_REQUEST);
-        return value instanceof AuthRequestAuthenticator.AuthenticatedSession session
-                ? Optional.of(session)
-                : Optional.empty();
-    }
-
-    private static void setCurrentSession(AuthRequestAuthenticator.AuthenticatedSession session) {
-        RequestContextHolder.currentRequestAttributes()
-                .setAttribute(SESSION_ATTR, session, RequestAttributes.SCOPE_REQUEST);
     }
 
     @Configuration
@@ -163,7 +141,7 @@ public class AuthConfig {
                     .stop();
             SaRouter.match(SaHttpMethod.GET)
                     .match("/api/v1/public/**")
-                    .check(router -> authenticator.resolveOptional().ifPresent(AuthConfig::setCurrentSession))
+                    .check(router -> authenticator.resolveOptional().ifPresent(AuthSessionContext::setCurrentSession))
                     .stop();
             // 跨机 media-worker 携 X-Worker-Token 调用的内部接口绕过用户会话校验；
             // 注意 SaRouter 精确到 /api/v1/internal 前缀，/api/v1/internal-other 等相似路径仍落入下方登录校验。
@@ -172,7 +150,7 @@ public class AuthConfig {
                 boolean isLogout =
                         SaRouter.isMatchCurrMethod(POST_METHODS) && SaRouter.isMatchCurrURI("/api/v1/auth/logout");
                 AuthRequestAuthenticator.AuthenticatedSession session = authenticator.requireActive(!isLogout);
-                setCurrentSession(session);
+                AuthSessionContext.setCurrentSession(session);
                 if (SaRouter.isMatchCurrURI(ADMIN_PATH_PATTERNS)
                         && !session.user().hasPermission(RbacConstants.PERMISSION_ADMIN_ACCESS)) {
                     throw new BusinessException(ErrorCode.ADMIN_ACCESS_DENIED);

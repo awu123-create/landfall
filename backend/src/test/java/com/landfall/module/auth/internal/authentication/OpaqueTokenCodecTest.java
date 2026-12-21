@@ -11,8 +11,6 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.module.auth.AuthContext;
 import com.landfall.module.auth.AuthenticatedUser;
-import com.landfall.module.auth.internal.config.AuthProperties;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.Set;
@@ -36,6 +34,21 @@ class OpaqueTokenCodecTest {
     }
 
     @Test
+    void isWellFormed_acceptsGeneratedTokensAndRejectsBlankOrMalformedInput() {
+        String valid = OpaqueTokenCodec.generate();
+
+        assertTrue(OpaqueTokenCodec.isWellFormed(valid));
+        assertFalse(OpaqueTokenCodec.isWellFormed(null));
+        assertFalse(OpaqueTokenCodec.isWellFormed(""));
+        assertFalse(OpaqueTokenCodec.isWellFormed("   "));
+        assertFalse(OpaqueTokenCodec.isWellFormed(valid.substring(1)));
+        assertFalse(OpaqueTokenCodec.isWellFormed(valid + "A"));
+        assertFalse(OpaqueTokenCodec.isWellFormed("A".repeat(42) + "+"));
+        assertFalse(OpaqueTokenCodec.isWellFormed("A".repeat(42) + "="));
+        assertFalse(OpaqueTokenCodec.isWellFormed("A".repeat(42) + " "));
+    }
+
+    @Test
     void authContext_exposesAuthenticatedAndGuestContractsWithoutSpring() {
         UUID userId = UuidV7Generator.generate();
         AuthenticatedUser principal =
@@ -52,17 +65,5 @@ class OpaqueTokenCodecTest {
         assertFalse(guest.hasPermission("admin:access"));
         BusinessException ex = assertThrows(BusinessException.class, guest::requireUserId);
         assertEquals(ErrorCode.UNAUTHORIZED, ex.getErrorCode());
-    }
-
-    @Test
-    void authProperties_validatesPositiveCacheTtlAndConditionalBootstrapAdmin() {
-        AuthProperties.BootstrapAdmin disabledBlank = new AuthProperties.BootstrapAdmin(false, "", "", "", "");
-        assertTrue(disabledBlank.isCredentialsValidWhenEnabled());
-        assertTrue(new AuthProperties(Duration.ofMinutes(30), disabledBlank).isPermissionCacheTtlPositive());
-        assertFalse(new AuthProperties(Duration.ZERO, disabledBlank).isPermissionCacheTtlPositive());
-
-        AuthProperties.BootstrapAdmin enabledMissingPassword =
-                new AuthProperties.BootstrapAdmin(true, "admin", "admin@landfall.local", "", "管理员");
-        assertFalse(enabledMissingPassword.isCredentialsValidWhenEnabled());
     }
 }

@@ -1,6 +1,6 @@
 package com.landfall.module.auth.internal.admin;
 
-import com.landfall.module.auth.internal.identity.UserStatus;
+import com.landfall.module.auth.internal.account.UserStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 

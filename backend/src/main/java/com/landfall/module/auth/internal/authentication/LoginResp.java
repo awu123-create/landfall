@@ -1,6 +1,6 @@
 package com.landfall.module.auth.internal.authentication;
 
-import com.landfall.module.auth.internal.identity.AuthUserResp;
+import com.landfall.module.auth.internal.account.AuthUserResp;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 record LoginResp(

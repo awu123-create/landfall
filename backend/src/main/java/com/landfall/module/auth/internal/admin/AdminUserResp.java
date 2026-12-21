@@ -1,7 +1,7 @@
 package com.landfall.module.auth.internal.admin;
 
-import com.landfall.module.auth.internal.identity.SysUserEntity;
-import com.landfall.module.auth.internal.identity.UserStatus;
+import com.landfall.module.auth.internal.account.AccountUser;
+import com.landfall.module.auth.internal.account.UserStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
@@ -18,16 +18,16 @@ record AdminUserResp(
         @Schema(description = "创建时间（ISO-8601）", requiredMode = Schema.RequiredMode.REQUIRED) Instant createdAt,
         @Schema(description = "最后更新时间（ISO-8601）", requiredMode = Schema.RequiredMode.REQUIRED) Instant updatedAt) {
 
-    static AdminUserResp from(SysUserEntity user, List<AdminUserRoleResp> roles) {
+    static AdminUserResp from(AccountUser user, List<AdminUserRoleResp> roles) {
         return new AdminUserResp(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail(),
-                user.getNickname(),
-                user.getAvatarUrl(),
-                user.getStatus(),
+                user.id(),
+                user.username(),
+                user.email(),
+                user.nickname(),
+                user.avatarUrl(),
+                user.status(),
                 List.copyOf(roles),
-                user.getCreatedAt(),
-                user.getUpdatedAt());
+                user.createdAt(),
+                user.updatedAt());
     }
 }
