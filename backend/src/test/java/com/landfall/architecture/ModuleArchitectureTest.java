@@ -104,29 +104,26 @@ class ModuleArchitectureTest {
                 .should()
                 .beFreeOfCycles()
                 .check(PRODUCTION_CLASSES);
+        // internal 子包切片不放 allowEmptyShould：包名漂移或切片被清空时必须报错，而不是静默放行。
         modules()
                 .definedByPackages(PRODUCTION_ROOT + ".module.auth.internal.(*)..")
                 .should()
                 .beFreeOfCycles()
-                .allowEmptyShould(true)
                 .check(PRODUCTION_CLASSES);
         modules()
                 .definedByPackages(PRODUCTION_ROOT + ".module.media.internal.(*)..")
                 .should()
                 .beFreeOfCycles()
-                .allowEmptyShould(true)
                 .check(PRODUCTION_CLASSES);
         modules()
                 .definedByPackages(PRODUCTION_ROOT + ".module.interaction.internal.(*)..")
                 .should()
                 .beFreeOfCycles()
-                .allowEmptyShould(true)
                 .check(PRODUCTION_CLASSES);
         modules()
                 .definedByPackages(PRODUCTION_ROOT + ".module.post.internal.(*)..")
                 .should()
                 .beFreeOfCycles()
-                .allowEmptyShould(true)
                 .check(PRODUCTION_CLASSES);
     }
 
@@ -140,7 +137,6 @@ class ModuleArchitectureTest {
                         .or(annotatedWith("com.baomidou.mybatisplus.annotation.TableName")))
                 .should()
                 .notBePublic()
-                .allowEmptyShould(true)
                 .check(PRODUCTION_CLASSES);
     }
 
