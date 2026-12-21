@@ -104,6 +104,44 @@ class ModuleArchitectureTest {
                 .should()
                 .beFreeOfCycles()
                 .check(PRODUCTION_CLASSES);
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.auth.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .allowEmptyShould(true)
+                .check(PRODUCTION_CLASSES);
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.media.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .allowEmptyShould(true)
+                .check(PRODUCTION_CLASSES);
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.interaction.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .allowEmptyShould(true)
+                .check(PRODUCTION_CLASSES);
+        modules()
+                .definedByPackages(PRODUCTION_ROOT + ".module.post.internal.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .allowEmptyShould(true)
+                .check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void persistenceTypes_areNotPublic() {
+        ArchRuleDefinition.classes()
+                .that()
+                .resideInAPackage(PRODUCTION_ROOT + "..")
+                .and(simpleNameEndingWith("Entity")
+                        .or(simpleNameEndingWith("Mapper"))
+                        .or(annotatedWith("com.baomidou.mybatisplus.annotation.TableName")))
+                .should()
+                .notBePublic()
+                .allowEmptyShould(true)
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
