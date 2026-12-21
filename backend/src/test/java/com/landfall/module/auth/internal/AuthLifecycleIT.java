@@ -16,6 +16,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.landfall.common.id.UuidV7Generator;
+import com.landfall.module.auth.internal.authorization.AuthRbacCache;
+import com.landfall.module.auth.internal.authorization.SysUserRoleEntity;
+import com.landfall.module.auth.internal.authorization.SysUserRoleMapper;
+import com.landfall.module.auth.internal.config.BootstrapAdminInitializer;
 import com.landfall.support.AbstractIntegrationTest;
 import java.time.Duration;
 import java.util.ArrayList;
