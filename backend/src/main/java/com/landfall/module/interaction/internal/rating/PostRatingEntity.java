@@ -10,7 +10,7 @@ import java.util.UUID;
  * 作品评分记录：{@code (post_id, user_id)} 唯一，同一用户重复打分只更新原记录。
  */
 @TableName("post_ratings")
-public class PostRatingEntity {
+class PostRatingEntity {
 
     @TableId
     private UUID id;
@@ -37,7 +37,7 @@ public class PostRatingEntity {
         return userId;
     }
 
-    public Integer getScore() {
+    Integer getScore() {
         return score;
     }
 

@@ -9,6 +9,7 @@ import com.landfall.module.auth.UserWriteGuard;
 import com.landfall.module.post.PostCounterView;
 import com.landfall.module.post.PostInteractionSupport;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -25,7 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 并发首次打分互不吞行、改分不丢数。
  */
 @Service
-class PostRatingService {
+public class PostRatingService {
 
     private static final String UPSERT_RATING_SQL =
             """
@@ -96,16 +97,17 @@ class PostRatingService {
         return state(userId, postId);
     }
 
+    /** 模块内窄只读查询：返回当前用户对指定作品的评分；未评分时为空。 */
+    public Optional<Integer> findUserScore(UUID postId, UUID userId) {
+        return postRatingMapper.findByPostAndUser(postId, userId).map(PostRatingEntity::getScore);
+    }
+
     /** 游客可读：不可见作品统一 {@code 30001}；登录时叠加自己的 myScore。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     PostRatingStateResp state(UUID viewerId, UUID postId) {
         PostCounterView counts = postInteractionSupport.requireViewableCounts(viewerId, postId);
-        Integer myScore = viewerId == null
-                ? null
-                : postRatingMapper
-                        .findByPostAndUser(postId, viewerId)
-                        .map(PostRatingEntity::getScore)
-                        .orElse(null);
+        Integer myScore =
+                viewerId == null ? null : findUserScore(postId, viewerId).orElse(null);
         return new PostRatingStateResp(
                 counts.ratingAvg() == null ? 0.0 : counts.ratingAvg().doubleValue(), counts.ratingCount(), myScore);
     }

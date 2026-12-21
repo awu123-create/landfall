@@ -7,7 +7,7 @@ import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
-public interface PostRatingMapper extends BaseMapper<PostRatingEntity> {
+interface PostRatingMapper extends BaseMapper<PostRatingEntity> {
 
     /** 当前访问者对某作品的评分记录；唯一索引直接命中。 */
     default Optional<PostRatingEntity> findByPostAndUser(UUID postId, UUID userId) {

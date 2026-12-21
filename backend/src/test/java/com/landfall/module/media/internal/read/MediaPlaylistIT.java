@@ -1,4 +1,4 @@
-package com.landfall.module.media.internal.transcode;
+package com.landfall.module.media.internal.read;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,7 +72,7 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM posts WHERE id = ?::uuid", postId.toString());
         }
         for (UUID assetId : createdAssetIds) {
-            storageAdapter.delete(MediaTranscodeService.streamKey(assetId));
+            storageAdapter.delete("media/" + assetId + "/stream.ts");
             jdbcTemplate.update("DELETE FROM media_assets WHERE id = ?::uuid", assetId.toString());
         }
         for (UUID userId : createdUserIds) {
