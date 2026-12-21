@@ -72,7 +72,7 @@ class ModuleArchitectureTest {
     private static final Path TEST_SOURCE_ROOT = Path.of("src", "test", "java");
 
     private static final Pattern FORBIDDEN_IT_CONTEXT_OVERRIDE = Pattern.compile(
-            "@(?:TestPropertySource|DynamicPropertySource|SpringBootTest|MockBean|MockitoBean|SpyBean|MockitoSpyBean|DirtiesContext|TestConfiguration|Import|ActiveProfiles|ContextConfiguration)\\b");
+            "@(?:[A-Za-z0-9_$.]+\\.)?(?:TestPropertySource|DynamicPropertySource|SpringBootTest|MockBean|MockitoBean|SpyBean|MockitoSpyBean|DirtiesContext|TestConfiguration|Import|ActiveProfiles|ContextConfiguration)\\b");
 
     private static final Pattern RAW_SQL_INSERT = Pattern.compile("(?i)INSERT\\s+INTO");
 
@@ -322,10 +322,16 @@ class ModuleArchitectureTest {
                 "@SpringBootTest(properties = \"a=1\") class CustomBootIT { @DynamicPropertySource static void p() {} @MockitoSpyBean Object spy; }",
                 StandardCharsets.UTF_8);
 
+        Path fullyQualifiedOffender = tempRoot.resolve("FullyQualifiedIT.java");
+        Files.writeString(
+                fullyQualifiedOffender,
+                "@org.springframework.test.context.TestPropertySource class FullyQualifiedIT {}",
+                StandardCharsets.UTF_8);
+
         List<String> offenders = findIntegrationAnnotationOffenders(tempRoot);
 
         assertEquals(
-                List.of("CustomBootIT.java", "OffendingIT.java"),
+                List.of("CustomBootIT.java", "FullyQualifiedIT.java", "OffendingIT.java"),
                 offenders.stream().sorted().toList());
     }
 

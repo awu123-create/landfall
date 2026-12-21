@@ -1,4 +1,4 @@
-package com.landfall.module.auth.internal;
+package com.landfall.module.auth.internal.authentication;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -11,6 +11,7 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.module.auth.AuthContext;
 import com.landfall.module.auth.AuthenticatedUser;
+import com.landfall.module.auth.internal.config.AuthProperties;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Optional;
@@ -18,9 +19,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 class OpaqueTokenCodecTest {
 
@@ -35,19 +33,6 @@ class OpaqueTokenCodecTest {
         assertTrue(BASE64_URL_PATTERN.matcher(second).matches(), second);
         assertEquals(32, Base64.getUrlDecoder().decode(first).length);
         assertNotEquals(first, second);
-    }
-
-    @Test
-    void extractBearerToken_returnsTokenForValidHeader() {
-        String token = OpaqueTokenCodec.generate();
-        assertEquals(Optional.of(token), OpaqueTokenCodec.extractBearerToken("Bearer " + token));
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    @ValueSource(strings = {"   ", "Basic abcdef", "Bearer", "Bearer ", "Bearer   ", "Bearer a b", "bearer token"})
-    void extractBearerToken_rejectsMissingOrMalformedHeaders(String header) {
-        assertTrue(OpaqueTokenCodec.extractBearerToken(header).isEmpty());
     }
 
     @Test

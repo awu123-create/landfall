@@ -1,20 +1,23 @@
-package com.landfall.module.auth.internal;
+package com.landfall.module.auth.internal.authentication;
 
 import cn.dev33.satoken.config.SaTokenConfig;
-import cn.dev33.satoken.context.SaHolder;
+import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.exception.SaTokenException;
 import cn.dev33.satoken.stp.StpUtil;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.module.auth.AuthenticatedUser;
+import com.landfall.module.auth.internal.authorization.AuthRbacCache;
+import com.landfall.module.auth.internal.identity.SysUserEntity;
+import com.landfall.module.auth.internal.identity.SysUserMapper;
+import com.landfall.module.auth.internal.identity.UserStatus;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 
 @Component
-class AuthRequestAuthenticator {
+public class AuthRequestAuthenticator {
 
     private final SysUserMapper sysUserMapper;
     private final AuthRbacCache authRbacCache;
@@ -26,11 +29,11 @@ class AuthRequestAuthenticator {
         this.saTokenConfig = saTokenConfig;
     }
 
-    Optional<AuthenticatedSession> resolveOptional() {
+    public Optional<AuthenticatedSession> resolveOptional() {
         return Optional.ofNullable(resolve(true).session());
     }
 
-    AuthenticatedSession requireActive(boolean renewSession) {
+    public AuthenticatedSession requireActive(boolean renewSession) {
         TokenResolution resolution = resolve(renewSession);
         if (resolution.session() == null) {
             throw new BusinessException(resolution.failureCode());
@@ -39,15 +42,16 @@ class AuthRequestAuthenticator {
     }
 
     private TokenResolution resolve(boolean renewSession) {
-        String rawHeader = SaHolder.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
-        if (rawHeader == null) {
-            return TokenResolution.failed(ErrorCode.UNAUTHORIZED);
-        }
-        Optional<String> extracted = OpaqueTokenCodec.extractBearerToken(rawHeader);
-        if (extracted.isEmpty()) {
+        String token;
+        try {
+            token = StpUtil.getTokenValue();
+        } catch (NotLoginException ex) {
             return TokenResolution.failed(ErrorCode.SESSION_EXPIRED);
         }
-        String token = extracted.get();
+        if (token == null || token.isEmpty()) {
+            boolean tokenSupplied = StpUtil.getTokenValueNotCut() != null;
+            return TokenResolution.failed(tokenSupplied ? ErrorCode.SESSION_EXPIRED : ErrorCode.UNAUTHORIZED);
+        }
         Object loginId = StpUtil.getLoginIdByToken(token);
         if (loginId == null) {
             return TokenResolution.failed(ErrorCode.SESSION_EXPIRED);
@@ -78,7 +82,7 @@ class AuthRequestAuthenticator {
         return TokenResolution.active(new AuthenticatedSession(principal, token));
     }
 
-    record AuthenticatedSession(AuthenticatedUser user, String token) {}
+    public record AuthenticatedSession(AuthenticatedUser user, String token) {}
 
     private record TokenResolution(AuthenticatedSession session, ErrorCode failureCode) {
         static TokenResolution active(AuthenticatedSession session) {
