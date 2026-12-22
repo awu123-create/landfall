@@ -106,7 +106,7 @@ export function useUploadMediaMutation() {
         }
       }
 
-      const resp = await completeMediaUpload(auth.assetId, {
+      const resp = await completeMediaUpload(auth.sessionId, {
         width: metadata.width ?? undefined,
         height: metadata.height ?? undefined,
         durationSeconds: metadata.durationSeconds ?? undefined,

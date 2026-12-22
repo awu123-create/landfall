@@ -175,6 +175,17 @@ class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
                         "SELECT transcode_status FROM media_assets WHERE id = ?", String.class, notReady.assetId()));
         String readyHlsUrl =
                 detail(mutualToken, ready.postId()).at("/media/0/hlsUrl").asText();
+        MvcResult readyPlaylist = mockMvc.perform(get(readyHlsUrl))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("private")))
+                .andReturn();
+        java.util.regex.Matcher maxAgeMatcher = java.util.regex.Pattern.compile("max-age=(\\d+)")
+                .matcher(readyPlaylist.getResponse().getHeader("Cache-Control"));
+        assertTrue(maxAgeMatcher.find(), "缺少 Cache-Control max-age");
+        int maxAge = Integer.parseInt(maxAgeMatcher.group(1));
+        assertTrue(maxAge >= 0 && maxAge <= 600, "max-age 必须钳位，实际 " + maxAge);
+
         jdbcTemplate.update(
                 "UPDATE media_assets SET play_mode = 'RANGE', hls_key = NULL WHERE id = ?::uuid",
                 ready.assetId().toString());
@@ -182,12 +193,21 @@ class SocialFriendsHlsVisibilityIT extends AbstractIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(30115));
 
-        // 3. TAKEDOWN / DELETED 的好友视频：对互关好友也不下发媒体地址
+        // 3. TAKEDOWN / DELETED 的好友视频：对互关好友也不下发媒体地址，旧签名播放列表立即 30115
         Seeded moderated = seedVideoPost(author, "FRIENDS", true);
+        String moderatedHlsUrl =
+                detail(mutualToken, moderated.postId()).at("/media/0/hlsUrl").asText();
+        mockMvc.perform(get(moderatedHlsUrl)).andExpect(status().isOk());
         fixture.takedownPostAsAdmin(moderated.postId());
         assertDetailDenied(mutualToken, moderated.postId());
+        mockMvc.perform(get(moderatedHlsUrl))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30115));
         fixture.deletePostAsAdmin(moderated.postId());
         assertDetailDenied(mutualToken, moderated.postId());
+        mockMvc.perform(get(moderatedHlsUrl))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30115));
     }
 
     /** 详情被拒时必须是统一的 404 / 30001，且响应里不得出现任何媒体地址或签名片段。 */

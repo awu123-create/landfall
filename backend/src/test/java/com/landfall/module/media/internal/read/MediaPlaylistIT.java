@@ -72,6 +72,9 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
             jdbcTemplate.update("DELETE FROM posts WHERE id = ?::uuid", postId.toString());
         }
         for (UUID assetId : createdAssetIds) {
+            for (int attempt = 1; attempt <= 5; attempt++) {
+                storageAdapter.delete("media/" + assetId + "/attempts/" + attempt + "/stream.ts");
+            }
             storageAdapter.delete("media/" + assetId + "/stream.ts");
             jdbcTemplate.update("DELETE FROM media_assets WHERE id = ?::uuid", assetId.toString());
         }
@@ -163,22 +166,40 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void detailHidesHlsUrlForTakedownAndDeletedPosts() throws Exception {
+    void detailAndSignedPlaylistInvalidateForTakedownAndDeletedPosts() throws Exception {
         Seeded seeded = seedVideoPost("PUBLIC");
         UUID viewer = registerUser("playlist_viewer_");
         String viewerToken = login(accountOf(viewer));
+        String hlsUrl = authorDetail(seeded).at("/media/0/hlsUrl").asText();
+        assertTrue(hlsUrl.contains("/index.m3u8?exp="), hlsUrl);
+
+        // 合法签名播放列表的 Cache-Control 被钳位在 playlist TTL 内
+        MvcResult okPlaylist = mockMvc.perform(get(hlsUrl))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("private")))
+                .andReturn();
+        int maxAge = parseMaxAge(okPlaylist.getResponse().getHeader("Cache-Control"));
+        assertTrue(maxAge >= 0 && maxAge <= 600, "max-age 必须钳位到播放列表有效期，实际 " + maxAge);
 
         fixture.takedownPostAsAdmin(seeded.postId());
         mockMvc.perform(get("/api/v1/public/posts/{postId}", seeded.postId())
                         .header(HttpHeaders.AUTHORIZATION, bearer(viewerToken)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(30001));
+        // 尚在 exp 有效期内的旧签名 index.m3u8 下架后立即失效为 404 / 30115
+        mockMvc.perform(get(hlsUrl))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30115));
 
         fixture.deletePostAsAdmin(seeded.postId());
         mockMvc.perform(get("/api/v1/public/posts/{postId}", seeded.postId())
                         .header(HttpHeaders.AUTHORIZATION, bearer(viewerToken)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(30001));
+        mockMvc.perform(get(hlsUrl))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30115));
     }
 
     @Test
@@ -248,6 +269,14 @@ class MediaPlaylistIT extends AbstractIntegrationTest {
     private static String bearer(String token) {
         assertNotNull(token);
         return "Bearer " + token;
+    }
+
+    private static int parseMaxAge(String cacheControl) {
+        assertNotNull(cacheControl);
+        java.util.regex.Matcher matcher =
+                java.util.regex.Pattern.compile("max-age=(\\d+)").matcher(cacheControl);
+        assertTrue(matcher.find(), "缺少 max-age: " + cacheControl);
+        return Integer.parseInt(matcher.group(1));
     }
 
     private record Seeded(UUID postId, UUID assetId, UUID authorId, byte[] streamBytes) {}

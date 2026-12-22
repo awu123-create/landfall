@@ -1,5 +1,6 @@
 package com.landfall.module.media.internal.transcode;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Positive;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -16,17 +17,32 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties(prefix = "landfall.media.transcode")
 public record MediaTranscodeProperties(
         String workerToken,
-        @DefaultValue("5") @Positive int timeoutMinutes,
+        String playlistSecret,
+        @DefaultValue("2") @Positive int timeoutMinutes,
         @DefaultValue("3") @Positive int maxAttempts,
         @DefaultValue("10") @Positive int playlistTtlMinutes,
         @DefaultValue("65536") @Positive int maxPlaylistBytes) {
 
+    /** 显式配置的密钥最小长度：低于此值视为配置错误，启动期直接失败。 */
+    private static final int MIN_SECRET_LENGTH = 32;
+
     public MediaTranscodeProperties {
         workerToken = workerToken == null ? "" : workerToken.strip();
+        playlistSecret = playlistSecret == null ? "" : playlistSecret.strip();
     }
 
     /** 未配置共享密钥时应拒绝所有领单，避免空密钥被当成"人人可调"。 */
     public boolean hasWorkerToken() {
         return !workerToken.isEmpty();
+    }
+
+    /** 显式配置的令牌必须足够长；留空表示不启用跨机转码。 */
+    @AssertTrue(message = "landfall.media.transcode.worker-token must be empty or at least 32 characters") public boolean isWorkerTokenStrong() {
+        return workerToken.isEmpty() || workerToken.length() >= MIN_SECRET_LENGTH;
+    }
+
+    /** 显式配置的签名密钥必须足够长；留空表示用启动期随机内存密钥。 */
+    @AssertTrue(message = "landfall.media.transcode.playlist-secret must be empty or at least 32 characters") public boolean isPlaylistSecretStrong() {
+        return playlistSecret.isEmpty() || playlistSecret.length() >= MIN_SECRET_LENGTH;
     }
 }

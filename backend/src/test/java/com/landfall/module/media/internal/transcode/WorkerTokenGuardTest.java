@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class WorkerTokenGuardTest {
 
     private static MediaTranscodeProperties properties(String workerToken) {
-        return new MediaTranscodeProperties(workerToken, 5, 3, 10, 65536);
+        return new MediaTranscodeProperties(workerToken, "", 5, 3, 10, 65536);
     }
 
     @Test

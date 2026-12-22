@@ -5,130 +5,157 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import com.landfall.module.media.TranscodeCompleteReq;
+import com.landfall.module.media.TranscodeFailReq;
+import com.landfall.module.media.TranscodeJobResp;
+import com.landfall.module.media.internal.HlsPlaylistParser;
 import com.landfall.storage.ObjectInfo;
 import com.landfall.storage.PresignedRequest;
 import com.landfall.storage.StorageAdapter;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 转码任务编排：领单（claim）、输出凭证签发、成功与失败回报。
+ * 转码任务编排：单条 CTE 原子领单（含僵尸清扫）、按世代续租签发上传凭证、成功与失败回报。
  *
- * <p>领单把 {@code FALLBACK_READY} 或超时未回报的 {@code PROCESSING} 原子推进到 {@code PROCESSING} 并累加
- * {@code metadata.transcodeAttempts}；超过重试上限的僵尸任务在同一事务内被清扫为 {@code FAILED}。
+ * <p>每次领单递增 {@code transcode_attempt} 并设置 {@code transcode_lease_until}；切片对象键按
+ * {@code media/{assetId}/attempts/{attempt}/stream.ts} 世代隔离。complete / fail / upload-target 均校验当前
+ * {@code PROCESSING + transcode_attempt}，旧 Worker 迟到回报统一返回 {@code 30114}。
  *
- * <p><strong>任何路径都不改 {@code play_mode}</strong>：失败态始终停在 {@code RANGE}，只有 complete 成功
- * 才切 {@code HLS}。complete 与 fail 都是条件更新（{@code WHERE transcode_status = 'PROCESSING'}），
- * 因此重复回报、超时被重新领走后迟到的回报都会被拒成 {@code 30114}，不会覆盖新状态。
+ * <p><strong>任何失败路径都不改 {@code play_mode}</strong>：只有 complete 成功才切 {@code HLS}。
  */
 @Service
 class MediaTranscodeService {
 
     private static final Logger log = LoggerFactory.getLogger(MediaTranscodeService.class);
 
-    private static final String STREAM_OBJECT_TEMPLATE = "media/%s/stream.ts";
+    private static final String STREAM_OBJECT_TEMPLATE = "media/%s/attempts/%d/stream.ts";
     private static final String STREAM_CONTENT_TYPE = "video/mp2t";
     private static final int MAX_ERROR_REASON_LENGTH = 500;
+    private static final Pattern SHA256_PATTERN = Pattern.compile("[0-9a-f]{64}");
 
-    /** 超过重试上限的 PROCESSING 任务直接判死，避免被无限重领。 */
-    private static final String SWEEP_EXHAUSTED_SQL =
+    /**
+     * 单条 PostgreSQL CTE：同时清扫超过重试上限的僵尸租约并用 {@code FOR UPDATE SKIP LOCKED} 原子抢单。
+     * 空闲期一次 claim 只执行此 1 条 SQL，避免无谓事务与查询开销。
+     */
+    private static final String CLAIM_SQL =
             """
-            UPDATE media_assets
-               SET transcode_status = 'FAILED',
-                   updated_at = now()
-             WHERE media_type = 'VIDEO'
-               AND transcode_status = 'PROCESSING'
-               AND updated_at < now() - make_interval(mins => ?)
-               AND COALESCE((metadata ->> 'transcodeAttempts')::int, 0) >= ?
-            """;
-
-    /** 行锁 + SKIP LOCKED：多个 worker 并发领单时不会拿到同一行，也不会互相阻塞。 */
-    private static final String CLAIM_CANDIDATE_SQL =
-            """
-            SELECT id, object_key
-              FROM media_assets
-             WHERE media_type = 'VIDEO'
-               AND object_key IS NOT NULL
-               -- 只挑满足对象 Key 合法性的行：历史遗留的 '/xxx' 或含空白的脏 key 不应卡死整个队列
-               AND object_key <> ''
-               AND object_key NOT LIKE '/%'
-               AND position('..' in object_key) = 0
-               AND object_key !~ '[[:space:][:cntrl:]]'
-               AND (
-                    transcode_status = 'FALLBACK_READY'
-                    OR (transcode_status = 'PROCESSING'
-                        AND updated_at < now() - make_interval(mins => ?))
-               )
-               AND COALESCE((metadata ->> 'transcodeAttempts')::int, 0) < ?
-             ORDER BY created_at, id
-             LIMIT 1
-             FOR UPDATE SKIP LOCKED
-            """;
-
-    private static final String MARK_PROCESSING_SQL =
-            """
-            UPDATE media_assets
+            WITH swept AS (
+                UPDATE media_assets
+                   SET transcode_status = 'FAILED',
+                       transcode_lease_until = NULL,
+                       updated_at = now()
+                 WHERE media_type = 'VIDEO'
+                   AND transcode_status = 'PROCESSING'
+                   AND (transcode_lease_until IS NULL OR transcode_lease_until <= now())
+                   AND transcode_attempt >= ?
+            ),
+            candidate AS (
+                SELECT id
+                  FROM media_assets
+                 WHERE media_type = 'VIDEO'
+                   AND object_key <> ''
+                   AND object_key NOT LIKE '/%'
+                   AND position('..' in object_key) = 0
+                   AND object_key !~ '[[:space:][:cntrl:]]'
+                   AND (
+                        transcode_status = 'FALLBACK_READY'
+                        OR (transcode_status = 'PROCESSING'
+                            AND (transcode_lease_until IS NULL OR transcode_lease_until <= now()))
+                   )
+                   AND transcode_attempt < ?
+                 ORDER BY created_at, id
+                 LIMIT 1
+                 FOR UPDATE SKIP LOCKED
+            )
+            UPDATE media_assets m
                SET transcode_status = 'PROCESSING',
-                   updated_at = now(),
-                   metadata = jsonb_set(
-                       metadata,
-                       '{transcodeAttempts}',
-                       to_jsonb(COALESCE((metadata ->> 'transcodeAttempts')::int, 0) + 1),
-                       true)
-             WHERE id = ?::uuid
-               AND (transcode_status = 'FALLBACK_READY' OR transcode_status = 'PROCESSING')
+                   transcode_attempt = m.transcode_attempt + 1,
+                   transcode_lease_until = now() + make_interval(mins => ?),
+                   updated_at = now()
+              FROM candidate c
+             WHERE m.id = c.id
+            RETURNING m.id, m.object_key, m.transcode_attempt
             """;
 
-    private static final String CHECK_PROCESSING_SQL =
+    private static final String RENEW_LEASE_SQL =
             """
-            SELECT count(*)
-              FROM media_assets
+            UPDATE media_assets
+               SET transcode_lease_until = now() + make_interval(mins => ?),
+                   updated_at = now()
              WHERE id = ?::uuid
                AND media_type = 'VIDEO'
                AND transcode_status = 'PROCESSING'
+               AND transcode_attempt = ?
             """;
 
-    /** 成功回报：单条条件更新完成状态推进，同时清掉上一次失败留下的错误信息。 */
+    private static final String CURRENT_STATE_SQL =
+            """
+            SELECT transcode_status, transcode_attempt, hls_key
+              FROM media_assets
+             WHERE id = ?::uuid
+               AND media_type = 'VIDEO'
+            """;
+
+    /** 成功回报：单条条件更新完成状态推进，同时清掉上一次失败留下的错误信息与租约。 */
     private static final String COMPLETE_SQL =
             """
             UPDATE media_assets
                SET play_mode = 'HLS',
                    transcode_status = 'READY',
                    hls_key = ?,
+                   transcode_lease_until = NULL,
                    metadata = (metadata - 'transcodeError' - 'transcodeFailedAt') || ?::jsonb,
                    updated_at = now()
              WHERE id = ?::uuid
                AND media_type = 'VIDEO'
                AND transcode_status = 'PROCESSING'
+               AND transcode_attempt = ?
             """;
 
-    /** 失败回报：只改转码状态与错误信息，绝不触碰 play_mode。 */
+    /** 失败回报：只改转码状态、租约与错误信息，绝不触碰 play_mode。 */
     private static final String FAIL_SQL =
             """
             UPDATE media_assets
-               SET transcode_status = ?,
+               SET transcode_status = CASE WHEN transcode_attempt >= ? THEN 'FAILED' ELSE 'FALLBACK_READY' END,
+                   transcode_lease_until = NULL,
                    metadata = metadata || ?::jsonb,
                    updated_at = now()
              WHERE id = ?::uuid
                AND media_type = 'VIDEO'
                AND transcode_status = 'PROCESSING'
+               AND transcode_attempt = ?
             """;
 
-    private static final String CURRENT_ATTEMPTS_SQL =
+    /** 仅用于 DeferredResult 极窄超时竞态回滚刚领取但未能投递的租约。 */
+    private static final String RELEASE_CLAIM_SQL =
             """
-            SELECT COALESCE((metadata ->> 'transcodeAttempts')::int, 0)
-              FROM media_assets
+            UPDATE media_assets
+               SET transcode_status = 'FALLBACK_READY',
+                   transcode_attempt = transcode_attempt - 1,
+                   transcode_lease_until = NULL,
+                   updated_at = now()
              WHERE id = ?::uuid
                AND media_type = 'VIDEO'
                AND transcode_status = 'PROCESSING'
+               AND transcode_attempt = ?
+            """;
+
+    private static final String MARK_DIRTY_KEY_FAILED_SQL =
+            """
+            UPDATE media_assets
+               SET transcode_status = 'FAILED',
+                   transcode_lease_until = NULL,
+                   metadata = metadata || jsonb_build_object('transcodeError', '对象 Key 非法'),
+                   updated_at = now()
+             WHERE id = ?::uuid
             """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -150,125 +177,172 @@ class MediaTranscodeService {
     /**
      * 领取一个待转码任务；没有可领任务时返回空（控制器据此回 204）。
      */
-    @Transactional
     Optional<TranscodeJobResp> claim() {
-        int swept = jdbcTemplate.update(SWEEP_EXHAUSTED_SQL, properties.timeoutMinutes(), properties.maxAttempts());
-        if (swept > 0) {
-            log.warn("已将 {} 条超过重试上限的转码任务标记为 FAILED", swept);
-        }
-
         List<ClaimCandidate> candidates = jdbcTemplate.query(
-                CLAIM_CANDIDATE_SQL,
-                (resultSet, rowNum) ->
-                        new ClaimCandidate(resultSet.getObject("id", UUID.class), resultSet.getString("object_key")),
-                properties.timeoutMinutes(),
-                properties.maxAttempts());
+                CLAIM_SQL,
+                (resultSet, rowNum) -> new ClaimCandidate(
+                        resultSet.getObject("id", UUID.class),
+                        resultSet.getString("object_key"),
+                        resultSet.getInt("transcode_attempt")),
+                properties.maxAttempts(),
+                properties.maxAttempts(),
+                properties.timeoutMinutes());
         if (candidates.isEmpty()) {
             return Optional.empty();
         }
 
         ClaimCandidate candidate = candidates.get(0);
-        int marked =
-                jdbcTemplate.update(MARK_PROCESSING_SQL, candidate.assetId().toString());
-        if (marked != 1) {
-            // 行锁在手仍被改状态属于异常分支，放弃本次领单而不是返回脏任务
-            log.warn("转码任务加锁后状态已变更，放弃领单 assetId={}", candidate.assetId());
-            return Optional.empty();
-        }
-
         try {
             PresignedRequest source = storageAdapter.presignGetInternal(candidate.objectKey());
             return Optional.of(new TranscodeJobResp(
-                    candidate.assetId(), source.url(), source.expiresAt().toString(), streamKey(candidate.assetId())));
+                    candidate.assetId(),
+                    candidate.attempt(),
+                    source.url(),
+                    source.expiresAt().toString(),
+                    streamKey(candidate.assetId(), candidate.attempt())));
         } catch (IllegalArgumentException ex) {
             // 脏 Key 不该让 worker 反复 500；把这一行判死并让下一轮继续领别的任务
             log.error("转码任务的对象 Key 非法，已标记失败 assetId={} key={}", candidate.assetId(), candidate.objectKey(), ex);
-            jdbcTemplate.update(
-                    """
-                    UPDATE media_assets
-                       SET transcode_status = 'FAILED',
-                           metadata = metadata || jsonb_build_object('transcodeError', '对象 Key 非法'),
-                           updated_at = now()
-                     WHERE id = ?::uuid
-                    """,
-                    candidate.assetId().toString());
+            jdbcTemplate.update(MARK_DIRTY_KEY_FAILED_SQL, candidate.assetId().toString());
             return Optional.empty();
         }
     }
 
     /**
-     * 为已领单（PROCESSING）的素材签发 stream.ts 直传凭证。
+     * 心跳续租：worker 在下载/转码/探测期间周期性调用，保证「仍在正常干活」的租约不会过期。
      *
-     * <p>校验状态而不是只看素材存在：避免 worker 把对象写到已被清理或已完成的素材上。
+     * <p>条件与 {@link #presignStreamUpload} 完全一致（{@code PROCESSING + transcode_attempt}）：
+     * 0 行即代表世代已被别人领走，调用方必须立刻停止本地转码。
      */
-    @Transactional(readOnly = true)
-    PresignedRequest presignStreamUpload(UUID assetId, String sha256Hex) {
-        requireProcessing(assetId);
-        return storageAdapter.presignPutInternal(streamKey(assetId), STREAM_CONTENT_TYPE, sha256Hex);
+    void renewLease(UUID assetId, int attempt) {
+        if (attempt <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "attempt 必须大于 0");
+        }
+        int renewed = jdbcTemplate.update(RENEW_LEASE_SQL, properties.timeoutMinutes(), assetId.toString(), attempt);
+        if (renewed != 1) {
+            throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
+        }
+    }
+
+    /**
+     * 为当前世代（PROCESSING）的素材续租并签发 stream.ts 直传凭证。
+     */
+    PresignedRequest presignStreamUpload(UUID assetId, int attempt, String sha256Hex) {
+        if (attempt <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "attempt 必须大于 0");
+        }
+        if (sha256Hex == null || !SHA256_PATTERN.matcher(sha256Hex).matches()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "sha256 必须是 64 位小写十六进制");
+        }
+        int renewed = jdbcTemplate.update(RENEW_LEASE_SQL, properties.timeoutMinutes(), assetId.toString(), attempt);
+        if (renewed != 1) {
+            throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
+        }
+        return storageAdapter.presignPutInternal(streamKey(assetId, attempt), STREAM_CONTENT_TYPE, sha256Hex);
     }
 
     /**
      * 转码成功回报。
      *
-     * <p>顺序固定为「文本校验 → 状态校验 → 对象核验 → 条件更新」：前两步不触网，
-     * 对象存储的 HEAD 请求发生在任何数据库写入之前，避免拿着行锁等网络 I/O。
+     * <p>顺序固定为「参数与文本校验 → 世代校验/同世代幂等重放 → 对象核验 → 条件更新」：S3 HEAD 发生在任何数据库写入之前。
      */
     void complete(UUID assetId, TranscodeCompleteReq req) {
-        validatePlaylist(req.playlist());
-        requireProcessing(assetId);
-        ObjectInfo actual = inspectStream(assetId, req.sizeBytes());
+        validateCompleteRequest(req);
+        HlsPlaylistParser.validate(req.playlist(), properties.maxPlaylistBytes());
 
-        int updated = jdbcTemplate.update(
-                COMPLETE_SQL, streamKey(assetId), completedMetadata(req, actual), assetId.toString());
-        if (updated != 1) {
+        CurrentState current = loadCurrentState(assetId);
+        if (current == null) {
             throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
         }
-        log.info(
-                "转码完成 assetId={} streamBytes={} attempts={}",
-                assetId,
-                actual.sizeBytes(),
-                currentAttemptsOrZero(assetId));
+        String expectedHlsKey = streamKey(assetId, req.attempt());
+        if (isSameGenerationReady(current, expectedHlsKey)) {
+            return;
+        }
+        if (!"PROCESSING".equals(current.status()) || current.attempt() != req.attempt()) {
+            throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
+        }
+
+        ObjectInfo actual = inspectStream(expectedHlsKey, req.sizeBytes(), req.sha256());
+        int updated = jdbcTemplate.update(
+                COMPLETE_SQL, expectedHlsKey, completedMetadata(req, actual), assetId.toString(), req.attempt());
+        if (updated != 1) {
+            CurrentState fresh = loadCurrentState(assetId);
+            if (fresh != null && isSameGenerationReady(fresh, expectedHlsKey)) {
+                return;
+            }
+            throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
+        }
+        log.info("转码完成 assetId={} attempt={} streamBytes={}", assetId, req.attempt(), actual.sizeBytes());
     }
 
     /**
      * 转码失败回报：未达上限回退 {@code FALLBACK_READY} 等待重领，达到上限标记 {@code FAILED}。
+     *
+     * @return {@code true} 表示已退回 {@code FALLBACK_READY} 可供重领
      */
-    void fail(UUID assetId, TranscodeFailReq req) {
-        int attempts = currentAttempts(assetId);
-        String nextStatus = attempts >= properties.maxAttempts() ? "FAILED" : "FALLBACK_READY";
-
+    boolean fail(UUID assetId, TranscodeFailReq req) {
+        if (req.attempt() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "attempt 必须大于 0");
+        }
         ObjectNode patch = objectMapper.createObjectNode();
         patch.put("transcodeError", truncateReason(req.reason()));
         patch.put("transcodeFailedAt", Instant.now().toString());
 
-        int updated = jdbcTemplate.update(FAIL_SQL, nextStatus, patch.toString(), assetId.toString());
+        int updated = jdbcTemplate.update(
+                FAIL_SQL, properties.maxAttempts(), patch.toString(), assetId.toString(), req.attempt());
         if (updated != 1) {
             throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
         }
-        log.warn("转码失败 assetId={} attempts={} nextStatus={} reason={}", assetId, attempts, nextStatus, req.reason());
+        boolean retryable = req.attempt() < properties.maxAttempts();
+        String nextStatus = retryable ? "FALLBACK_READY" : "FAILED";
+        log.warn(
+                "转码失败 assetId={} attempt={} nextStatus={} reason={}", assetId, req.attempt(), nextStatus, req.reason());
+        return retryable;
     }
 
-    private void validatePlaylist(String playlist) {
-        if (playlist == null || playlist.isBlank()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "playlist 不能为空");
+    /** DeferredResult 超时竞态下回滚刚领取但未投递的世代租约，避免遗留孤儿租约。 */
+    void releaseClaim(UUID assetId, int attempt) {
+        jdbcTemplate.update(RELEASE_CLAIM_SQL, assetId.toString(), attempt);
+    }
+
+    private void validateCompleteRequest(TranscodeCompleteReq req) {
+        if (req.attempt() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "attempt 必须大于 0");
         }
-        if (playlist.getBytes(StandardCharsets.UTF_8).length > properties.maxPlaylistBytes()) {
-            throw new BusinessException(ErrorCode.MEDIA_PLAYLIST_TOO_LARGE);
+        if (req.sizeBytes() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "sizeBytes 必须大于 0");
         }
-        if (!playlist.stripLeading().startsWith("#EXTM3U")) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "播放列表必须是以 #EXTM3U 开头的 m3u8 文本");
+        if (req.sha256() == null || !SHA256_PATTERN.matcher(req.sha256()).matches()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "sha256 必须是 64 位小写十六进制");
+        }
+        if (req.durationSeconds() != null && (!Double.isFinite(req.durationSeconds()) || req.durationSeconds() <= 0)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "durationSeconds 必须为正数");
+        }
+        if (req.width() != null && req.width() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "width 必须为正整数");
+        }
+        if (req.height() != null && req.height() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "height 必须为正整数");
         }
     }
 
-    private void requireProcessing(UUID assetId) {
-        Integer processing = jdbcTemplate.queryForObject(CHECK_PROCESSING_SQL, Integer.class, assetId.toString());
-        if (processing == null || processing == 0) {
-            throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
-        }
+    private CurrentState loadCurrentState(UUID assetId) {
+        List<CurrentState> rows = jdbcTemplate.query(
+                CURRENT_STATE_SQL,
+                (resultSet, rowNum) -> new CurrentState(
+                        resultSet.getString("transcode_status"),
+                        resultSet.getInt("transcode_attempt"),
+                        resultSet.getString("hls_key")),
+                assetId.toString());
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
-    private ObjectInfo inspectStream(UUID assetId, long declaredSize) {
-        Optional<ObjectInfo> info = storageAdapter.inspect(streamKey(assetId));
+    private static boolean isSameGenerationReady(CurrentState state, String expectedHlsKey) {
+        return "READY".equals(state.status()) && expectedHlsKey.equals(state.hlsKey());
+    }
+
+    private ObjectInfo inspectStream(String streamKey, long declaredSize, String declaredSha256) {
+        Optional<ObjectInfo> info = storageAdapter.inspect(streamKey);
         if (info.isEmpty()) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_INCOMPLETE, "stream.ts 尚未上传完成");
         }
@@ -276,8 +350,12 @@ class MediaTranscodeService {
         if (actual.sizeBytes() != declaredSize) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
         }
-        if (actual.contentType() != null && !actual.contentType().startsWith("video/")) {
+        String contentType = actual.contentType();
+        if (contentType == null || !contentType.startsWith("video/")) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH, "stream.ts 的内容类型不是视频");
+        }
+        if (actual.checksumSha256Hex() == null || !actual.checksumSha256Hex().equalsIgnoreCase(declaredSha256)) {
+            throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH, "stream.ts 摘要与回报不符，或对象存储未回传摘要");
         }
         return actual;
     }
@@ -303,19 +381,6 @@ class MediaTranscodeService {
         }
     }
 
-    private int currentAttempts(UUID assetId) {
-        List<Integer> attempts = jdbcTemplate.queryForList(CURRENT_ATTEMPTS_SQL, Integer.class, assetId.toString());
-        if (attempts.isEmpty()) {
-            throw new BusinessException(ErrorCode.MEDIA_TRANSCODE_JOB_NOT_FOUND);
-        }
-        return attempts.get(0);
-    }
-
-    private int currentAttemptsOrZero(UUID assetId) {
-        List<Integer> attempts = jdbcTemplate.queryForList(CURRENT_ATTEMPTS_SQL, Integer.class, assetId.toString());
-        return attempts.isEmpty() ? 0 : attempts.get(0);
-    }
-
     private static String truncateReason(String reason) {
         String normalized = reason == null ? "" : reason.strip();
         return normalized.length() <= MAX_ERROR_REASON_LENGTH
@@ -323,9 +388,11 @@ class MediaTranscodeService {
                 : normalized.substring(0, MAX_ERROR_REASON_LENGTH);
     }
 
-    static String streamKey(UUID assetId) {
-        return STREAM_OBJECT_TEMPLATE.formatted(assetId);
+    static String streamKey(UUID assetId, int attempt) {
+        return STREAM_OBJECT_TEMPLATE.formatted(assetId, attempt);
     }
 
-    private record ClaimCandidate(UUID assetId, String objectKey) {}
+    private record ClaimCandidate(UUID assetId, String objectKey, int attempt) {}
+
+    private record CurrentState(String status, int attempt, String hlsKey) {}
 }

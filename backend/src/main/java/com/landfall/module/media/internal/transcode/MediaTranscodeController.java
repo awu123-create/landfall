@@ -2,17 +2,23 @@ package com.landfall.module.media.internal.transcode;
 
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
+import com.landfall.module.media.TranscodeCompleteReq;
+import com.landfall.module.media.TranscodeFailReq;
+import com.landfall.module.media.TranscodeUploadTargetReq;
+import com.landfall.module.media.TranscodeUploadTargetResp;
 import com.landfall.storage.PresignedRequest;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -32,18 +38,38 @@ class MediaTranscodeController {
 
     private final WorkerTokenGuard workerTokenGuard;
     private final MediaTranscodeService mediaTranscodeService;
+    private final MediaTranscodeCoordinator mediaTranscodeCoordinator;
 
-    MediaTranscodeController(WorkerTokenGuard workerTokenGuard, MediaTranscodeService mediaTranscodeService) {
+    @Autowired
+    MediaTranscodeController(
+            WorkerTokenGuard workerTokenGuard,
+            MediaTranscodeService mediaTranscodeService,
+            MediaTranscodeCoordinator mediaTranscodeCoordinator) {
         this.workerTokenGuard = workerTokenGuard;
         this.mediaTranscodeService = mediaTranscodeService;
+        this.mediaTranscodeCoordinator = mediaTranscodeCoordinator;
+    }
+
+    MediaTranscodeController(WorkerTokenGuard workerTokenGuard, MediaTranscodeService mediaTranscodeService) {
+        this(workerTokenGuard, mediaTranscodeService, new MediaTranscodeCoordinator(mediaTranscodeService));
     }
 
     @PostMapping("/claim")
-    ResponseEntity<TranscodeJobResp> claim(
-            @RequestHeader(name = WorkerTokenGuard.HEADER_NAME, required = false) String workerToken) {
+    Object claim(
+            @RequestHeader(name = WorkerTokenGuard.HEADER_NAME, required = false) String workerToken,
+            @RequestParam(name = "waitSeconds", defaultValue = "0") int waitSeconds) {
         workerTokenGuard.verify(workerToken);
-        return mediaTranscodeService.claim().map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent()
-                .build());
+        return mediaTranscodeCoordinator.claim(waitSeconds);
+    }
+
+    @PostMapping("/{assetId}/renew")
+    ResponseEntity<Void> renew(
+            @PathVariable UUID assetId,
+            @RequestHeader(name = WorkerTokenGuard.HEADER_NAME, required = false) String workerToken,
+            @RequestParam(name = "attempt", defaultValue = "0") int attempt) {
+        workerTokenGuard.verify(workerToken);
+        mediaTranscodeService.renewLease(assetId, attempt);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{assetId}/upload-target")
@@ -55,9 +81,9 @@ class MediaTranscodeController {
         if (req.sha256() == null || !SHA256_PATTERN.matcher(req.sha256()).matches()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "sha256 必须是 64 位小写十六进制");
         }
-        PresignedRequest request = mediaTranscodeService.presignStreamUpload(assetId, req.sha256());
+        PresignedRequest request = mediaTranscodeService.presignStreamUpload(assetId, req.attempt(), req.sha256());
         return new TranscodeUploadTargetResp(
-                MediaTranscodeService.streamKey(assetId),
+                MediaTranscodeService.streamKey(assetId, req.attempt()),
                 request.method(),
                 request.url(),
                 request.headers(),
@@ -79,6 +105,9 @@ class MediaTranscodeController {
         if (req.sha256() == null || !SHA256_PATTERN.matcher(req.sha256()).matches()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "sha256 必须是 64 位小写十六进制");
         }
+        if (req.attempt() <= 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "attempt 必须大于 0");
+        }
         mediaTranscodeService.complete(assetId, req);
         return ResponseEntity.noContent().build();
     }
@@ -89,7 +118,9 @@ class MediaTranscodeController {
             @RequestHeader(name = WorkerTokenGuard.HEADER_NAME, required = false) String workerToken,
             @RequestBody TranscodeFailReq req) {
         workerTokenGuard.verify(workerToken);
-        mediaTranscodeService.fail(assetId, req);
+        if (mediaTranscodeService.fail(assetId, req)) {
+            mediaTranscodeCoordinator.onVideoAvailable();
+        }
         return ResponseEntity.noContent().build();
     }
 }

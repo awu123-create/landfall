@@ -8,14 +8,13 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
 import com.landfall.module.media.MediaLimits;
 import com.landfall.module.media.internal.MediaProperties;
+import com.landfall.module.media.internal.transcode.MediaTranscodeCoordinator;
 import com.landfall.storage.ObjectInfo;
 import com.landfall.storage.PresignedRequest;
 import com.landfall.storage.StorageAdapter;
 import java.io.IOException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,13 +23,15 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 媒体对象存储两步直传（先传后绑）：签发预签名 PUT 授权，确认时核验大小、MIME 与头部魔数。
+ * 媒体对象存储两步直传（双表模型）：{@code createUpload} 仅写入 {@code media_upload_sessions} 意向会话，
+ * {@code completeUpload} 在数据库事务外核验对象存储中的实际大小、MIME 与头部魔数，通过后在短事务内把会话置为
+ * {@code COMMITTED} 并首次写入 {@code media_assets} 正式素材。
  *
- * <p>对象 Key 全部由服务端生成（客户端零控制权）；意向行 {@code metadata} 记录声明值供
- * {@code completeUpload} 精确对账。核验对象存储发生在数据库事务之外——本服务没有任何
- * {@code @Transactional}，每条 SQL 独立提交，避免在事务内做 S3 I/O 耗尽数据库连接。
+ * <p>对象 Key 全部由服务端生成（客户端零控制权）；S3 I/O 始终发生在数据库事务之外，避免耗尽数据库连接。
  */
 @Service
 class MediaUploadService {
@@ -80,7 +81,33 @@ class MediaUploadService {
     /** 延续 Slice 1 的像素炸弹防护：PNG IHDR 宽高乘积上限。 */
     private static final long MAX_IMAGE_PIXELS = 80_000_000L;
 
-    private static final String INSERT_INTENT_SQL =
+    private static final String INSERT_SESSION_SQL =
+            """
+            INSERT INTO media_upload_sessions
+                (id, uploader_id, target_asset_id, media_type, mime_type, declared_size_bytes, sha256,
+                 object_key, derived_key, derived_size_bytes, derived_sha256, status, created_at)
+            VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', now())
+            """;
+
+    private static final String SELECT_SESSION_SQL =
+            """
+            SELECT id, uploader_id, target_asset_id, media_type, mime_type, declared_size_bytes, sha256,
+                   object_key, derived_key, derived_size_bytes, derived_sha256, status
+              FROM media_upload_sessions
+             WHERE id = ?::uuid
+            """;
+
+    private static final String COMMIT_SESSION_SQL =
+            """
+            UPDATE media_upload_sessions
+               SET status = 'COMMITTED', committed_at = now()
+             WHERE id = ?::uuid AND uploader_id = ?::uuid AND status = 'PENDING'
+            """;
+
+    private static final String DELETE_PENDING_SESSION_SQL =
+            "DELETE FROM media_upload_sessions WHERE id = ?::uuid AND status = 'PENDING'";
+
+    private static final String INSERT_ASSET_SQL =
             """
             INSERT INTO media_assets
                 (id, uploader_id, media_type, object_key, thumbnail_key, cover_key,
@@ -88,42 +115,34 @@ class MediaUploadService {
             VALUES (?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, 0, ?::jsonb)
             """;
 
-    private static final String SELECT_ROW_SQL =
+    private static final String SELECT_ASSET_SQL =
             """
             SELECT id, uploader_id, media_type, play_mode, object_key, thumbnail_key, cover_key, hls_key,
-                   uploaded_at, metadata::text AS metadata
+                   metadata::text AS metadata
               FROM media_assets
              WHERE id = ?::uuid
             """;
-
-    private static final String COMPLETE_UPDATE_SQL =
-            """
-            UPDATE media_assets
-               SET thumbnail_key = ?, cover_key = ?, metadata = ?::jsonb,
-                   uploaded_at = now(), updated_at = now()
-             WHERE id = ?::uuid AND uploader_id = ?::uuid
-               AND post_id IS NULL AND uploaded_at IS NULL
-            RETURNING id, uploader_id, media_type, play_mode, object_key, thumbnail_key, cover_key, hls_key,
-                      uploaded_at, metadata::text AS metadata
-            """;
-
-    private static final String DISCARD_INTENT_SQL =
-            "DELETE FROM media_assets WHERE id = ?::uuid AND uploaded_at IS NULL AND post_id IS NULL";
 
     private final MediaProperties mediaProperties;
     private final StorageAdapter storageAdapter;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate transactionTemplate;
+    private final MediaTranscodeCoordinator mediaTranscodeCoordinator;
 
     MediaUploadService(
             MediaProperties mediaProperties,
             StorageAdapter storageAdapter,
             JdbcTemplate jdbcTemplate,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            PlatformTransactionManager transactionManager,
+            MediaTranscodeCoordinator mediaTranscodeCoordinator) {
         this.mediaProperties = mediaProperties;
         this.storageAdapter = storageAdapter;
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.mediaTranscodeCoordinator = mediaTranscodeCoordinator;
     }
 
     CreateMediaUploadResp createUpload(UUID uploaderId, CreateMediaUploadReq req) {
@@ -154,11 +173,13 @@ class MediaUploadService {
         }
 
         // 对象 Key 由服务端生成，客户端零控制权；jpeg 归一化为 jpg 保持全库一致。
-        UUID assetId = UuidV7Generator.generate();
+        UUID sessionId = UuidV7Generator.generate();
+        UUID targetAssetId = UuidV7Generator.generate();
         String extensionOfFile = isImage && "jpeg".equals(extension) ? "jpg" : extension;
-        String objectKey = "media/" + assetId + "/original." + extensionOfFile;
-        String derivedKey =
-                req.derived() == null ? null : "media/" + assetId + "/" + (isImage ? "thumbnail.jpg" : "cover.jpg");
+        String objectKey = "media/" + targetAssetId + "/original." + extensionOfFile;
+        String derivedKey = req.derived() == null
+                ? null
+                : "media/" + targetAssetId + "/" + (isImage ? "thumbnail.jpg" : "cover.jpg");
 
         PresignedRequest originalUpload = storageAdapter.presignPut(objectKey, mimeType, req.sha256());
         PresignedRequest derivedUpload = derivedKey == null
@@ -166,63 +187,90 @@ class MediaUploadService {
                 : storageAdapter.presignPut(
                         derivedKey, MediaFormat.JPEG.mimeType(), req.derived().sha256());
 
-        insertIntentRow(uploaderId, assetId, isImage, objectKey, derivedKey, mimeType, req);
+        jdbcTemplate.update(
+                INSERT_SESSION_SQL,
+                sessionId.toString(),
+                uploaderId.toString(),
+                targetAssetId.toString(),
+                isImage ? "IMAGE" : "VIDEO",
+                mimeType,
+                req.sizeBytes(),
+                req.sha256(),
+                objectKey,
+                derivedKey,
+                req.derived() == null ? null : req.derived().sizeBytes(),
+                req.derived() == null ? null : req.derived().sha256());
 
         return new CreateMediaUploadResp(
-                assetId,
+                sessionId,
                 isImage ? "IMAGE" : "VIDEO",
                 toTarget(originalUpload),
                 derivedUpload == null ? null : toTarget(derivedUpload));
     }
 
-    MediaUploadResp completeUpload(UUID uploaderId, UUID assetId, CompleteMediaUploadReq req) {
-        AssetRow row = loadRow(assetId);
-        if (row == null) {
+    MediaUploadResp completeUpload(UUID uploaderId, UUID sessionId, CompleteMediaUploadReq req) {
+        UploadSession session = loadSession(sessionId);
+        if (session == null) {
             throw new BusinessException(ErrorCode.MEDIA_ASSET_NOT_FOUND);
         }
-        if (!row.uploaderId().equals(uploaderId)) {
+        if (!session.uploaderId().equals(uploaderId)) {
             throw new BusinessException(ErrorCode.MEDIA_ASSET_NOT_OWNED);
         }
-        // 幂等重放：已完成确认的素材直接用当前行数据重签限时 GET，不重复核验改写。
-        if (row.uploadedAt() != null) {
-            return toResp(row);
+        // 幂等重放：已提交会话直接按预分配 targetAssetId 重签限时 GET，不重复核验改写。
+        if ("COMMITTED".equals(session.status())) {
+            return toResp(requireAsset(session.targetAssetId()));
         }
 
-        ObjectInfo actual = inspectOriginal(assetId, row);
-        verifyOriginalHeader(assetId, row);
+        ObjectInfo actual = inspectOriginal(session);
+        verifyOriginalHeader(session);
         boolean keepDerived = false;
-        String derivedKey = row.derivedKey();
+        String derivedKey = session.derivedKey();
         if (derivedKey != null && req.derivedUploaded()) {
-            verifyDerived(assetId, row, derivedKey);
+            verifyDerived(session, derivedKey);
             keepDerived = true;
         }
 
-        boolean isImage = "IMAGE".equals(row.mediaType());
-        String thumbnailKey = isImage && keepDerived ? row.thumbnailKey() : null;
-        String coverKey = !isImage && keepDerived ? row.coverKey() : null;
-        String metadata = completionMetadata(row.metadata(), actual, req, isImage);
+        boolean isImage = "IMAGE".equals(session.mediaType());
+        String thumbnailKey = isImage && keepDerived ? derivedKey : null;
+        String coverKey = !isImage && keepDerived ? derivedKey : null;
+        String metadata = completionMetadata(session, actual, req, isImage);
 
-        List<AssetRow> completedRows = jdbcTemplate.query(
-                COMPLETE_UPDATE_SQL,
-                (resultSet, rowNum) -> mapRow(resultSet),
-                thumbnailKey,
-                coverKey,
-                metadata,
-                assetId.toString(),
-                uploaderId.toString());
-        if (completedRows.isEmpty()) {
-            // 并发已完成则幂等返回既有完成行；已被孤儿清理删掉则按不存在拒绝。
-            AssetRow fresh = loadRow(assetId);
-            if (fresh == null) {
-                throw new BusinessException(ErrorCode.MEDIA_ASSET_NOT_FOUND);
+        Boolean committed = transactionTemplate.execute(status -> {
+            int updated = jdbcTemplate.update(COMMIT_SESSION_SQL, sessionId.toString(), uploaderId.toString());
+            if (updated != 1) {
+                return false;
             }
-            return toResp(fresh);
+            jdbcTemplate.update(
+                    INSERT_ASSET_SQL,
+                    session.targetAssetId().toString(),
+                    uploaderId.toString(),
+                    session.mediaType(),
+                    session.objectKey(),
+                    thumbnailKey,
+                    coverKey,
+                    isImage ? "IMAGE" : "RANGE",
+                    isImage ? "READY" : "FALLBACK_READY",
+                    metadata);
+            return true;
+        });
+
+        if (Boolean.TRUE.equals(committed)) {
+            if (derivedKey != null && !keepDerived) {
+                // 仅在原子抢占完成态成功后清理未直传的预留派生对象，避免并发误删已提交缩略图或封面。
+                storageAdapter.delete(derivedKey);
+            }
+            if (!isImage) {
+                mediaTranscodeCoordinator.onVideoAvailable();
+            }
+            return toResp(requireAsset(session.targetAssetId()));
         }
-        if (derivedKey != null && !keepDerived) {
-            // 仅在原子抢占完成态成功后清理未直传的预留派生对象，避免并发误删已提交缩略图或封面。
-            storageAdapter.delete(derivedKey);
+
+        // 并发请求已抢先 commit 或会话已被清理：存在正式素材则幂等返回，否则按不存在拒绝。
+        AssetRow fresh = loadAsset(session.targetAssetId());
+        if (fresh == null) {
+            throw new BusinessException(ErrorCode.MEDIA_ASSET_NOT_FOUND);
         }
-        return toResp(completedRows.get(0));
+        return toResp(fresh);
     }
 
     MediaUploadConfigResp uploadConfig() {
@@ -236,9 +284,9 @@ class MediaUploadService {
                 MediaLimits.MAX_VIDEO_DURATION_SECONDS);
     }
 
-    /** 核验原始对象：缺失、空文件、超限与声明不符各自独立错误码；超限违规对象与意向行立即幂等清除。 */
-    private ObjectInfo inspectOriginal(UUID assetId, AssetRow row) {
-        Optional<ObjectInfo> info = storageAdapter.inspect(row.objectKey());
+    /** 核验原始对象：缺失、空文件、超限与声明不符各自独立错误码；超限违规对象与会话立即幂等清除。 */
+    private ObjectInfo inspectOriginal(UploadSession session) {
+        Optional<ObjectInfo> info = storageAdapter.inspect(session.objectKey());
         if (info.isEmpty()) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_INCOMPLETE);
         }
@@ -247,91 +295,102 @@ class MediaUploadService {
             throw new BusinessException(ErrorCode.FILE_EMPTY);
         }
         if (actual.sizeBytes() > mediaProperties.maxFileSize().toBytes()) {
-            discardIntent(assetId, row);
+            discardSession(session);
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }
-        long declaredSize = row.metadata().path("sizeBytes").asLong(-1);
-        String declaredMime = row.metadata().path("mimeType").asText(null);
-        if (actual.sizeBytes() != declaredSize
-                || declaredMime == null
-                || !declaredMime.equalsIgnoreCase(baseContentType(actual.contentType()))) {
+        if (actual.sizeBytes() != session.declaredSizeBytes()
+                || !session.mimeType().equalsIgnoreCase(baseContentType(actual.contentType()))) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
         }
+        verifyChecksum(session, actual.checksumSha256Hex(), session.sha256(), "原始文件");
         return actual;
     }
 
-    private void verifyOriginalHeader(UUID assetId, AssetRow row) {
-        byte[] header = storageAdapter.readHeader(row.objectKey());
-        String declaredMime = row.metadata().path("mimeType").asText("");
-        MediaFormat format = MediaFormat.fromMime(declaredMime);
+    private void verifyOriginalHeader(UploadSession session) {
+        byte[] header = storageAdapter.readHeader(session.objectKey());
+        MediaFormat format = MediaFormat.fromMime(session.mimeType());
         if (format == null) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
         }
         if (!format.matchesMagic(header)) {
-            discardIntent(assetId, row);
+            discardSession(session);
             throw new BusinessException(ErrorCode.INVALID_FILE_HEADER);
         }
         if (format == MediaFormat.PNG && pngPixelBomb(header)) {
-            discardIntent(assetId, row);
+            discardSession(session);
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE, "图片像素超出上限");
         }
     }
 
-    private void verifyDerived(UUID assetId, AssetRow row, String derivedKey) {
-        JsonNode declared = row.metadata();
+    private void verifyDerived(UploadSession session, String derivedKey) {
         Optional<ObjectInfo> info = storageAdapter.inspect(derivedKey);
         if (info.isEmpty()) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_INCOMPLETE);
         }
         ObjectInfo actual = info.get();
-        if (!declared.hasNonNull("derivedSizeBytes")
-                || actual.sizeBytes() != declared.path("derivedSizeBytes").asLong()
+        if (session.derivedSizeBytes() == null
+                || actual.sizeBytes() != session.derivedSizeBytes()
                 || !MediaFormat.JPEG.mimeType().equalsIgnoreCase(baseContentType(actual.contentType()))) {
             throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH);
         }
+        verifyChecksum(session, actual.checksumSha256Hex(), session.derivedSha256(), "派生文件");
         if (!isJpeg(storageAdapter.readHeader(derivedKey))) {
-            discardIntent(assetId, row);
+            discardSession(session);
             throw new BusinessException(ErrorCode.INVALID_FILE_HEADER);
         }
     }
 
-    private void insertIntentRow(
-            UUID uploaderId,
-            UUID assetId,
-            boolean isImage,
-            String objectKey,
-            String derivedKey,
-            String mimeType,
-            CreateMediaUploadReq req) {
-        ObjectNode metadata = objectMapper.createObjectNode();
-        metadata.put("mimeType", mimeType);
-        metadata.put("sizeBytes", req.sizeBytes());
-        metadata.put("sha256", req.sha256());
-        if (req.derived() != null) {
-            metadata.put("derivedSizeBytes", req.derived().sizeBytes());
-            metadata.put("derivedSha256", req.derived().sha256());
+    /**
+     * 摘要对账：对象存储 HEAD 必须回传与声明一致的 SHA-256；拿不到摘要一律拒绝，不静默放行。
+     *
+     * <p>完整性由预签名 PUT 绑定的 {@code checksumSHA256} 在存储层强制，这里再对一次账，防止对象被绕过签名链路替换。
+     */
+    private void verifyChecksum(UploadSession session, String actualHex, String declaredHex, String label) {
+        if (actualHex == null || !actualHex.equalsIgnoreCase(declaredHex)) {
+            discardSession(session);
+            throw new BusinessException(ErrorCode.MEDIA_UPLOAD_METADATA_MISMATCH, label + "摘要与声明不符，或对象存储未回传摘要");
         }
-        jdbcTemplate.update(
-                INSERT_INTENT_SQL,
-                assetId.toString(),
-                uploaderId.toString(),
-                isImage ? "IMAGE" : "VIDEO",
-                objectKey,
-                isImage ? derivedKey : null,
-                isImage ? null : derivedKey,
-                isImage ? "IMAGE" : "RANGE",
-                isImage ? "READY" : "FALLBACK_READY",
-                writeJson(metadata));
     }
 
-    private AssetRow loadRow(UUID assetId) {
-        List<AssetRow> rows =
-                jdbcTemplate.query(SELECT_ROW_SQL, (resultSet, rowNum) -> mapRow(resultSet), assetId.toString());
+    private UploadSession loadSession(UUID sessionId) {
+        List<UploadSession> rows = jdbcTemplate.query(
+                SELECT_SESSION_SQL, (resultSet, rowNum) -> mapSession(resultSet), sessionId.toString());
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    private AssetRow mapRow(ResultSet resultSet) throws SQLException {
-        Timestamp uploadedAt = resultSet.getTimestamp("uploaded_at");
+    private UploadSession mapSession(ResultSet resultSet) throws SQLException {
+        long derivedSize = resultSet.getLong("derived_size_bytes");
+        Long derivedSizeBytes = resultSet.wasNull() ? null : derivedSize;
+        return new UploadSession(
+                resultSet.getObject("id", UUID.class),
+                resultSet.getObject("uploader_id", UUID.class),
+                resultSet.getObject("target_asset_id", UUID.class),
+                resultSet.getString("media_type"),
+                resultSet.getString("mime_type"),
+                resultSet.getLong("declared_size_bytes"),
+                resultSet.getString("sha256"),
+                resultSet.getString("object_key"),
+                resultSet.getString("derived_key"),
+                derivedSizeBytes,
+                resultSet.getString("derived_sha256"),
+                resultSet.getString("status"));
+    }
+
+    private AssetRow requireAsset(UUID assetId) {
+        AssetRow row = loadAsset(assetId);
+        if (row == null) {
+            throw new BusinessException(ErrorCode.MEDIA_ASSET_NOT_FOUND);
+        }
+        return row;
+    }
+
+    private AssetRow loadAsset(UUID assetId) {
+        List<AssetRow> rows =
+                jdbcTemplate.query(SELECT_ASSET_SQL, (resultSet, rowNum) -> mapAssetRow(resultSet), assetId.toString());
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private AssetRow mapAssetRow(ResultSet resultSet) throws SQLException {
         JsonNode metadata;
         try {
             metadata = objectMapper.readTree(resultSet.getString("metadata"));
@@ -347,15 +406,14 @@ class MediaUploadService {
                 resultSet.getString("thumbnail_key"),
                 resultSet.getString("cover_key"),
                 resultSet.getString("hls_key"),
-                uploadedAt == null ? null : uploadedAt.toInstant(),
                 metadata);
     }
 
     /** 完成态 metadata：以核验过的实际大小为准，补齐展示元数据；纯图片无时长。 */
     private String completionMetadata(
-            JsonNode declaredMetadata, ObjectInfo actual, CompleteMediaUploadReq req, boolean isImage) {
+            UploadSession session, ObjectInfo actual, CompleteMediaUploadReq req, boolean isImage) {
         ObjectNode metadata = objectMapper.createObjectNode();
-        metadata.put("mimeType", declaredMetadata.path("mimeType").asText());
+        metadata.put("mimeType", session.mimeType());
         metadata.put("sizeBytes", actual.sizeBytes());
         if (req.width() != null) {
             metadata.put("width", req.width());
@@ -390,18 +448,16 @@ class MediaUploadService {
         return objectKey == null ? null : storageAdapter.presignGet(objectKey).url();
     }
 
-    /** 幂等清除违规素材：先按未完成态 CAS 删数据库意向行，抢占成功后再删除对象存储文件，防并发误删已完成对象。 */
-    private void discardIntent(UUID assetId, AssetRow row) {
-        int deleted = jdbcTemplate.update(DISCARD_INTENT_SQL, assetId.toString());
+    /** 幂等清除违规会话：先按 PENDING 条件 CAS 删会话行，抢占成功后再删除对象存储文件，防并发误删已提交对象。 */
+    private void discardSession(UploadSession session) {
+        int deleted =
+                jdbcTemplate.update(DELETE_PENDING_SESSION_SQL, session.id().toString());
         if (deleted != 1) {
             return;
         }
-        storageAdapter.delete(row.objectKey());
-        if (row.thumbnailKey() != null) {
-            storageAdapter.delete(row.thumbnailKey());
-        }
-        if (row.coverKey() != null) {
-            storageAdapter.delete(row.coverKey());
+        storageAdapter.delete(session.objectKey());
+        if (session.derivedKey() != null) {
+            storageAdapter.delete(session.derivedKey());
         }
     }
 
@@ -506,6 +562,20 @@ class MediaUploadService {
         return header.length >= 12 && header[4] == 'f' && header[5] == 't' && header[6] == 'y' && header[7] == 'p';
     }
 
+    private record UploadSession(
+            UUID id,
+            UUID uploaderId,
+            UUID targetAssetId,
+            String mediaType,
+            String mimeType,
+            long declaredSizeBytes,
+            String sha256,
+            String objectKey,
+            String derivedKey,
+            Long derivedSizeBytes,
+            String derivedSha256,
+            String status) {}
+
     private record AssetRow(
             UUID id,
             UUID uploaderId,
@@ -515,11 +585,5 @@ class MediaUploadService {
             String thumbnailKey,
             String coverKey,
             String hlsKey,
-            Instant uploadedAt,
-            JsonNode metadata) {
-
-        String derivedKey() {
-            return thumbnailKey != null ? thumbnailKey : coverKey;
-        }
-    }
+            JsonNode metadata) {}
 }

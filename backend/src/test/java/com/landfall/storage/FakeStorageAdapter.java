@@ -45,7 +45,8 @@ public final class FakeStorageAdapter implements StorageAdapter {
         StoredObject stored = objects.get(objectKey);
         return stored == null
                 ? Optional.empty()
-                : Optional.of(new ObjectInfo(stored.content().length, stored.contentType()));
+                : Optional.of(
+                        new ObjectInfo(stored.content().length, stored.contentType(), sha256Hex(stored.content())));
     }
 
     @Override
@@ -63,6 +64,16 @@ public final class FakeStorageAdapter implements StorageAdapter {
             return;
         }
         objects.remove(objectKey);
+    }
+
+    private static String sha256Hex(byte[] content) {
+        try {
+            return java.util.HexFormat.of()
+                    .formatHex(
+                            java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     public record StoredObject(String contentType, byte[] content) {}

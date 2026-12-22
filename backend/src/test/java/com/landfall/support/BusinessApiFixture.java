@@ -1,6 +1,7 @@
 package com.landfall.support;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -77,6 +78,7 @@ public final class BusinessApiFixture {
     private final Set<UUID> createdRoleIds = new LinkedHashSet<>();
     private final Set<UUID> createdPostIds = new LinkedHashSet<>();
     private final Set<UUID> createdAssetIds = new LinkedHashSet<>();
+    private final Set<UUID> createdSessionIds = new LinkedHashSet<>();
     private final Set<UUID> createdTagIds = new LinkedHashSet<>();
 
     public BusinessApiFixture(MockMvc mockMvc, ObjectMapper objectMapper, JdbcTemplate jdbcTemplate) {
@@ -118,6 +120,10 @@ public final class BusinessApiFixture {
         return createdAssetIds;
     }
 
+    public Set<UUID> createdSessionIds() {
+        return createdSessionIds;
+    }
+
     public Set<UUID> createdTagIds() {
         return createdTagIds;
     }
@@ -132,6 +138,10 @@ public final class BusinessApiFixture {
             jdbcTemplate.update("DELETE FROM media_assets WHERE id = ?", assetId);
         }
         createdAssetIds.clear();
+        for (UUID sessionId : createdSessionIds) {
+            jdbcTemplate.update("DELETE FROM media_upload_sessions WHERE id = ?", sessionId);
+        }
+        createdSessionIds.clear();
         AbstractIntegrationTest.deleteUsersCascade(jdbcTemplate, createdUserIds);
         createdUserIds.clear();
         for (UUID roleId : createdRoleIds) {
@@ -310,8 +320,8 @@ public final class BusinessApiFixture {
 
     // ==================== 两步预签名媒体直传与内部转码编排 ====================
 
-    /** 申请预签名直传授权但不上传对象也不调 /complete，用于复现未完成直传意向状态。 */
-    public UUID createIncompleteUpload(String uploaderToken, String mediaType) throws Exception {
+    /** 申请预签名直传授权但不上传对象也不调 /complete，返回仅存在于 media_upload_sessions 的会话 ID。 */
+    public UUID createIncompleteUploadSession(String uploaderToken, String mediaType) throws Exception {
         boolean isImage = "IMAGE".equalsIgnoreCase(mediaType);
         byte[] sample = isImage ? validPngBytes(100, 80) : validMp4Bytes(256);
         Map<String, Object> req = new LinkedHashMap<>();
@@ -320,9 +330,9 @@ public final class BusinessApiFixture {
         req.put("sizeBytes", sample.length);
         req.put("sha256", AbstractIntegrationTest.sha256Hex(sample));
         JsonNode data = performOkData(uploaderToken, post("/api/v1/media/uploads"), req);
-        UUID assetId = UUID.fromString(data.path("assetId").asText());
-        createdAssetIds.add(assetId);
-        return assetId;
+        UUID sessionId = UUID.fromString(data.path("sessionId").asText());
+        createdSessionIds.add(sessionId);
+        return sessionId;
     }
 
     public UploadedAsset uploadImage(UUID uploaderId) throws Exception {
@@ -337,8 +347,8 @@ public final class BusinessApiFixture {
         createReq.put("sizeBytes", png.length);
         createReq.put("sha256", AbstractIntegrationTest.sha256Hex(png));
         JsonNode auth = performOkData(uploaderToken, post("/api/v1/media/uploads"), createReq);
-        UUID assetId = UUID.fromString(auth.path("assetId").asText());
-        createdAssetIds.add(assetId);
+        UUID sessionId = UUID.fromString(auth.path("sessionId").asText());
+        createdSessionIds.add(sessionId);
 
         putPresigned(auth.path("originalUpload"), png);
 
@@ -346,7 +356,10 @@ public final class BusinessApiFixture {
         completeReq.put("width", 120);
         completeReq.put("height", 90);
         completeReq.put("derivedUploaded", false);
-        performOkData(uploaderToken, post("/api/v1/media/uploads/{assetId}/complete", assetId), completeReq);
+        JsonNode completed = performOkData(
+                uploaderToken, post("/api/v1/media/uploads/{sessionId}/complete", sessionId), completeReq);
+        UUID assetId = UUID.fromString(completed.path("assetId").asText());
+        createdAssetIds.add(assetId);
         return new UploadedAsset(assetId, "IMAGE", png);
     }
 
@@ -365,8 +378,8 @@ public final class BusinessApiFixture {
         createReq.put("sizeBytes", mp4Bytes.length);
         createReq.put("sha256", AbstractIntegrationTest.sha256Hex(mp4Bytes));
         JsonNode auth = performOkData(uploaderToken, post("/api/v1/media/uploads"), createReq);
-        UUID assetId = UUID.fromString(auth.path("assetId").asText());
-        createdAssetIds.add(assetId);
+        UUID sessionId = UUID.fromString(auth.path("sessionId").asText());
+        createdSessionIds.add(sessionId);
 
         putPresigned(auth.path("originalUpload"), mp4Bytes);
 
@@ -375,7 +388,10 @@ public final class BusinessApiFixture {
         completeReq.put("height", 720);
         completeReq.put("durationSeconds", 6.0);
         completeReq.put("derivedUploaded", false);
-        performOkData(uploaderToken, post("/api/v1/media/uploads/{assetId}/complete", assetId), completeReq);
+        JsonNode completed = performOkData(
+                uploaderToken, post("/api/v1/media/uploads/{sessionId}/complete", sessionId), completeReq);
+        UUID assetId = UUID.fromString(completed.path("assetId").asText());
+        createdAssetIds.add(assetId);
         return new UploadedAsset(assetId, "VIDEO", mp4Bytes);
     }
 
@@ -426,12 +442,17 @@ public final class BusinessApiFixture {
             }
         }
         assertEquals(targetAssetId.toString(), claimed.path("assetId").asText());
+        int attempt = claimed.path("attempt").asInt();
+        assertTrue(attempt >= 1, "领单响应必须带正数 attempt 世代号");
 
         String digest = AbstractIntegrationTest.sha256Hex(streamBytes);
+        Map<String, Object> uploadTargetBody = new LinkedHashMap<>();
+        uploadTargetBody.put("attempt", attempt);
+        uploadTargetBody.put("sha256", digest);
         MvcResult targetResult = mockMvc.perform(post(INTERNAL_JOBS_PATH + "/{assetId}/upload-target", targetAssetId)
                         .header("X-Worker-Token", WORKER_TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("sha256", digest))))
+                        .content(objectMapper.writeValueAsString(uploadTargetBody)))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode uploadTarget =
@@ -439,6 +460,7 @@ public final class BusinessApiFixture {
         putPresigned(uploadTarget, streamBytes);
 
         Map<String, Object> completeBody = new LinkedHashMap<>();
+        completeBody.put("attempt", attempt);
         completeBody.put("playlist", playlist);
         completeBody.put("sizeBytes", streamBytes.length);
         completeBody.put("sha256", digest);

@@ -64,6 +64,7 @@ class ModuleArchitectureTest {
             Map.entry("tags", "post"),
             Map.entry("post_tags", "post"),
             Map.entry("media_assets", "media"),
+            Map.entry("media_upload_sessions", "media"),
             Map.entry("sensitive_words", "moderation"),
             Map.entry("post_likes", "interaction"),
             Map.entry("post_collects", "interaction"),
@@ -302,6 +303,40 @@ class ModuleArchitectureTest {
                 .orShould()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("java.io.File")
+                .check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void workerPackage_isPureJavaWithoutSpringDatabaseRedisOrAwsSdk() {
+        noClasses()
+                .that()
+                .resideInAPackage(PRODUCTION_ROOT + ".worker..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "org.springframework..",
+                        "jakarta..",
+                        "java.sql..",
+                        "javax.sql..",
+                        "com.baomidou..",
+                        "org.apache.ibatis..",
+                        "org.flywaydb..",
+                        "org.postgresql..",
+                        "io.lettuce..",
+                        "cn.dev33..",
+                        "software.amazon.awssdk..",
+                        PRODUCTION_ROOT + ".common..",
+                        PRODUCTION_ROOT + ".storage..")
+                .allowEmptyShould(false)
+                .check(PRODUCTION_CLASSES);
+        noClasses()
+                .that()
+                .resideInAnyPackage(
+                        PRODUCTION_ROOT + ".common..", PRODUCTION_ROOT + ".storage..", PRODUCTION_ROOT + ".module..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage(PRODUCTION_ROOT + ".worker..")
+                .allowEmptyShould(true)
                 .check(PRODUCTION_CLASSES);
     }
 
@@ -545,7 +580,7 @@ class ModuleArchitectureTest {
         if ("module".equals(first) && relative.getNameCount() >= 2) {
             return relative.getName(1).toString();
         }
-        if ("common".equals(first) || "storage".equals(first)) {
+        if ("common".equals(first) || "storage".equals(first) || "worker".equals(first)) {
             return first;
         }
         return null;

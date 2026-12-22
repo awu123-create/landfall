@@ -38,13 +38,13 @@ export const createMediaUpload = (
  * @summary 确认媒体对象存储直传完成并核验头部魔数（先传后绑第二步）
  */
 export const completeMediaUpload = (
-  assetId: string,
+  sessionId: string,
   completeMediaUploadReq: CompleteMediaUploadReq,
   options?: SecondParameter<typeof customInstance<MediaUploadResp>>,
 ) => {
   return customInstance<MediaUploadResp>(
     {
-      url: `/api/v1/media/uploads/${assetId}/complete`,
+      url: `/api/v1/media/uploads/${sessionId}/complete`,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       data: completeMediaUploadReq,

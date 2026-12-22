@@ -60,7 +60,7 @@ import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 public abstract class AbstractIntegrationTest {
 
     protected static final int REDIS_TEST_DATABASE = 15;
-    public static final String WORKER_TEST_TOKEN = "it-worker-token";
+    public static final String WORKER_TEST_TOKEN = "it-worker-token-0123456789abcdef0123";
     private static final Logger log = LoggerFactory.getLogger(AbstractIntegrationTest.class);
     private static final List<String> LOCAL_HOSTS = List.of("localhost", "127.0.0.1", "::1");
     private static final Properties DOT_ENV = loadDotEnv();

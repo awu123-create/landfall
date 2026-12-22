@@ -1,13 +1,11 @@
 package com.landfall.module.media.internal.read;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.landfall.module.media.internal.transcode.MediaTranscodeProperties;
 import java.net.URI;
 import java.time.Instant;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -59,12 +57,27 @@ class MediaPlaylistSignerTest {
     }
 
     @Test
-    void disabledSigner_producesNoUrlAndRejectsEverything() {
-        MediaPlaylistSigner signer = signer("");
+    void independentPlaylistSecret_signsAndVerifiesWithoutWorkerToken() {
+        MediaPlaylistSigner signer =
+                new MediaPlaylistSigner(new MediaTranscodeProperties("", "playlist-secret", 5, 3, 10, 65536));
+        MediaPlaylistSigner otherSigner =
+                new MediaPlaylistSigner(new MediaTranscodeProperties("", "another-secret", 5, 3, 10, 65536));
 
-        assertFalse(signer.isEnabled());
-        assertEquals(Optional.empty(), signer.signedPlaylistPath(ASSET_ID));
-        assertFalse(signer.verify(ASSET_ID, Instant.now().getEpochSecond() + 60, "a".repeat(64)));
+        Query query = Query.parse(signer.signedPlaylistPath(ASSET_ID).orElseThrow());
+
+        assertTrue(signer.verify(ASSET_ID, query.expiresAt(), query.signature()));
+        assertFalse(otherSigner.verify(ASSET_ID, query.expiresAt(), query.signature()));
+    }
+
+    @Test
+    void blankSecret_generatesEphemeralSecureRandomKey() {
+        MediaPlaylistSigner signer = signer("");
+        MediaPlaylistSigner anotherSigner = signer("");
+
+        Query query = Query.parse(signer.signedPlaylistPath(ASSET_ID).orElseThrow());
+
+        assertTrue(signer.verify(ASSET_ID, query.expiresAt(), query.signature()));
+        assertFalse(anotherSigner.verify(ASSET_ID, query.expiresAt(), query.signature()));
     }
 
     @Test
@@ -86,8 +99,8 @@ class MediaPlaylistSignerTest {
         assertFalse(rendered.contains("\nstream.ts"), "相对 URI 行必须被替换");
     }
 
-    private static MediaPlaylistSigner signer(String workerToken) {
-        return new MediaPlaylistSigner(new MediaTranscodeProperties(workerToken, 5, 3, 10, 65536));
+    private static MediaPlaylistSigner signer(String playlistSecret) {
+        return new MediaPlaylistSigner(new MediaTranscodeProperties("", playlistSecret, 5, 3, 10, 65536));
     }
 
     private static String flipLastChar(String value) {
