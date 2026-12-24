@@ -62,7 +62,7 @@ function createSessionUser(permissions: string[]): AuthUserResp {
   };
 }
 
-async function renderPanel(permissions: string[]) {
+async function renderPanel(permissions: string[], initialPath = "/users") {
   const pinia = createPinia();
   setActivePinia(pinia);
   const session = useAdminSessionStore(pinia);
@@ -71,12 +71,13 @@ async function renderPanel(permissions: string[]) {
     history: createMemoryHistory(),
     routes: [{ path: "/users", name: "admin-users", component: UsersPanel }],
   });
-  await router.push("/users");
+  await router.push(initialPath);
   await router.isReady();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(UsersPanel, {
+  const rendered = render(UsersPanel, {
     global: { plugins: [pinia, [VueQueryPlugin, { queryClient }], router] },
   });
+  return { ...rendered, router };
 }
 
 describe("UsersPanel", () => {
@@ -137,5 +138,26 @@ describe("UsersPanel", () => {
     expect(alert.textContent).toContain("trace-user-roles");
     expect(getByRole("dialog")).toBe(dialog);
     expect(listRolesMock).toHaveBeenCalledOnce();
+  });
+
+  it("切换账号状态会丢弃未提交的关键词草稿，外部路由变化仍同步输入框", async () => {
+    const { findByLabelText, findByRole, router } = await renderPanel(
+      ["admin:access", "admin:user:manage"],
+      "/users?keyword=已生效",
+    );
+    const keywordInput = (await findByLabelText("关键词")) as HTMLInputElement;
+    expect(keywordInput.value).toBe("已生效");
+
+    await fireEvent.update(keywordInput, "未提交关键词");
+    expect(keywordInput.value).toBe("未提交关键词");
+    await fireEvent.change(await findByRole("combobox", { name: "账号状态" }), {
+      target: { value: "BANNED" },
+    });
+
+    await waitFor(() => expect(router.currentRoute.value.query.status).toBe("BANNED"));
+    expect(keywordInput.value).toBe("已生效");
+
+    await router.push("/users?keyword=外部路由");
+    await waitFor(() => expect(keywordInput.value).toBe("外部路由"));
   });
 });

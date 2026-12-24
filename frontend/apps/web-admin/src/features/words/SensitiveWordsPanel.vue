@@ -122,13 +122,20 @@ function handleResetFilters(): void {
   applyFilters({ keyword: "", level: "", enabled: "all", page: 1 });
 }
 
+/** 即时筛选入口：丢弃未提交的关键词草稿，避免输入框与已生效条件不一致。 */
+function discardKeywordDraft(): void {
+  keywordDraft.value = filters.value.keyword;
+}
+
 function handleLevelChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value as SensitiveWordRespLevel | "";
+  discardKeywordDraft();
   applyFilters({ level: value, page: 1 });
 }
 
 function handleEnabledChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value as "all" | "true" | "false";
+  discardKeywordDraft();
   applyFilters({ enabled: value, page: 1 });
 }
 
