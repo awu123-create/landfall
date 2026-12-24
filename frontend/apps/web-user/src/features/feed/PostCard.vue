@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Play } from "@lucide/vue";
 import { Avatar, AvatarFallback, AvatarImage } from "@landfall/ui";
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import type { CoverAspect, PostCardItem } from "./models";
 
 const props = defineProps<{ post: PostCardItem }>();
@@ -19,10 +19,35 @@ const isText = computed(() => props.post.contentType === "TEXT");
 const hasCover = computed(() => !isText.value && Boolean(props.post.coverUrl));
 /** 图文/视频还没有封面时渲染占位块，避免卡片高度塌陷或图片裂开。 */
 const isCoverMissing = computed(() => !isText.value && !props.post.coverUrl);
+// 后端卡片摘要暂未下发 coverAspect：图片加载后按真实宽高比贴合画框，避免 object-cover 裁掉横图两侧。
+const loadedAspectRatio = ref<string | null>(null);
+watch(
+  () => props.post.coverUrl,
+  () => {
+    loadedAspectRatio.value = null;
+  },
+);
+
 const coverStyle = computed(() => ({
   aspectRatio:
+    loadedAspectRatio.value ??
     ASPECT_RATIO[props.post.coverAspect ?? (props.post.contentType === "VIDEO" ? "9:16" : "4:5")],
 }));
+
+function updateCoverAspect(event: Event): void {
+  const img = event.currentTarget as HTMLImageElement;
+  if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    return;
+  }
+  const ratio = img.naturalWidth / img.naturalHeight;
+  if (ratio < 3 / 4) {
+    loadedAspectRatio.value = ASPECT_RATIO["3:4"];
+  } else if (ratio > 16 / 9) {
+    loadedAspectRatio.value = ASPECT_RATIO["16:9"];
+  } else {
+    loadedAspectRatio.value = `${img.naturalWidth} / ${img.naturalHeight}`;
+  }
+}
 
 const initial = computed(() => props.post.author.nickname.slice(0, 1).toUpperCase());
 
@@ -54,6 +79,7 @@ function formatCount(value: number): string {
           class="size-full object-cover"
           loading="lazy"
           decoding="async"
+          @load="updateCoverAspect"
         />
         <span
           v-if="post.contentType === 'VIDEO'"

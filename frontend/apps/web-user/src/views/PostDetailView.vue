@@ -52,7 +52,10 @@ async function requestMediaReload(): Promise<boolean> {
 
 <template>
   <AppShell>
-    <div class="mx-auto max-w-3xl px-3 py-4 lg:px-6 lg:py-6">
+    <div
+      class="mx-auto px-3 py-4 lg:px-6 lg:py-6"
+      :class="media.length > 0 ? 'max-w-3xl lg:max-w-6xl' : 'max-w-3xl'"
+    >
       <button
         type="button"
         class="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -90,13 +93,19 @@ async function requestMediaReload(): Promise<boolean> {
         <p class="text-xs text-muted-foreground">它可能已被删除，或作者设置了不可见</p>
       </div>
 
-      <article v-else-if="post" class="overflow-hidden rounded-card bg-card shadow-card">
-        <MediaGallery
-          v-if="media.length > 0"
-          :media="media"
-          :title="post.title"
-          :request-reload="requestMediaReload"
-        />
+      <article
+        v-else-if="post"
+        class="overflow-clip rounded-card bg-card shadow-card"
+        :class="media.length > 0 ? 'lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]' : ''"
+      >
+        <div v-if="media.length > 0" class="bg-muted lg:flex lg:items-center">
+          <MediaGallery
+            :media="media"
+            :title="post.title"
+            :request-reload="requestMediaReload"
+            class="w-full lg:sticky lg:top-6 lg:[&_img]:max-h-[calc(100vh-4rem)] lg:[&_video]:max-h-[calc(100vh-4rem)]"
+          />
+        </div>
 
         <div class="flex flex-col gap-4 p-5 lg:p-6">
           <div class="flex items-center gap-3">

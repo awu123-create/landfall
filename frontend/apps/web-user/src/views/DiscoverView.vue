@@ -62,7 +62,7 @@ function openPost(postId: string): void {
             type="button"
             role="tab"
             :aria-selected="sort === option.key"
-            class="rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted aria-[selected=true]:bg-foreground aria-[selected=true]:font-semibold aria-[selected=true]:text-background"
+            class="rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted aria-[selected=true]:bg-brand-soft aria-[selected=true]:font-semibold aria-[selected=true]:text-brand aria-[selected=true]:hover:bg-brand-soft"
             @click="changeSort(option.key)"
           >
             {{ option.label }}
