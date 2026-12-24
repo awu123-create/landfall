@@ -1,15 +1,25 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HlsModule, PlayableMedia } from "../models";
+import type { HlsErrorData, HlsModule, PlayableMedia } from "../models";
 import VideoPlayer from "../VideoPlayer.vue";
 
-type HlsErrorHandler = (event: string, data: { fatal?: boolean }) => void;
+type HlsErrorHandler = (event: string, data: HlsErrorData) => void;
 
-/** 触发 hls.js 替身登记的错误回调；未订阅说明组件漏了 instance.on，直接让用例失败。 */
-function fireHlsError(handler: HlsErrorHandler | null, fatal: boolean): void {
-  if (!handler) throw new Error("hls.js error handler 未订阅");
-  handler("hlsError", { fatal });
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
+
+async function flushAsync(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 const baseMedia: PlayableMedia = {
   assetId: "asset-1",
   mediaType: "VIDEO",
@@ -19,8 +29,50 @@ const baseMedia: PlayableMedia = {
   playMode: "RANGE",
 };
 
+function hlsMedia(url: string, assetId = "asset-1"): PlayableMedia {
+  return {
+    ...baseMedia,
+    assetId,
+    playMode: "HLS",
+    hlsUrl: url,
+  };
+}
+
+function createHlsHarness() {
+  const instances: FakeHls[] = [];
+  class FakeHls {
+    static isSupported(): boolean {
+      return true;
+    }
+
+    attachMedia = vi.fn();
+    loadSource = vi.fn();
+    destroy = vi.fn();
+    private errorHandler: HlsErrorHandler | null = null;
+
+    constructor() {
+      instances.push(this);
+    }
+
+    on(_event: string, callback: HlsErrorHandler): void {
+      this.errorHandler = callback;
+    }
+
+    emitError(data: HlsErrorData): void {
+      if (!this.errorHandler) throw new Error("hls.js error handler 未订阅");
+      this.errorHandler("hlsError", data);
+    }
+  }
+
+  return {
+    instances,
+    Hls: FakeHls as unknown as HlsModule,
+    loader: vi.fn(async () => FakeHls as unknown as HlsModule),
+  };
+}
+
 beforeEach(() => {
-  // 模拟 Chromium：有 MediaSource 时优先 hls.js（原生 canPlayType 不再作为依据）
+  // 模拟 Chromium：有 MediaSource 时优先 hls.js。
   Object.defineProperty(window, "MediaSource", {
     value: class {},
     configurable: true,
@@ -46,40 +98,23 @@ describe("VideoPlayer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("HLS 模式在浏览器不支持原生播放时交给 hls.js，并在流地址更新后重建", async () => {
-    const attachMedia = vi.fn();
-    const loadSource = vi.fn();
-    const destroy = vi.fn();
-    class FakeHls {
-      static isSupported(): boolean {
-        return true;
-      }
-
-      attachMedia = attachMedia;
-      loadSource = loadSource;
-      destroy = destroy;
-    }
-    const loader = vi.fn(async () => FakeHls as unknown as HlsModule);
-    const initialMedia = {
-      ...baseMedia,
-      playMode: "HLS" as const,
-      hlsUrl: "https://cdn.test/one.m3u8",
-    };
+  it("HLS 模式交给 hls.js，并在流地址更新后销毁旧实例再重建", async () => {
+    const { instances, loader } = createHlsHarness();
+    const initialMedia = hlsMedia("https://cdn.test/one.m3u8");
     const { getByLabelText, rerender } = render(VideoPlayer, {
       props: { media: initialMedia, hlsLoader: loader },
     });
 
-    await waitFor(() => expect(loadSource).toHaveBeenCalledWith("https://cdn.test/one.m3u8"));
-    expect(attachMedia).toHaveBeenCalled();
+    await waitFor(() => expect(instances).toHaveLength(1));
+    expect(instances[0]?.loadSource).toHaveBeenCalledWith("https://cdn.test/one.m3u8");
+    expect(instances[0]?.attachMedia).toHaveBeenCalled();
     expect((getByLabelText("视频播放器") as HTMLVideoElement).getAttribute("src") ?? "").toBe("");
 
-    await rerender({
-      media: { ...initialMedia, hlsUrl: "https://cdn.test/two.m3u8" },
-      hlsLoader: loader,
-    });
+    await rerender({ media: hlsMedia("https://cdn.test/two.m3u8"), hlsLoader: loader });
 
-    await waitFor(() => expect(loadSource).toHaveBeenCalledWith("https://cdn.test/two.m3u8"));
-    expect(destroy).toHaveBeenCalled();
+    await waitFor(() => expect(instances).toHaveLength(2));
+    expect(instances[0]?.destroy).toHaveBeenCalledTimes(1);
+    expect(instances[1]?.loadSource).toHaveBeenCalledWith("https://cdn.test/two.m3u8");
   });
 
   it("视频封面直接使用预签名 poster 地址", () => {
@@ -105,7 +140,7 @@ describe("VideoPlayer", () => {
 
     render(VideoPlayer, {
       props: {
-        media: { ...baseMedia, playMode: "HLS", hlsUrl: "https://cdn.test/index.m3u8" },
+        media: hlsMedia("https://cdn.test/index.m3u8"),
         hlsLoader: async () => UnsupportedHls as unknown as HlsModule,
       },
     });
@@ -113,7 +148,7 @@ describe("VideoPlayer", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("无法播放");
   });
 
-  it("完全没有 MediaSource 的环境（旧版 iOS Safari）才交给原生播放", () => {
+  it("完全没有 MediaSource 的环境交给 Safari 原生 HLS 播放", () => {
     Object.defineProperty(window, "MediaSource", {
       value: undefined,
       configurable: true,
@@ -122,9 +157,7 @@ describe("VideoPlayer", () => {
     HTMLMediaElement.prototype.canPlayType = () => "probably";
 
     const { getByLabelText } = render(VideoPlayer, {
-      props: {
-        media: { ...baseMedia, playMode: "HLS", hlsUrl: "https://cdn.test/index.m3u8" },
-      },
+      props: { media: hlsMedia("https://cdn.test/index.m3u8") },
     });
 
     expect((getByLabelText("视频播放器") as HTMLVideoElement).src).toContain(
@@ -132,272 +165,70 @@ describe("VideoPlayer", () => {
     );
   });
 
-  it("原生视频加载失败后先向上抛出重载事件，等新签名地址到达再重挂", async () => {
-    const { getByLabelText, getByRole, queryByRole, emitted, rerender } = render(VideoPlayer, {
-      props: { media: baseMedia },
-    });
-    const video = getByLabelText("视频播放器") as HTMLVideoElement;
-
-    await fireEvent.error(video);
-    expect(getByRole("alert").textContent).toContain("视频加载失败");
-
-    await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
-
-    expect(emitted().reload).toHaveLength(1);
-    expect(getByRole("alert").textContent).toContain("正在重新获取播放地址");
-
-    const renewed = "https://cdn.test/original.mp4?X-Amz-Signature=renewed";
-    await rerender({ media: { ...baseMedia, rawUrl: renewed } });
-    await waitFor(() => expect(video.src).toBe(renewed));
-    expect(queryByRole("alert")).toBeNull();
-  });
-});
-
-describe("VideoPlayer · 持久 404 与异步卸载", () => {
-  it("持久 404 时最多自动重签一次；手动重载先等新签名，不复用旧链接", async () => {
-    const handlers: Array<(...args: unknown[]) => void> = [];
-    const attachMedia = vi.fn();
-    const loadSource = vi.fn();
-    const destroy = vi.fn();
-    class StormHls {
-      static isSupported(): boolean {
-        return true;
-      }
-
-      attachMedia = attachMedia;
-      loadSource = loadSource;
-      destroy = destroy;
-      on(event: string, callback: (...args: unknown[]) => void): void {
-        if (event === "hlsError") handlers.push(callback);
-      }
-    }
-    const loader = vi.fn(async () => StormHls as unknown as HlsModule);
-    const media = {
-      ...baseMedia,
-      playMode: "HLS" as const,
-      hlsUrl: "https://cdn.test/index.m3u8?exp=1",
-    };
-    const { rerender, emitted, getByRole } = render(VideoPlayer, {
-      props: { media, hlsLoader: loader },
-    });
-    const fireFatal = () => {
-      const handler = handlers[handlers.length - 1];
-      if (!handler) throw new Error("hls.js error handler 未订阅");
-      handler("hlsError", { fatal: true });
-    };
-
-    await waitFor(() => expect(handlers).toHaveLength(1));
-    fireFatal();
-    expect(emitted().reload).toHaveLength(1);
-
-    await rerender({
-      media: { ...media, hlsUrl: "https://cdn.test/index.m3u8?exp=2" },
-      hlsLoader: loader,
-    });
-    await waitFor(() => expect(handlers).toHaveLength(2));
-    fireFatal();
-    expect(emitted().reload).toHaveLength(1);
-    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
-    expect(loadSource).toHaveBeenCalledTimes(2);
-
-    await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
-    expect(emitted().reload).toHaveLength(2);
-    expect(loadSource).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(/正在重新获取播放地址/)).toBeTruthy();
-
-    await rerender({
-      media: { ...media, hlsUrl: "https://cdn.test/index.m3u8?exp=3" },
-      hlsLoader: loader,
-    });
-    await waitFor(() =>
-      expect(loadSource).toHaveBeenLastCalledWith("https://cdn.test/index.m3u8?exp=3"),
-    );
-    await waitFor(() => expect(handlers).toHaveLength(3));
-    fireFatal();
-    expect(emitted().reload).toHaveLength(2);
-    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
-  });
-
-  it("Safari 原生 HLS 分支首次过期自动重签一次，再次失败停在错误态", async () => {
-    Object.defineProperty(window, "MediaSource", {
-      value: undefined,
-      configurable: true,
-      writable: true,
-    });
-    const media = {
-      ...baseMedia,
-      playMode: "HLS" as const,
-      hlsUrl: "https://cdn.test/index.m3u8?exp=1",
-    };
-    const { getByLabelText, emitted, rerender } = render(VideoPlayer, { props: { media } });
-    const video = getByLabelText("视频播放器") as HTMLVideoElement;
-
-    await fireEvent.error(video);
-    expect(emitted().reload).toHaveLength(1);
-    expect(screen.getByText(/正在重新获取播放地址/)).toBeTruthy();
-
-    await rerender({ media: { ...media, hlsUrl: "https://cdn.test/index.m3u8?exp=2" } });
-    await fireEvent.error(video);
-    expect(emitted().reload).toHaveLength(1);
-    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
-  });
-
-  it("异步加载 hls.js 期间卸载不会创建吸附到旧实例的播放器", async () => {
-    const deferred: { resolve?: (mod: HlsModule) => void } = {};
-    const loader = vi.fn(
-      () =>
-        new Promise<HlsModule>((resolve) => {
-          deferred.resolve = resolve;
-        }),
-    );
-    const attachMedia = vi.fn();
-    const loadSource = vi.fn();
-    class LateHls {
-      static isSupported(): boolean {
-        return true;
-      }
-
-      attachMedia = attachMedia;
-      loadSource = loadSource;
-      destroy = vi.fn();
-    }
-    const { unmount } = render(VideoPlayer, {
+  it("非致命 hls.js 错误不改变播放器状态", async () => {
+    const { instances, loader } = createHlsHarness();
+    const requestReload = vi.fn(async () => true);
+    render(VideoPlayer, {
       props: {
-        media: { ...baseMedia, playMode: "HLS", hlsUrl: "https://cdn.test/index.m3u8" },
+        media: hlsMedia("https://cdn.test/index.m3u8"),
         hlsLoader: loader,
+        requestReload,
       },
     });
 
-    unmount();
-    deferred.resolve?.(LateHls as unknown as HlsModule);
-    await Promise.resolve();
-    await Promise.resolve();
+    await waitFor(() => expect(instances).toHaveLength(1));
+    instances[0]?.emitError({ fatal: false });
 
-    expect(attachMedia).not.toHaveBeenCalled();
-    expect(loadSource).not.toHaveBeenCalled();
-  });
-});
-
-describe("VideoPlayer · hls.js 错误处理", () => {
-  it("致命错误首次自动请求重签，并展示恢复中的提示", async () => {
-    let onHandler: ((event: string, data: { fatal?: boolean }) => void) | null = null;
-    class FakeHls {
-      static isSupported(): boolean {
-        return true;
-      }
-
-      attachMedia = vi.fn();
-      loadSource = vi.fn();
-      destroy = vi.fn();
-      on = (_event: string, callback: (event: string, data: { fatal?: boolean }) => void): void => {
-        onHandler = callback;
-      };
-    }
-    const loader = vi.fn(async () => FakeHls as unknown as HlsModule);
-
-    const rendered = render(VideoPlayer, {
-      props: {
-        media: { ...baseMedia, playMode: "HLS", hlsUrl: "https://cdn.test/index.m3u8" },
-        hlsLoader: loader,
-      },
-    });
-
-    await waitFor(() => expect(onHandler).not.toBeNull());
-    fireHlsError(onHandler, true);
-
-    await waitFor(() => expect(rendered.emitted("reload")).toHaveLength(1));
-    expect(await screen.findByText(/正在重新获取播放地址/)).toBeTruthy();
-  });
-
-  it("同一地址再次致命错误时不再自动重签，转为可手动重试", async () => {
-    let onHandler: ((event: string, data: { fatal?: boolean }) => void) | null = null;
-    class FakeHls {
-      static isSupported(): boolean {
-        return true;
-      }
-
-      attachMedia = vi.fn();
-      loadSource = vi.fn();
-      destroy = vi.fn();
-      on = (_event: string, callback: (event: string, data: { fatal?: boolean }) => void): void => {
-        onHandler = callback;
-      };
-    }
-    const loader = vi.fn(async () => FakeHls as unknown as HlsModule);
-
-    const rendered = render(VideoPlayer, {
-      props: {
-        media: { ...baseMedia, playMode: "HLS", hlsUrl: "https://cdn.test/index.m3u8" },
-        hlsLoader: loader,
-      },
-    });
-
-    await waitFor(() => expect(onHandler).not.toBeNull());
-    fireHlsError(onHandler, true);
-    fireHlsError(onHandler, true);
-
-    await waitFor(() => expect(screen.getByText(/视频加载失败，请稍后重试/)).toBeTruthy());
-    expect(rendered.emitted("reload")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "重新加载媒体" })).toBeTruthy();
-  });
-
-  it("非致命错误不改变播放器状态", async () => {
-    let onHandler: ((event: string, data: { fatal?: boolean }) => void) | null = null;
-    class FakeHls {
-      static isSupported(): boolean {
-        return true;
-      }
-
-      attachMedia = vi.fn();
-      loadSource = vi.fn();
-      destroy = vi.fn();
-      on = (_event: string, callback: (event: string, data: { fatal?: boolean }) => void): void => {
-        onHandler = callback;
-      };
-    }
-    const loader = vi.fn(async () => FakeHls as unknown as HlsModule);
-
-    const rendered = render(VideoPlayer, {
-      props: {
-        media: { ...baseMedia, playMode: "HLS", hlsUrl: "https://cdn.test/index.m3u8" },
-        hlsLoader: loader,
-      },
-    });
-
-    await waitFor(() => expect(onHandler).not.toBeNull());
-    fireHlsError(onHandler, false);
-
-    expect(rendered.emitted("reload")).toBeUndefined();
+    expect(requestReload).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "重新加载媒体" })).toBeNull();
   });
 });
 
-describe("VideoPlayer 签名重载后续播", () => {
-  it("首次致命错误后重取签名，并在新地址 loadedmetadata 时回到原播放位置", async () => {
-    const errors: Array<(...args: unknown[]) => void> = [];
-    class ResumeHls {
-      static isSupported(): boolean {
-        return true;
-      }
-
-      attachMedia = vi.fn();
-      loadSource = vi.fn();
-      destroy = vi.fn();
-
-      on(event: string, callback: (...args: unknown[]) => void): void {
-        if (event === "hlsError") errors.push(callback);
-      }
-    }
-    const loader = vi.fn(async () => ResumeHls as unknown as HlsModule);
-
-    const { container, rerender, emitted } = render(VideoPlayer, {
+describe("VideoPlayer 状态恢复", () => {
+  it("持续 404 换签新地址后仍失败时，同一素材只自动重签一次", async () => {
+    const { instances, loader } = createHlsHarness();
+    const requestReload = vi.fn<() => Promise<boolean>>();
+    const rendered = render(VideoPlayer, {
       props: {
-        media: {
-          ...baseMedia,
-          playMode: "HLS",
-          hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=1&sig=x",
-        },
+        media: hlsMedia("https://cdn.test/expired-1.m3u8"),
         hlsLoader: loader,
+        requestReload,
+      },
+    });
+    requestReload.mockImplementation(async () => {
+      await rendered.rerender({
+        media: hlsMedia("https://cdn.test/expired-2.m3u8"),
+        hlsLoader: loader,
+        requestReload,
+      });
+      return true;
+    });
+
+    await waitFor(() => expect(instances).toHaveLength(1));
+    instances[0]?.emitError({ fatal: true, type: "network", details: "404" });
+
+    await waitFor(() => expect(instances).toHaveLength(2));
+    expect(requestReload).toHaveBeenCalledTimes(1);
+    expect(instances[0]?.destroy).toHaveBeenCalledTimes(1);
+    expect(instances[1]?.loadSource).toHaveBeenCalledWith("https://cdn.test/expired-2.m3u8");
+
+    instances[0]?.emitError({ fatal: true });
+    instances[1]?.emitError({ fatal: true, type: "network", details: "404" });
+
+    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
+    expect(requestReload).toHaveBeenCalledTimes(1);
+    expect(instances).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "重新加载媒体" })).toBeTruthy();
+  });
+
+  it("手动重载严格等待父层刷新，刷新成功但 URL 相同时才重挂并保留续播位置", async () => {
+    const { instances, loader } = createHlsHarness();
+    const requestReload = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false);
+    const { container, getByRole } = render(VideoPlayer, {
+      props: {
+        media: hlsMedia("https://cdn.test/same.m3u8"),
+        hlsLoader: loader,
+        requestReload,
       },
     });
     const video = container.querySelector("video") as HTMLVideoElement;
@@ -410,23 +241,183 @@ describe("VideoPlayer 签名重载后续播", () => {
       },
     });
 
-    await waitFor(() => expect(errors).toHaveLength(1));
-    const notify = errors[0];
-    expect(notify).toBeDefined();
-    notify?.("hlsError", { fatal: true });
-    expect(emitted().reload).toHaveLength(1);
+    await waitFor(() => expect(instances).toHaveLength(1));
+    instances[0]?.emitError({ fatal: true });
+    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
+    expect(instances).toHaveLength(1);
+    expect(loader).toHaveBeenCalledTimes(1);
 
-    await rerender({
-      media: {
-        ...baseMedia,
-        playMode: "HLS",
-        hlsUrl: "/api/v1/public/media/a/index.m3u8?exp=2&sig=y",
-      },
-      hlsLoader: loader,
+    const parentRefresh = deferred<boolean>();
+    requestReload.mockImplementationOnce(() => parentRefresh.promise);
+    await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
+    await waitFor(() => expect(requestReload).toHaveBeenCalledTimes(2));
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(instances).toHaveLength(1);
+
+    parentRefresh.resolve(true);
+    await waitFor(() => expect(instances).toHaveLength(2));
+    expect(instances[1]?.loadSource).toHaveBeenCalledWith("https://cdn.test/same.m3u8");
+
+    currentTime = 0;
+    await fireEvent(video, new Event("loadedmetadata"));
+    expect(currentTime).toBe(42);
+  });
+
+  it("loader 乱序返回时只挂载最新世代", async () => {
+    const firstLoader = deferred<HlsModule>();
+    const secondLoader = deferred<HlsModule>();
+    const { instances, Hls } = createHlsHarness();
+    const loader = vi
+      .fn<() => Promise<HlsModule>>()
+      .mockImplementationOnce(() => firstLoader.promise)
+      .mockImplementationOnce(() => secondLoader.promise);
+    const { rerender } = render(VideoPlayer, {
+      props: { media: hlsMedia("https://cdn.test/one.m3u8"), hlsLoader: loader },
     });
+
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(1));
+    await rerender({ media: hlsMedia("https://cdn.test/two.m3u8"), hlsLoader: loader });
     await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
 
-    video.dispatchEvent(new Event("loadedmetadata"));
-    expect(currentTime).toBe(42);
+    firstLoader.resolve(Hls);
+    await flushAsync();
+    expect(instances).toHaveLength(0);
+
+    secondLoader.resolve(Hls);
+    await waitFor(() => expect(instances).toHaveLength(1));
+    expect(instances[0]?.loadSource).toHaveBeenCalledWith("https://cdn.test/two.m3u8");
+  });
+
+  it("loader 等待期间卸载后不再创建实例", async () => {
+    const pendingLoader = deferred<HlsModule>();
+    const { instances, Hls } = createHlsHarness();
+    const loader = vi.fn(() => pendingLoader.promise);
+    const { unmount } = render(VideoPlayer, {
+      props: { media: hlsMedia("https://cdn.test/one.m3u8"), hlsLoader: loader },
+    });
+
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(1));
+    unmount();
+    pendingLoader.resolve(Hls);
+    await flushAsync();
+
+    expect(instances).toHaveLength(0);
+  });
+
+  it("Safari 原生 HLS 首次 error 自动换签并续播，第二次失败停止自动恢复", async () => {
+    Object.defineProperty(window, "MediaSource", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    const requestReload = vi.fn<() => Promise<boolean>>();
+    const rendered = render(VideoPlayer, {
+      props: {
+        media: hlsMedia("https://cdn.test/native-1.m3u8"),
+        requestReload,
+      },
+    });
+    requestReload.mockImplementation(async () => {
+      await rendered.rerender({
+        media: hlsMedia("https://cdn.test/native-2.m3u8"),
+        requestReload,
+      });
+      return true;
+    });
+    const video = rendered.getByLabelText("视频播放器") as HTMLVideoElement;
+    video.load = vi.fn();
+    let currentTime = 36;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => {
+        currentTime = value;
+      },
+    });
+
+    await fireEvent.error(video);
+    await waitFor(() => expect(video.src).toContain("native-2.m3u8"));
+    expect(requestReload).toHaveBeenCalledTimes(1);
+    expect(video.load).not.toHaveBeenCalled();
+
+    currentTime = 0;
+    await fireEvent(video, new Event("loadedmetadata"));
+    expect(currentTime).toBe(36);
+
+    await fireEvent.error(video);
+    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
+    expect(requestReload).toHaveBeenCalledTimes(1);
+    expect(video.load).not.toHaveBeenCalled();
+  });
+
+  it("刷新成功但新地址立刻失败时保留错误态与重载按钮", async () => {
+    const { instances, Hls } = createHlsHarness();
+    class UnsupportedHls {
+      static isSupported(): boolean {
+        return false;
+      }
+
+      attachMedia = vi.fn();
+      loadSource = vi.fn();
+      destroy = vi.fn();
+    }
+    const loader = vi
+      .fn<() => Promise<HlsModule>>()
+      .mockResolvedValueOnce(Hls)
+      .mockResolvedValue(UnsupportedHls as unknown as HlsModule);
+    const requestReload = vi.fn<() => Promise<boolean>>();
+    const rendered = render(VideoPlayer, {
+      props: {
+        media: hlsMedia("https://cdn.test/expired-1.m3u8"),
+        hlsLoader: loader,
+        requestReload,
+      },
+    });
+    requestReload.mockImplementation(async () => {
+      await rendered.rerender({
+        media: hlsMedia("https://cdn.test/expired-2.m3u8"),
+        hlsLoader: loader,
+        requestReload,
+      });
+      return true;
+    });
+
+    await waitFor(() => expect(instances).toHaveLength(1));
+    instances[0]?.emitError({ fatal: true, type: "network", details: "404" });
+
+    // 等所有微任务落地后看最终态：watcher 重挂写下的错误不能被 recoverMedia 的 URL 变化分支抹掉。
+    await waitFor(() => expect(requestReload).toHaveBeenCalledTimes(1));
+    await flushAsync();
+    await flushAsync();
+    await flushAsync();
+    expect(screen.getByRole("alert").textContent).toContain("无法播放");
+    expect(screen.getByRole("button", { name: "重新加载媒体" })).toBeTruthy();
+  });
+
+  it("hlsUrl 未变而 rawUrl 变化时只重挂一次", async () => {
+    const { instances, loader } = createHlsHarness();
+    const requestReload = vi.fn<() => Promise<boolean>>();
+    const initial = hlsMedia("https://cdn.test/same.m3u8");
+    const rendered = render(VideoPlayer, {
+      props: { media: initial, hlsLoader: loader, requestReload },
+    });
+    requestReload.mockImplementation(async () => {
+      await rendered.rerender({
+        media: { ...initial, rawUrl: `${initial.rawUrl}?X-Amz-Signature=renewed` },
+        hlsLoader: loader,
+        requestReload,
+      });
+      return true;
+    });
+
+    await waitFor(() => expect(instances).toHaveLength(1));
+    instances[0]?.emitError({ fatal: true, type: "network", details: "404" });
+
+    await waitFor(() => expect(instances).toHaveLength(2));
+    await flushAsync();
+    await flushAsync();
+    expect(instances).toHaveLength(2);
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(instances[1]?.loadSource).toHaveBeenCalledWith("https://cdn.test/same.m3u8");
   });
 });

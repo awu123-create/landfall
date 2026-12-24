@@ -16,6 +16,8 @@ const summaryMutation = usePostSummaryMutation(() => props.postId);
 
 const summary = ref<AiPostSummaryResp | null>(null);
 const notice = ref<AiErrorNotice | null>(null);
+/** 本地上下文内的加载态：切帖/切号后旧请求在途也不该让新上下文继续转圈并禁用按钮。 */
+const isGenerating = ref(false);
 /** 请求代际：切帖 / 切号 / 发起新请求都会递增，只有仍是最新代际的响应才允许写回。 */
 let activeRequest = 0;
 
@@ -24,6 +26,7 @@ let activeRequest = 0;
 watch([() => props.postId, () => authSession.token], () => {
   summary.value = null;
   notice.value = null;
+  isGenerating.value = false;
 });
 
 async function handleGenerateSummary(): Promise<void> {
@@ -39,6 +42,7 @@ async function handleGenerateSummary(): Promise<void> {
     requestId !== activeRequest ||
     authSession.token !== requestToken ||
     props.postId !== requestPostId;
+  isGenerating.value = true;
 
   try {
     const result = await summaryMutation.mutateAsync();
@@ -50,6 +54,8 @@ async function handleGenerateSummary(): Promise<void> {
       return;
     }
     notice.value = describeAiError(error);
+  } finally {
+    if (!isStale()) isGenerating.value = false;
   }
 }
 </script>
@@ -70,20 +76,20 @@ async function handleGenerateSummary(): Promise<void> {
         type="button"
         size="sm"
         variant="outline"
-        :disabled="summaryMutation.isPending.value"
+        :disabled="isGenerating"
         @click="handleGenerateSummary"
       >
         <RefreshCw
           v-if="summary"
-          :class="['size-3.5', summaryMutation.isPending.value ? 'animate-spin' : '']"
+          :class="['size-3.5', isGenerating ? 'animate-spin' : '']"
           aria-hidden="true"
         />
         <Sparkles v-else class="size-3.5" aria-hidden="true" />
-        {{ summaryMutation.isPending.value ? "正在总结…" : summary ? "重新生成" : "生成 AI 总结" }}
+        {{ isGenerating ? "正在总结…" : summary ? "重新生成" : "生成 AI 总结" }}
       </Button>
     </div>
 
-    <div v-if="summaryMutation.isPending.value" class="space-y-2">
+    <div v-if="isGenerating" class="space-y-2">
       <Skeleton class="h-4 w-3/4" />
       <Skeleton class="h-4 w-full" />
       <Skeleton class="h-4 w-2/3" />

@@ -31,6 +31,8 @@ const assistMutation = usePublishAssistMutation();
 
 const result = ref<AiPublishAssistResp | null>(null);
 const notice = ref<AiErrorNotice | null>(null);
+/** 本地上下文内的加载态：切号后旧请求在途也不该让新账号继续转圈并禁用按钮。 */
+const isAssisting = ref(false);
 const normalizedExistingTags = computed(() => normalizeTagNames(props.existingTags));
 /** 请求代际：切号或再次生成都会递增，旧账号的慢响应不再写回。 */
 let activeRequest = 0;
@@ -41,6 +43,7 @@ watch(
   () => {
     result.value = null;
     notice.value = null;
+    isAssisting.value = false;
   },
 );
 
@@ -63,6 +66,7 @@ async function runAssist(): Promise<void> {
   const requestToken = authSession.token;
   const requestId = ++activeRequest;
   const isStale = (): boolean => requestId !== activeRequest || authSession.token !== requestToken;
+  isAssisting.value = true;
 
   try {
     const response = await assistMutation.mutateAsync({
@@ -78,6 +82,8 @@ async function runAssist(): Promise<void> {
       return;
     }
     notice.value = describeAiError(error);
+  } finally {
+    if (!isStale()) isAssisting.value = false;
   }
 }
 
@@ -103,11 +109,11 @@ function isTagAdopted(tag: string): boolean {
         type="button"
         size="sm"
         variant="secondary"
-        :disabled="disabled || assistMutation.isPending.value"
+        :disabled="disabled || isAssisting"
         @click="runAssist"
       >
         <Sparkles class="size-3.5" aria-hidden="true" />
-        {{ assistMutation.isPending.value ? "生成建议中…" : "生成 AI 建议" }}
+        {{ isAssisting ? "生成建议中…" : "生成 AI 建议" }}
       </Button>
     </div>
 

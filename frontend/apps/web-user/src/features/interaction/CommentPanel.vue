@@ -28,6 +28,18 @@ const reportPreset = ref<string | null>(null);
 const reportOther = ref("");
 const reportMessage = ref<string | null>(null);
 
+interface LocalPending {
+  generation: number;
+  token: symbol;
+}
+
+/** 上下文世代：切帖或切号即递增，在途请求的迟到响应一律丢弃。 */
+let contextGeneration = 0;
+const createPending = ref<LocalPending | null>(null);
+const deletePending = ref<(LocalPending & { commentId: string }) | null>(null);
+const likePending = ref<(LocalPending & { commentId: string }) | null>(null);
+const reportPending = ref<LocalPending | null>(null);
+
 /** 举报预设原因：与产品约定一致；选「其他说明」时必须填写补充说明。 */
 const REPORT_PRESETS = ["垃圾广告", "不友善言论", "违法违规", "其他说明"] as const;
 
@@ -53,8 +65,11 @@ function flattenCommentPages(pages: readonly PageResultCommentItemResp[]) {
 }
 
 const viewerId = computed(() => currentUserQuery.data.value?.userId ?? null);
-/** /auth/me 返回前不知道当前访问者身份：暂隐删除与举报按钮，避免误把本人评论标成可举报。 */
-const viewerReady = computed(() => viewerId.value !== null);
+/**
+ * /auth/me 返回前不知道当前访问者身份：暂隐删除与举报按钮，避免误把本人评论标成可举报。
+ * 游客（无 token）不受影响：按钮保持可见，点击后拉起登录框。
+ */
+const isViewerResolved = computed(() => !authSession.token || currentUserQuery.isSuccess.value);
 const reportResolvedReason = computed(() => {
   if (!reportPreset.value) return "";
   if (reportPreset.value === "其他说明") return reportOther.value.trim();
@@ -71,22 +86,23 @@ function resetReportState(): void {
   reportMessage.value = null;
 }
 
+// 切帖或切号：递增上下文世代并清空全部本地上下文；在途请求的迟到响应由世代守卫丢弃。
 watch(
-  () => props.postId,
+  [() => props.postId, () => authSession.token],
   () => {
+    contextGeneration += 1;
     content.value = "";
     replyTo.value = null;
     expandedRootId.value = null;
     errorMessage.value = null;
     resetReportState();
+    createPending.value = null;
+    deletePending.value = null;
+    likePending.value = null;
+    reportPending.value = null;
   },
+  { flush: "sync" },
 );
-
-// 切号后旧账号的举报展开态、成功提示与回复目标都失效，全部复位避免串号展示。
-watch(viewerId, () => {
-  replyTo.value = null;
-  resetReportState();
-});
 
 function openLogin(notice: string): boolean {
   if (authSession.token) return false;
@@ -100,28 +116,39 @@ async function submit(): Promise<void> {
   const text = content.value.trim();
   if (text.length === 0) return;
   const targetRootId = replyTo.value?.rootId ?? null;
+  const pending = { generation: contextGeneration, token: Symbol("create") };
+  createPending.value = pending;
   try {
     await createMutation.mutateAsync({ parentId: replyTo.value?.commentId, content: text });
+    if (pending.generation !== contextGeneration) return;
     content.value = "";
     replyTo.value = null;
     expandedRootId.value = targetRootId;
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) return;
     if (isApiError(error) && error.code === 40003) {
       errorMessage.value = "该评论不可回复或已被删除";
       return;
     }
     errorMessage.value = isApiError(error) ? error.message : "评论失败，请稍后重试";
+  } finally {
+    if (createPending.value?.token === pending.token) createPending.value = null;
   }
 }
 
 async function remove(commentId: string): Promise<void> {
   errorMessage.value = null;
+  const pending = { generation: contextGeneration, token: Symbol("delete"), commentId };
+  deletePending.value = pending;
   try {
     await deleteMutation.mutateAsync(commentId);
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) return;
     errorMessage.value = isApiError(error) ? error.message : "删除失败，请稍后重试";
+  } finally {
+    if (deletePending.value?.token === pending.token) deletePending.value = null;
   }
 }
 
@@ -142,11 +169,20 @@ function changeSort(next: CommentSort): void {
 async function toggleCommentLike(comment: { commentId: string; liked?: boolean }): Promise<void> {
   errorMessage.value = null;
   if (openLogin("登录后即可点赞")) return;
+  const pending = {
+    generation: contextGeneration,
+    token: Symbol("like"),
+    commentId: comment.commentId,
+  };
+  likePending.value = pending;
   try {
     await commentLikeMutation.mutateAsync({ commentId: comment.commentId, like: !comment.liked });
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) return;
     errorMessage.value = isApiError(error) ? error.message : "点赞失败，请稍后重试";
+  } finally {
+    if (likePending.value?.token === pending.token) likePending.value = null;
   }
 }
 
@@ -169,17 +205,23 @@ async function submitReport(): Promise<void> {
   const reason = reportResolvedReason.value;
   if (!target || reason.length === 0) return;
   reportMessage.value = null;
+  const pending = { generation: contextGeneration, token: Symbol("report") };
+  reportPending.value = pending;
   try {
     await commentReportMutation.mutateAsync({ commentId: target.commentId, reason });
+    if (pending.generation !== contextGeneration) return;
     // 成功提示在表单外展示，折叠表单后仍能看到回执。
     reportMessage.value = "已收到举报，管理员会尽快处理";
     closeReport();
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && error.code === 40004) {
       reportMessage.value = "不能举报自己的评论";
       return;
     }
     reportMessage.value = isApiError(error) ? error.message : "举报失败，请稍后重试";
+  } finally {
+    if (reportPending.value?.token === pending.token) reportPending.value = null;
   }
 }
 
@@ -275,21 +317,23 @@ function loadMoreReplies(): void {
           :class="comment.liked ? 'text-brand' : 'text-muted-foreground hover:text-foreground'"
           :aria-label="`点赞评论 ${comment.nickname}`"
           :aria-pressed="comment.liked"
+          :disabled="likePending?.commentId === comment.commentId"
           @click="toggleCommentLike(comment)"
         >
           {{ comment.liked ? "♥" : "♡" }} {{ comment.likeCount ?? 0 }}
         </button>
         <button
-          v-if="viewerReady && comment.userId === viewerId"
+          v-if="isViewerResolved && comment.userId === viewerId"
           type="button"
           class="text-muted-foreground hover:text-destructive"
           :aria-label="`删除 ${comment.nickname} 的评论：${comment.content.slice(0, 20)}`"
+          :disabled="deletePending?.commentId === comment.commentId"
           @click="remove(comment.commentId)"
         >
           删除
         </button>
         <button
-          v-if="viewerReady && comment.userId !== viewerId"
+          v-if="isViewerResolved && comment.userId !== viewerId"
           type="button"
           class="text-muted-foreground hover:text-destructive"
           :aria-label="`举报 ${comment.nickname} 的评论`"
@@ -354,7 +398,7 @@ function loadMoreReplies(): void {
           <Button
             type="button"
             size="sm"
-            :disabled="commentReportMutation.isPending.value || reportResolvedReason.length === 0"
+            :disabled="reportPending !== null || reportResolvedReason.length === 0"
             @click="submitReport"
           >
             提交举报
@@ -420,21 +464,23 @@ function loadMoreReplies(): void {
               :class="reply.liked ? 'text-brand' : 'hover:text-foreground'"
               :aria-label="`点赞评论 ${reply.nickname}`"
               :aria-pressed="reply.liked"
+              :disabled="likePending?.commentId === reply.commentId"
               @click="toggleCommentLike(reply)"
             >
               {{ reply.liked ? "♥" : "♡" }} {{ reply.likeCount ?? 0 }}
             </button>
             <button
-              v-if="viewerReady && reply.userId === viewerId"
+              v-if="isViewerResolved && reply.userId === viewerId"
               type="button"
               class="hover:text-destructive"
               :aria-label="`删除 ${reply.nickname} 的回复：${reply.content.slice(0, 20)}`"
+              :disabled="deletePending?.commentId === reply.commentId"
               @click="remove(reply.commentId)"
             >
               删除
             </button>
             <button
-              v-if="viewerReady && reply.userId !== viewerId"
+              v-if="isViewerResolved && reply.userId !== viewerId"
               type="button"
               class="hover:text-destructive"
               :aria-label="`举报 ${reply.nickname} 的评论`"
@@ -481,9 +527,7 @@ function loadMoreReplies(): void {
               <Button
                 type="button"
                 size="sm"
-                :disabled="
-                  commentReportMutation.isPending.value || reportResolvedReason.length === 0
-                "
+                :disabled="reportPending !== null || reportResolvedReason.length === 0"
                 @click="submitReport"
               >
                 提交举报
@@ -567,8 +611,8 @@ function loadMoreReplies(): void {
         aria-label="评论内容"
       />
       <div class="flex items-center gap-2">
-        <Button type="button" size="sm" :disabled="createMutation.isPending.value" @click="submit">
-          {{ createMutation.isPending.value ? "提交中…" : "发布" }}
+        <Button type="button" size="sm" :disabled="createPending !== null" @click="submit">
+          {{ createPending ? "提交中…" : "发布" }}
         </Button>
         <p v-if="errorMessage" role="alert" class="text-xs text-destructive">{{ errorMessage }}</p>
       </div>

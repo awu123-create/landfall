@@ -14,9 +14,9 @@ import {
   useMockHandlers,
 } from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
-import { fireEvent, render, waitFor } from "@testing-library/vue";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { http } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import SensitiveWordsPanel from "../SensitiveWordsPanel.vue";
 
@@ -63,14 +63,17 @@ async function renderPanel(initialPath = "/words") {
     },
   });
 
-  return render(SensitiveWordsPanel, {
+  const result = render(SensitiveWordsPanel, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }], router],
     },
   });
+  return { ...result, router };
 }
 
 describe("SensitiveWordsPanel", () => {
+  afterEach(cleanup);
+
   beforeEach(() => {
     listSensitiveWordsMock.mockReset();
     createSensitiveWordMock.mockReset();
@@ -135,5 +138,34 @@ describe("SensitiveWordsPanel", () => {
     const alert = await findByRole("alert");
     expect(alert.textContent).toContain("无权管理敏感词库");
     expect(alert.textContent).toContain("trace-word-403");
+  });
+
+  it("切换级别或启用状态会丢弃未提交的关键词草稿，外部路由变化仍同步输入框", async () => {
+    listSensitiveWordsMock.mockResolvedValue(createPage([createWord()]));
+
+    const { findByLabelText, findByRole, router } = await renderPanel("/words?keyword=已生效");
+    const keywordInput = (await findByLabelText("关键词")) as HTMLInputElement;
+    expect(keywordInput.value).toBe("已生效");
+
+    await fireEvent.update(keywordInput, "未提交关键词");
+    expect(keywordInput.value).toBe("未提交关键词");
+    await fireEvent.change(await findByRole("combobox", { name: "敏感级别" }), {
+      target: { value: "HIGH" },
+    });
+
+    await waitFor(() => expect(router.currentRoute.value.query.level).toBe("HIGH"));
+    expect(keywordInput.value).toBe("已生效");
+
+    await fireEvent.update(keywordInput, "另一份草稿");
+    expect(keywordInput.value).toBe("另一份草稿");
+    await fireEvent.change(await findByRole("combobox", { name: "启用状态" }), {
+      target: { value: "true" },
+    });
+
+    await waitFor(() => expect(router.currentRoute.value.query.enabled).toBe("true"));
+    expect(keywordInput.value).toBe("已生效");
+
+    await router.push("/words?keyword=外部路由");
+    await waitFor(() => expect(keywordInput.value).toBe("外部路由"));
   });
 });

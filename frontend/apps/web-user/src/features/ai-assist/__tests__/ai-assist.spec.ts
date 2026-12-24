@@ -230,4 +230,33 @@ describe("ai-assist components", () => {
     expect(queryByTestId("ai-summary-content")).toBeNull();
     expect(queryByTestId("ai-summary-notice")).toBeNull();
   });
+
+  it("切号后旧请求仍在途时，新上下文不再转圈且按钮恢复可用", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const { plugins } = createTestPlugins();
+    const auth = useAuthSessionStore();
+    const deferred: { resolve?: (value: AiPostSummaryResp) => void } = {};
+    summarizePostMock.mockImplementation(
+      () =>
+        new Promise<AiPostSummaryResp>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+    const { getByRole, queryByRole } = render(AiSummaryCard, {
+      props: { postId: "post-1" },
+      global: { plugins },
+    });
+
+    await fireEvent.click(getByRole("button", { name: "生成 AI 总结" }));
+    await waitFor(() => expect(summarizePostMock).toHaveBeenCalledWith("post-1"));
+    expect(getByRole("button", { name: "正在总结…" })).toHaveProperty("disabled", true);
+
+    auth.setToken("tok-2");
+    await waitFor(() => expect(queryByRole("button", { name: "正在总结…" })).toBeNull());
+    expect(getByRole("button", { name: "生成 AI 总结" })).toHaveProperty("disabled", false);
+
+    deferred.resolve?.({ postSummary: "旧账号的总结", commentSummary: "旧账号的评论总结" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(queryByRole("button", { name: "正在总结…" })).toBeNull();
+  });
 });
