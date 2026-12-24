@@ -23,6 +23,7 @@ export type MockInteractionAction = "like" | "unlike" | "collect" | "uncollect";
 const states = new Map<string, PostInteractionStateResp>();
 const ratings = new Map<string, { sum: number; count: number; myScore: number | undefined }>();
 const comments = new Map<string, CommentItemResp[]>();
+let nextCommentId = 0;
 
 export function mockInteractionState(
   postId: string,
@@ -113,7 +114,16 @@ export function mockComments(
     const items = all.filter((item) => item.rootId === params.rootId);
     return { items, page: 1, pageSize: 20, total: items.length, hasMore: false };
   }
-  const roots = all.filter((item) => !item.rootId);
+  const roots = all
+    .filter((item) => !item.rootId)
+    .map((root) => {
+      const rootReplies = all.filter((item) => item.rootId === root.commentId);
+      return {
+        ...root,
+        replyCount: rootReplies.length,
+        replies: rootReplies.slice(0, 2),
+      };
+    });
   const ordered =
     params.sort === "HOT"
       ? [...roots].sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
@@ -125,7 +135,7 @@ export function mockCreateComment(postId: string, req: CreateCommentReq): Commen
   const all = comments.get(postId) ?? [];
   const parent = req.parentId ? all.find((item) => item.commentId === req.parentId) : undefined;
   const item: CommentItemResp = {
-    commentId: `mock-comment-${Date.now()}`,
+    commentId: `mock-comment-${Date.now()}-${++nextCommentId}`,
     postId,
     userId: "mock-user",
     nickname: "我",
@@ -138,12 +148,21 @@ export function mockCreateComment(postId: string, req: CreateCommentReq): Commen
     liked: false,
     replies: [],
   };
+  if (item.rootId) {
+    const root = all.find((comment) => comment.commentId === item.rootId);
+    if (root) root.replyCount = (root.replyCount ?? 0) + 1;
+  }
   comments.set(postId, [item, ...all]);
   return item;
 }
 
 export function mockDeleteComment(postId: string, commentId: string): void {
   const all = comments.get(postId) ?? [];
+  const target = all.find((item) => item.commentId === commentId);
+  if (target?.rootId) {
+    const root = all.find((item) => item.commentId === target.rootId);
+    if (root) root.replyCount = Math.max(0, (root.replyCount ?? 0) - 1);
+  }
   comments.set(
     postId,
     all.filter((item) => item.commentId !== commentId),
@@ -157,6 +176,7 @@ export function mockToggleCommentLike(
   like: boolean,
 ): { likeCount: number; liked: boolean } {
   const all = comments.get(postId) ?? [];
+  // 存储层是扁平列表，但根评论的 replies 预览也持有同一批对象；两处都查，避免只命中预览副本。
   const target = all
     .flatMap((item) => [item, ...(item.replies ?? [])])
     .find((item) => item.commentId === commentId);

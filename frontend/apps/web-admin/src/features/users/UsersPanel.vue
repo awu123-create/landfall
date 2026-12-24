@@ -138,8 +138,14 @@ function resetFilters(): void {
   applyFilters({ keyword: "", status: "", page: 1 });
 }
 
+/** 即时筛选入口：丢弃未提交的关键词草稿，避免输入框与已生效条件不一致。 */
+function discardKeywordDraft(): void {
+  keywordDraft.value = filters.value.keyword;
+}
+
 function changeStatus(event: Event): void {
   const status = (event.target as HTMLSelectElement).value as UserStatusFilter;
+  discardKeywordDraft();
   applyFilters({ status, page: 1 });
 }
 

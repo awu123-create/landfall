@@ -29,6 +29,22 @@ const selectedTagIds = ref<string[]>(parsedCriteria.value.criteria.tagIds ?? [])
 const hotTagsQuery = useHotTagsQuery(50);
 const hotTags = computed(() => hotTagsQuery.data.value ?? []);
 
+/** URL 名称仅用于展示；数量不齐时不能错位套用，改由热门标签或短 UUID 补齐。 */
+const routeTagNames = computed(() => {
+  const raw = route.query.tagNames;
+  const values = Array.isArray(raw) ? raw : [raw];
+  return values.map((value) => (typeof value === "string" ? value.trim() : ""));
+});
+const selectedTags = computed(() => {
+  const ids = parsedCriteria.value.criteria.tagIds ?? [];
+  const alignedHints = routeTagNames.value.length === ids.length ? routeTagNames.value : [];
+  return ids.map((id, index) => ({
+    id,
+    name:
+      alignedHints[index] || hotTags.value.find((tag) => tag.tagId === id)?.name || id.slice(0, 8),
+  }));
+});
+
 /** 多选：再次点击已选标签即取消；多个标签之间是「同时包含」的 AND 语义。 */
 function toggleTag(tagId: string): void {
   const next = selectedTagIds.value.includes(tagId)
@@ -71,13 +87,33 @@ function submit(): void {
     name: "search",
     query: {
       ...(keyword.value.trim() ? { keyword: keyword.value.trim() } : {}),
-      ...(selectedTagIds.value.length > 0 ? { tagIds: selectedTagIds.value } : {}),
+      ...(selectedTagIds.value.length > 0
+        ? {
+            tagIds: selectedTagIds.value,
+            tagNames: selectedTagIds.value.map(
+              (id) =>
+                selectedTags.value.find((tag) => tag.id === id)?.name ??
+                hotTags.value.find((tag) => tag.tagId === id)?.name ??
+                id.slice(0, 8),
+            ),
+          }
+        : {}),
       ...(contentType.value ? { type: contentType.value } : {}),
       ...(from.value ? { from: from.value } : {}),
       ...(to.value ? { to: to.value } : {}),
       ...(sort.value && sort.value !== "LATEST" ? { sort: sort.value } : {}),
     },
   });
+}
+
+function clearFilters(): void {
+  keyword.value = "";
+  contentType.value = "";
+  sort.value = "LATEST";
+  from.value = "";
+  to.value = "";
+  selectedTagIds.value = [];
+  void router.replace({ name: "search", query: {} });
 }
 
 function loadMore(): void {
@@ -163,6 +199,36 @@ function openPost(postId: string): void {
               @change="submit"
             />
           </label>
+        </div>
+
+        <div
+          v-if="selectedTags.length > 0"
+          class="flex flex-wrap items-center gap-2 text-sm"
+          aria-label="当前已选标签"
+        >
+          <span class="text-muted-foreground">已选标签</span>
+          <span
+            v-for="tag in selectedTags"
+            :key="tag.id"
+            class="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2.5 py-1 text-xs text-brand"
+          >
+            #{{ tag.name }}
+            <button
+              type="button"
+              class="rounded-full hover:bg-brand/10"
+              :aria-label="`移除标签 ${tag.name}`"
+              @click="toggleTag(tag.id)"
+            >
+              ×
+            </button>
+          </span>
+          <button
+            type="button"
+            class="text-xs text-muted-foreground hover:text-foreground"
+            @click="clearFilters"
+          >
+            清空筛选
+          </button>
         </div>
 
         <div v-if="hotTags.length > 0" class="flex flex-wrap items-center gap-2 text-sm">

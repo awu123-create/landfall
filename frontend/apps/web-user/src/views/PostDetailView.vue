@@ -141,7 +141,7 @@ async function requestMediaReload(): Promise<boolean> {
             <RouterLink
               v-for="tag in post.tags"
               :key="tag.tagId"
-              :to="{ name: 'search', query: { tagIds: tag.tagId } }"
+              :to="{ name: 'search', query: { tagIds: tag.tagId, tagNames: tag.name } }"
               class="rounded-full bg-brand-soft px-2.5 py-1 text-xs text-brand hover:underline"
               :aria-label="`查看标签 ${tag.name} 的作品`"
             >

@@ -2,7 +2,12 @@
 import type { CreatePostReq, CreatePostReqVisibility } from "@landfall/shared";
 import { Button, Input, Label, Textarea } from "@landfall/ui";
 import { computed, ref } from "vue";
-import { AiPublishHelper, appendSummaryToContent, mergeAdoptedTags } from "@/features/ai-assist";
+import {
+  AiPublishHelper,
+  appendSummaryToContent,
+  dedupeTagNames,
+  mergeAdoptedTags,
+} from "@/features/ai-assist";
 import { useHotTagsQuery } from "@/features/feed";
 import {
   FALLBACK_LIMITS,
@@ -25,19 +30,19 @@ const visibility = ref<CreatePostReqVisibility>(props.initial?.visibility ?? "PU
 const tagInput = ref((props.initial?.tagNames ?? []).join(", "));
 const assets = ref<UploadedMedia[]>(toUploaded(props.initial?.media ?? []));
 const isUploading = ref(false);
-const fieldErrors = ref<{ title?: string; content?: string; tags?: string; media?: string }>({});
+const fieldErrors = ref<{ title?: string; content?: string; media?: string }>({});
 const submitError = ref<string | null>(null);
 
 const limitsQuery = useUploadLimitsQuery();
 const limits = computed(() => limitsQuery.data.value ?? FALLBACK_LIMITS);
 const mutation = useSavePostMutation();
 
-/** 热门标签快捷点选：与已填标签去重，并受「最多 10 个标签」限制。 */
+/** 热门标签快捷点选：只合并去重，数量超限由派生校验提示，不静默丢标签。 */
 const hotTagsQuery = useHotTagsQuery(20);
 const hotTags = computed(() => hotTagsQuery.data.value ?? []);
 
 function adoptHotTag(name: string): void {
-  const merged = mergeAdoptedTags(parsedTags.value, [name]).slice(0, 10);
+  const merged = mergeAdoptedTags(parsedTags.value, [name]);
   tagInput.value = merged.join(", ");
 }
 const isSubmitting = computed(() => mutation.isPending.value || isUploading.value);
@@ -60,17 +65,15 @@ function toUploaded(media: PlayableMedia[]): UploadedMedia[] {
 }
 
 function parseTags(): string[] {
-  return Array.from(
-    new Set(
-      tagInput.value
-        .split(/[,，\s]+/)
-        .map((tag) => tag.trim().replace(/^#+/, ""))
-        .filter(Boolean),
-    ),
-  );
+  return dedupeTagNames(tagInput.value.split(/[,，\n]+/));
 }
 
 const parsedTags = computed(() => parseTags());
+const tagError = computed(() => {
+  if (parsedTags.value.length > 10) return "最多 10 个标签";
+  if (parsedTags.value.some((tag) => tag.length > 50)) return "单个标签不能超过 50 字";
+  return null;
+});
 
 function adoptAiTag(tag: string): void {
   tagInput.value = mergeAdoptedTags(parsedTags.value, [tag]).join(", ");
@@ -105,19 +108,15 @@ async function handleSubmit(): Promise<void> {
 
   const trimmedTitle = title.value.trim();
   const trimmedContent = content.value.trim();
-  const tagNames = parseTags();
+  const tagNames = parsedTags.value;
 
   if (!trimmedTitle) fieldErrors.value.title = "标题不能为空";
   else if (trimmedTitle.length > 100) fieldErrors.value.title = "标题不能超过 100 字";
   if (!trimmedContent) fieldErrors.value.content = "正文不能为空";
-  if (tagNames.length > 10) fieldErrors.value.tags = "最多 10 个标签";
-  else if (tagNames.some((tag) => tag.length > 50)) {
-    fieldErrors.value.tags = "单个标签不能超过 50 字";
-  }
   const mediaError = validateMedia();
   if (mediaError) fieldErrors.value.media = mediaError;
 
-  if (Object.keys(fieldErrors.value).length > 0) return;
+  if (tagError.value || Object.keys(fieldErrors.value).length > 0) return;
 
   const req: CreatePostReq = {
     title: trimmedTitle,
@@ -189,7 +188,7 @@ async function handleSubmit(): Promise<void> {
           +{{ tag.name }}
         </button>
       </div>
-      <p v-if="fieldErrors.tags" class="text-xs text-destructive">{{ fieldErrors.tags }}</p>
+      <p v-if="tagError" class="text-xs text-destructive">{{ tagError }}</p>
     </div>
 
     <AiPublishHelper
@@ -207,7 +206,7 @@ async function handleSubmit(): Promise<void> {
     <p v-if="isUploading" class="text-xs text-muted-foreground">素材上传中，完成后即可提交</p>
 
     <div class="flex justify-end">
-      <Button type="submit" :disabled="isSubmitting">{{ submitLabel }}</Button>
+      <Button type="submit" :disabled="isSubmitting || Boolean(tagError)">{{ submitLabel }}</Button>
     </div>
   </form>
 </template>

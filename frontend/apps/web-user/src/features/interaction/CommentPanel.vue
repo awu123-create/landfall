@@ -24,12 +24,24 @@ const expandedRootId = ref<string | null>(null);
 const errorMessage = ref<string | null>(null);
 const sort = ref<CommentSort>("LATEST");
 const reportTarget = ref<{ commentId: string; nickname: string } | null>(null);
-const reportPreset = ref<string | null>(null);
-const reportOther = ref("");
-const reportMessage = ref<string | null>(null);
-
-/** 举报预设原因：与产品约定一致；选「其他说明」时必须填写补充说明。 */
 const REPORT_PRESETS = ["垃圾广告", "不友善言论", "违法违规", "其他说明"] as const;
+const reportPreset = ref<(typeof REPORT_PRESETS)[number] | null>(null);
+const reportCustomReason = ref("");
+const reportReason = computed(() =>
+  reportPreset.value === "其他说明" ? reportCustomReason.value : (reportPreset.value ?? ""),
+);
+const reportMessage = ref<{ kind: "success" | "error"; text: string } | null>(null);
+
+interface LocalPending {
+  generation: number;
+  token: symbol;
+}
+
+let contextGeneration = 0;
+const createPending = ref<LocalPending | null>(null);
+const deletePending = ref<(LocalPending & { commentId: string }) | null>(null);
+const likePending = ref<(LocalPending & { commentId: string }) | null>(null);
+const reportPending = ref<LocalPending | null>(null);
 
 const commentsQuery = useCommentsQuery(() => props.postId, sort);
 const repliesQuery = useRepliesQuery(
@@ -53,40 +65,30 @@ function flattenCommentPages(pages: readonly PageResultCommentItemResp[]) {
 }
 
 const viewerId = computed(() => currentUserQuery.data.value?.userId ?? null);
-/** /auth/me 返回前不知道当前访问者身份：暂隐删除与举报按钮，避免误把本人评论标成可举报。 */
-const viewerReady = computed(() => viewerId.value !== null);
-const reportResolvedReason = computed(() => {
-  if (!reportPreset.value) return "";
-  if (reportPreset.value === "其他说明") return reportOther.value.trim();
-  return reportPreset.value;
-});
+const isViewerResolved = computed(() => !authSession.token || currentUserQuery.isSuccess.value);
 const items = computed(() => flattenCommentPages(commentsQuery.data.value?.pages ?? []));
 const total = computed(() => commentsQuery.data.value?.pages[0]?.total ?? 0);
 const replies = computed(() => flattenCommentPages(repliesQuery.data.value?.pages ?? []));
 
-function resetReportState(): void {
-  reportTarget.value = null;
-  reportPreset.value = null;
-  reportOther.value = "";
-  reportMessage.value = null;
-}
-
 watch(
-  () => props.postId,
+  [() => props.postId, () => authSession.token],
   () => {
+    contextGeneration += 1;
     content.value = "";
     replyTo.value = null;
     expandedRootId.value = null;
     errorMessage.value = null;
-    resetReportState();
+    reportTarget.value = null;
+    reportPreset.value = null;
+    reportCustomReason.value = "";
+    reportMessage.value = null;
+    createPending.value = null;
+    deletePending.value = null;
+    likePending.value = null;
+    reportPending.value = null;
   },
+  { flush: "sync" },
 );
-
-// 切号后旧账号的举报展开态、成功提示与回复目标都失效，全部复位避免串号展示。
-watch(viewerId, () => {
-  replyTo.value = null;
-  resetReportState();
-});
 
 function openLogin(notice: string): boolean {
   if (authSession.token) return false;
@@ -100,28 +102,39 @@ async function submit(): Promise<void> {
   const text = content.value.trim();
   if (text.length === 0) return;
   const targetRootId = replyTo.value?.rootId ?? null;
+  const pending = { generation: contextGeneration, token: Symbol("create") };
+  createPending.value = pending;
   try {
     await createMutation.mutateAsync({ parentId: replyTo.value?.commentId, content: text });
+    if (pending.generation !== contextGeneration) return;
     content.value = "";
     replyTo.value = null;
     expandedRootId.value = targetRootId;
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) return;
     if (isApiError(error) && error.code === 40003) {
       errorMessage.value = "该评论不可回复或已被删除";
       return;
     }
     errorMessage.value = isApiError(error) ? error.message : "评论失败，请稍后重试";
+  } finally {
+    if (createPending.value?.token === pending.token) createPending.value = null;
   }
 }
 
 async function remove(commentId: string): Promise<void> {
   errorMessage.value = null;
+  const pending = { generation: contextGeneration, token: Symbol("delete"), commentId };
+  deletePending.value = pending;
   try {
     await deleteMutation.mutateAsync(commentId);
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) return;
     errorMessage.value = isApiError(error) ? error.message : "删除失败，请稍后重试";
+  } finally {
+    if (deletePending.value?.token === pending.token) deletePending.value = null;
   }
 }
 
@@ -142,11 +155,20 @@ function changeSort(next: CommentSort): void {
 async function toggleCommentLike(comment: { commentId: string; liked?: boolean }): Promise<void> {
   errorMessage.value = null;
   if (openLogin("登录后即可点赞")) return;
+  const pending = {
+    generation: contextGeneration,
+    token: Symbol("like"),
+    commentId: comment.commentId,
+  };
+  likePending.value = pending;
   try {
     await commentLikeMutation.mutateAsync({ commentId: comment.commentId, like: !comment.liked });
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) return;
     errorMessage.value = isApiError(error) ? error.message : "点赞失败，请稍后重试";
+  } finally {
+    if (likePending.value?.token === pending.token) likePending.value = null;
   }
 }
 
@@ -154,32 +176,42 @@ function startReport(commentId: string, nickname: string): void {
   if (openLogin("登录后即可举报")) return;
   reportTarget.value = { commentId, nickname };
   reportPreset.value = null;
-  reportOther.value = "";
+  reportCustomReason.value = "";
   reportMessage.value = null;
 }
 
-function closeReport(): void {
+function cancelReport(): void {
   reportTarget.value = null;
   reportPreset.value = null;
-  reportOther.value = "";
+  reportCustomReason.value = "";
 }
 
 async function submitReport(): Promise<void> {
   const target = reportTarget.value;
-  const reason = reportResolvedReason.value;
+  const reason = reportReason.value.trim();
   if (!target || reason.length === 0) return;
   reportMessage.value = null;
+  const pending = { generation: contextGeneration, token: Symbol("report") };
+  reportPending.value = pending;
   try {
     await commentReportMutation.mutateAsync({ commentId: target.commentId, reason });
-    // 成功提示在表单外展示，折叠表单后仍能看到回执。
-    reportMessage.value = "已收到举报，管理员会尽快处理";
-    closeReport();
+    if (pending.generation !== contextGeneration) return;
+    reportMessage.value = { kind: "success", text: "已收到举报，管理员会尽快处理" };
+    reportTarget.value = null;
+    reportPreset.value = null;
+    reportCustomReason.value = "";
   } catch (error) {
+    if (pending.generation !== contextGeneration) return;
     if (isApiError(error) && error.code === 40004) {
-      reportMessage.value = "不能举报自己的评论";
+      reportMessage.value = { kind: "error", text: "不能举报自己的评论" };
       return;
     }
-    reportMessage.value = isApiError(error) ? error.message : "举报失败，请稍后重试";
+    reportMessage.value = {
+      kind: "error",
+      text: isApiError(error) ? error.message : "举报失败，请稍后重试",
+    };
+  } finally {
+    if (reportPending.value?.token === pending.token) reportPending.value = null;
   }
 }
 
@@ -275,21 +307,23 @@ function loadMoreReplies(): void {
           :class="comment.liked ? 'text-brand' : 'text-muted-foreground hover:text-foreground'"
           :aria-label="`点赞评论 ${comment.nickname}`"
           :aria-pressed="comment.liked"
+          :disabled="likePending?.commentId === comment.commentId"
           @click="toggleCommentLike(comment)"
         >
           {{ comment.liked ? "♥" : "♡" }} {{ comment.likeCount ?? 0 }}
         </button>
         <button
-          v-if="viewerReady && comment.userId === viewerId"
+          v-if="isViewerResolved && comment.userId === viewerId"
           type="button"
           class="text-muted-foreground hover:text-destructive"
           :aria-label="`删除 ${comment.nickname} 的评论：${comment.content.slice(0, 20)}`"
+          :disabled="deletePending?.commentId === comment.commentId"
           @click="remove(comment.commentId)"
         >
           删除
         </button>
         <button
-          v-if="viewerReady && comment.userId !== viewerId"
+          v-if="isViewerResolved && comment.userId !== viewerId"
           type="button"
           class="text-muted-foreground hover:text-destructive"
           :aria-label="`举报 ${comment.nickname} 的评论`"
@@ -314,55 +348,6 @@ function loadMoreReplies(): void {
         >
           展开 {{ comment.replyCount }} 条回复
         </button>
-      </div>
-
-      <div
-        v-if="reportTarget?.commentId === comment.commentId"
-        class="flex flex-col gap-2 rounded-md border border-border p-2"
-        data-testid="report-form"
-      >
-        <p class="text-xs text-muted-foreground">举报 @{{ reportTarget?.nickname }} 的评论</p>
-        <div role="radiogroup" aria-label="举报原因" class="flex flex-wrap gap-1.5">
-          <button
-            v-for="preset in REPORT_PRESETS"
-            :key="preset"
-            type="button"
-            role="radio"
-            class="rounded-full border px-2.5 py-0.5 text-xs"
-            :class="
-              reportPreset === preset
-                ? 'border-brand bg-brand/10 text-brand'
-                : 'border-border text-muted-foreground hover:text-foreground'
-            "
-            :aria-checked="reportPreset === preset"
-            :aria-pressed="reportPreset === preset"
-            @click="reportPreset = preset"
-          >
-            {{ preset }}
-          </button>
-        </div>
-        <textarea
-          v-if="reportPreset === '其他说明'"
-          v-model="reportOther"
-          rows="2"
-          maxlength="200"
-          class="w-full rounded-md border border-border bg-background p-1.5 text-xs"
-          placeholder="请补充说明举报原因"
-          aria-label="举报补充说明"
-        />
-        <div class="flex items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            :disabled="commentReportMutation.isPending.value || reportResolvedReason.length === 0"
-            @click="submitReport"
-          >
-            提交举报
-          </Button>
-          <button type="button" class="text-xs text-muted-foreground" @click="closeReport">
-            取消
-          </button>
-        </div>
       </div>
 
       <div
@@ -420,78 +405,30 @@ function loadMoreReplies(): void {
               :class="reply.liked ? 'text-brand' : 'hover:text-foreground'"
               :aria-label="`点赞评论 ${reply.nickname}`"
               :aria-pressed="reply.liked"
+              :disabled="likePending?.commentId === reply.commentId"
               @click="toggleCommentLike(reply)"
             >
               {{ reply.liked ? "♥" : "♡" }} {{ reply.likeCount ?? 0 }}
             </button>
             <button
-              v-if="viewerReady && reply.userId === viewerId"
+              v-if="isViewerResolved && reply.userId === viewerId"
               type="button"
               class="hover:text-destructive"
               :aria-label="`删除 ${reply.nickname} 的回复：${reply.content.slice(0, 20)}`"
+              :disabled="deletePending?.commentId === reply.commentId"
               @click="remove(reply.commentId)"
             >
               删除
             </button>
             <button
-              v-if="viewerReady && reply.userId !== viewerId"
+              v-if="isViewerResolved && reply.userId !== viewerId"
               type="button"
               class="hover:text-destructive"
-              :aria-label="`举报 ${reply.nickname} 的评论`"
+              :aria-label="`举报 ${reply.nickname} 的回复`"
               @click="startReport(reply.commentId, reply.nickname)"
             >
               举报
             </button>
-          </div>
-          <div
-            v-if="reportTarget?.commentId === reply.commentId"
-            class="mt-1 flex flex-col gap-2 rounded-md border border-border p-2"
-            data-testid="report-form"
-          >
-            <p class="text-xs text-muted-foreground">举报 @{{ reportTarget?.nickname }} 的回复</p>
-            <div role="radiogroup" aria-label="举报原因" class="flex flex-wrap gap-1.5">
-              <button
-                v-for="preset in REPORT_PRESETS"
-                :key="`reply-${preset}`"
-                type="button"
-                role="radio"
-                class="rounded-full border px-2.5 py-0.5 text-xs"
-                :class="
-                  reportPreset === preset
-                    ? 'border-brand bg-brand/10 text-brand'
-                    : 'border-border text-muted-foreground hover:text-foreground'
-                "
-                :aria-checked="reportPreset === preset"
-                :aria-pressed="reportPreset === preset"
-                @click="reportPreset = preset"
-              >
-                {{ preset }}
-              </button>
-            </div>
-            <textarea
-              v-if="reportPreset === '其他说明'"
-              v-model="reportOther"
-              rows="2"
-              maxlength="200"
-              class="w-full rounded-md border border-border bg-background p-1.5 text-xs"
-              placeholder="请补充说明举报原因"
-              aria-label="举报补充说明"
-            />
-            <div class="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                :disabled="
-                  commentReportMutation.isPending.value || reportResolvedReason.length === 0
-                "
-                @click="submitReport"
-              >
-                提交举报
-              </Button>
-              <button type="button" class="text-xs text-muted-foreground" @click="closeReport">
-                取消
-              </button>
-            </div>
           </div>
         </div>
 
@@ -522,6 +459,61 @@ function loadMoreReplies(): void {
     </article>
 
     <div
+      v-if="reportTarget"
+      class="flex flex-col gap-2 rounded-md border border-border p-2"
+      data-testid="report-form"
+    >
+      <p class="text-xs text-muted-foreground">举报 @{{ reportTarget.nickname }} 的评论</p>
+      <div class="flex flex-wrap gap-2" role="group" aria-label="举报原因预设">
+        <button
+          v-for="preset in REPORT_PRESETS"
+          :key="preset"
+          type="button"
+          class="rounded-full border border-border px-2.5 py-1 text-xs"
+          :class="
+            reportPreset === preset
+              ? 'border-brand bg-brand-soft text-brand'
+              : 'text-muted-foreground hover:bg-muted'
+          "
+          :aria-pressed="reportPreset === preset"
+          @click="reportPreset = preset"
+        >
+          {{ preset }}
+        </button>
+      </div>
+      <textarea
+        v-if="reportPreset === '其他说明'"
+        v-model="reportCustomReason"
+        rows="2"
+        maxlength="200"
+        class="w-full rounded-md border border-border bg-background p-1.5 text-xs"
+        placeholder="请补充举报原因（最多 200 字）"
+        aria-label="举报原因"
+      />
+      <div class="flex items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          :disabled="reportPending !== null || reportReason.trim().length === 0"
+          @click="submitReport"
+        >
+          {{ reportPending ? "提交中…" : "提交举报" }}
+        </Button>
+        <button type="button" class="text-xs text-muted-foreground" @click="cancelReport">
+          取消
+        </button>
+      </div>
+    </div>
+    <p
+      v-if="reportMessage"
+      class="text-xs"
+      :class="reportMessage.kind === 'success' ? 'text-muted-foreground' : 'text-destructive'"
+      :role="reportMessage.kind === 'success' ? 'status' : 'alert'"
+    >
+      {{ reportMessage.text }}
+    </p>
+
+    <div
       v-if="commentsQuery.isFetchNextPageError.value"
       class="flex items-center gap-2 text-xs text-destructive"
       role="alert"
@@ -543,16 +535,6 @@ function loadMoreReplies(): void {
       {{ commentsQuery.isFetchingNextPage.value ? "加载中…" : "加载更多评论" }}
     </Button>
 
-    <p
-      v-if="reportMessage"
-      role="status"
-      data-testid="report-feedback"
-      class="text-xs"
-      :class="reportMessage.startsWith('已收到') ? 'text-muted-foreground' : 'text-destructive'"
-    >
-      {{ reportMessage }}
-    </p>
-
     <div class="flex flex-col gap-2">
       <p v-if="replyTo" class="text-xs text-muted-foreground">
         正在回复 @{{ replyTo.nickname }}
@@ -567,8 +549,8 @@ function loadMoreReplies(): void {
         aria-label="评论内容"
       />
       <div class="flex items-center gap-2">
-        <Button type="button" size="sm" :disabled="createMutation.isPending.value" @click="submit">
-          {{ createMutation.isPending.value ? "提交中…" : "发布" }}
+        <Button type="button" size="sm" :disabled="createPending !== null" @click="submit">
+          {{ createPending ? "提交中…" : "发布" }}
         </Button>
         <p v-if="errorMessage" role="alert" class="text-xs text-destructive">{{ errorMessage }}</p>
       </div>

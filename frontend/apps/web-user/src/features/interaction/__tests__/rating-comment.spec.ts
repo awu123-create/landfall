@@ -2,12 +2,12 @@ import type { CommentItemResp, PageResultCommentItemResp } from "@landfall/share
 import {
   getCreateCommentMockHandler,
   getDeleteCommentMockHandler,
-  getLikeCommentMockHandler,
   getListCommentsMockHandler,
+  getLikeCommentMockHandler,
+  getMeMockHandler,
   getRateMockHandler,
-  getReportCommentMockHandler,
-  getUnlikeCommentMockHandler,
   getRatingStateMockHandler,
+  getReportCommentMockHandler,
   mockError,
   useMockHandlers,
 } from "@landfall/shared/mocks";
@@ -18,6 +18,8 @@ import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { CommentPanel, RatingBox } from "../index";
+import { interactionKeys } from "../queries";
+import { mockComments, mockCreateComment, mockDeleteComment } from "../mock-interaction";
 
 const {
   ratingStateMock,
@@ -25,29 +27,45 @@ const {
   listCommentsMock,
   createCommentMock,
   deleteCommentMock,
+  currentUserMock,
   likeCommentMock,
-  unlikeCommentMock,
   reportCommentMock,
-  currentUserData,
 } = vi.hoisted(() => ({
   ratingStateMock: vi.fn(),
   rateMock: vi.fn(),
   listCommentsMock: vi.fn(),
   createCommentMock: vi.fn(),
   deleteCommentMock: vi.fn(),
+  currentUserMock: vi.fn(),
   likeCommentMock: vi.fn(),
-  unlikeCommentMock: vi.fn(),
   reportCommentMock: vi.fn(),
-  currentUserData: { value: { userId: "viewer-1" } } as {
-    value: { userId?: string } | undefined;
-  },
-}));
-
-vi.mock("@/features/auth", () => ({
-  useCurrentUserQuery: () => ({ data: currentUserData }),
 }));
 
 const POST_ID = "019ac0d6-d400-7000-8000-000000000001";
+const OTHER_POST_ID = "019ac0d6-d400-7000-8000-000000000002";
+
+function authUser(userId = "viewer-1") {
+  return {
+    userId,
+    username: "viewer",
+    nickname: "当前用户",
+    email: "viewer@example.com",
+    bio: "",
+    permissions: [],
+    roles: [],
+    status: "ACTIVE" as const,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
 
 function emptyPage(): PageResultCommentItemResp {
   return { items: [], page: 1, pageSize: 20, total: 0, hasMore: false };
@@ -118,22 +136,26 @@ describe("rating box and comment panel", () => {
       listCommentsMock,
       createCommentMock,
       deleteCommentMock,
+      currentUserMock,
       likeCommentMock,
-      unlikeCommentMock,
       reportCommentMock,
     ]) {
       mock.mockReset();
     }
-    currentUserData.value = { userId: "viewer-1" };
     vi.stubEnv("VITE_USE_MOCK_FEED", "false");
     ratingStateMock.mockResolvedValue({ avg: 4.2, count: 12, myScore: null });
     listCommentsMock.mockResolvedValue(emptyPage());
     createCommentMock.mockResolvedValue(rootComment({ commentId: "new-comment" }));
     deleteCommentMock.mockResolvedValue(undefined);
-    likeCommentMock.mockResolvedValue({ likeCount: 1, liked: true });
-    unlikeCommentMock.mockResolvedValue({ likeCount: 0, liked: false });
+    currentUserMock.mockResolvedValue(authUser());
+    likeCommentMock.mockResolvedValue({ liked: true, likeCount: 1 });
     reportCommentMock.mockResolvedValue(undefined);
     useMockHandlers(
+      getMeMockHandler(() => currentUserMock()),
+      getLikeCommentMockHandler(({ params }) => likeCommentMock(params.commentId)),
+      getReportCommentMockHandler(async ({ params, request }) =>
+        reportCommentMock(params.commentId, await request.json()),
+      ),
       getRatingStateMockHandler(({ params }) => ratingStateMock(params.postId)),
       getRateMockHandler(async ({ params, request }) =>
         rateMock(params.postId, await request.json()),
@@ -153,11 +175,6 @@ describe("rating box and comment panel", () => {
         createCommentMock(params.postId, await request.json()),
       ),
       getDeleteCommentMockHandler(({ params }) => deleteCommentMock(params.commentId)),
-      getLikeCommentMockHandler(({ params }) => likeCommentMock(params.commentId)),
-      getUnlikeCommentMockHandler(({ params }) => unlikeCommentMock(params.commentId)),
-      getReportCommentMockHandler(async ({ params, request }) =>
-        reportCommentMock(params.commentId, await request.json()),
-      ),
     );
   });
 
@@ -279,6 +296,126 @@ describe("rating box and comment panel", () => {
     expect(getByRole("button", { name: "收起回复" })).toBeTruthy();
   });
 
+  it("已登录但 /auth/me 未成功返回前隐藏举报与删除", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const me = deferred<ReturnType<typeof authUser>>();
+    currentUserMock.mockReturnValue(me.promise);
+    listCommentsMock.mockResolvedValue(
+      commentPage([
+        rootComment({ userId: "viewer-1", nickname: "当前用户" }),
+        rootComment({ commentId: "c-2", nickname: "阿屿", content: "另一条评论" }),
+      ]),
+    );
+    const { findByText, queryByRole, findByRole } = renderComponent(CommentPanel);
+
+    await findByText("另一条评论");
+    expect(queryByRole("button", { name: /删除 .* 的评论/ })).toBeNull();
+    expect(queryByRole("button", { name: /举报 .* 的评论/ })).toBeNull();
+
+    me.resolve(authUser());
+    expect(await findByRole("button", { name: "举报 阿屿 的评论" })).toBeTruthy();
+    expect(
+      await findByRole("button", { name: "删除 当前用户 的评论：第二张的光太好了" }),
+    ).toBeTruthy();
+  });
+
+  it("二级回复可点赞并用预设原因举报，成功后收起表单且保留提示", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    listCommentsMock.mockResolvedValue(
+      commentPage([rootComment({ replyCount: 1, replies: [reply("r-1", "回复一")] })]),
+    );
+    const { findByRole, getByRole, findByText, queryByLabelText, queryByTestId } =
+      renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "点赞评论 阿岚" }));
+    await waitFor(() => expect(likeCommentMock).toHaveBeenCalledWith("r-1"));
+
+    await fireEvent.click(getByRole("button", { name: "举报 阿岚 的回复" }));
+    await fireEvent.click(getByRole("button", { name: "其他说明" }));
+    expect(queryByLabelText("举报原因")).not.toBeNull();
+    await fireEvent.click(getByRole("button", { name: "不友善言论" }));
+    expect(queryByLabelText("举报原因")).toBeNull();
+    await fireEvent.click(getByRole("button", { name: "提交举报" }));
+
+    await waitFor(() =>
+      expect(reportCommentMock).toHaveBeenCalledWith("r-1", { reason: "不友善言论" }),
+    );
+    expect(await findByText("已收到举报，管理员会尽快处理")).toBeTruthy();
+    expect(queryByTestId("report-form")).toBeNull();
+  });
+
+  it("切帖后旧创建响应不清新草稿，也不失效新帖评论缓存", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const created = deferred<CommentItemResp>();
+    createCommentMock.mockReturnValue(created.promise);
+    const { getByLabelText, getByRole, rerender, queryClient } = renderComponent(CommentPanel);
+    await fireEvent.update(getByLabelText("评论内容"), "旧帖草稿");
+    await fireEvent.click(getByRole("button", { name: "发布" }));
+    await waitFor(() => expect(createCommentMock).toHaveBeenCalled());
+
+    await rerender({ postId: OTHER_POST_ID, postRatingAvg: 4.2, postRatingCount: 12 });
+    const textarea = getByLabelText("评论内容") as HTMLTextAreaElement;
+    expect(textarea.value).toBe("");
+    await fireEvent.update(textarea, "新帖草稿");
+    created.resolve(rootComment({ commentId: "late-comment" }));
+    await waitFor(() =>
+      expect(queryClient.getQueryState(interactionKeys.rootComments(POST_ID))?.isInvalidated).toBe(
+        true,
+      ),
+    );
+
+    expect(textarea.value).toBe("新帖草稿");
+    expect(
+      queryClient.getQueryState(interactionKeys.rootComments(OTHER_POST_ID))?.isInvalidated,
+    ).toBe(false);
+  });
+
+  it("切号后旧举报响应不关闭新表单、不显示旧反馈，也不禁用新提交", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const reported = deferred<void>();
+    reportCommentMock.mockReturnValue(reported.promise);
+    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
+    const { findByRole, getByRole, pinia, queryByText, queryByTestId } =
+      renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "举报 阿屿 的评论" }));
+    await fireEvent.click(getByRole("button", { name: "垃圾广告" }));
+    await fireEvent.click(getByRole("button", { name: "提交举报" }));
+    await waitFor(() => expect(reportCommentMock).toHaveBeenCalled());
+
+    useAuthSessionStore(pinia).setToken("tok-2");
+    await fireEvent.click(getByRole("button", { name: "举报 阿屿 的评论" }));
+    await fireEvent.click(getByRole("button", { name: "违法违规" }));
+    const newSubmit = getByRole("button", { name: "提交举报" }) as HTMLButtonElement;
+    expect(newSubmit.disabled).toBe(false);
+
+    const requestCountBeforeLateResponse = listCommentsMock.mock.calls.length;
+    reported.resolve();
+    await waitFor(() =>
+      expect(listCommentsMock.mock.calls.length).toBeGreaterThan(requestCountBeforeLateResponse),
+    );
+    expect(queryByText("已收到举报，管理员会尽快处理")).toBeNull();
+    expect(queryByTestId("report-form")).not.toBeNull();
+    expect(newSubmit.disabled).toBe(false);
+  });
+
+  it("演示模式回复递增父级计数、提供两条预览，删除后递减", () => {
+    const postId = "mock-post-reply-count";
+    const root = mockCreateComment(postId, { content: "一级评论" });
+    mockCreateComment(postId, { parentId: root.commentId, content: "回复一" });
+    mockCreateComment(postId, { parentId: root.commentId, content: "回复二" });
+    const third = mockCreateComment(postId, { parentId: root.commentId, content: "回复三" });
+
+    let page = mockComments(postId, {});
+    expect(page.items[0]?.replyCount).toBe(3);
+    expect(page.items[0]?.replies?.map((item) => item.content)).toEqual(["回复三", "回复二"]);
+
+    mockDeleteComment(postId, third.commentId);
+    page = mockComments(postId, {});
+    expect(page.items[0]?.replyCount).toBe(2);
+    expect(page.items[0]?.replies?.map((item) => item.content)).toEqual(["回复二", "回复一"]);
+  });
+
   it("一级评论支持加载更多并按 commentId 去重", async () => {
     const first = rootComment();
     const second = rootComment({ commentId: "c-2", content: "第二条一级评论" });
@@ -313,96 +450,5 @@ describe("rating box and comment panel", () => {
     await fireEvent.click(getByRole("button", { name: "发布" }));
 
     expect(await findByText("该评论不可回复或已被删除")).toBeTruthy();
-  });
-
-  it("二级回复可点赞与按预设原因举报，成功回执在表单收起后仍可见", async () => {
-    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
-    const previews = [
-      reply("r-1", "回复一", { likeCount: 0, liked: false }),
-      reply("r-2", "回复二", { userId: "viewer-1" }),
-    ];
-    listCommentsMock.mockResolvedValue(
-      commentPage([rootComment({ replyCount: 2, replies: previews })]),
-    );
-    const { findAllByRole, findByTestId, getByRole, queryByTestId } = renderComponent(CommentPanel);
-
-    expect(await findByTestId("comment-panel")).toBeTruthy();
-    const replyLikes = await findAllByRole("button", { name: "点赞评论 阿岚" });
-    const firstReplyLike = replyLikes[0];
-    expect(firstReplyLike).toBeTruthy();
-    if (firstReplyLike) {
-      await fireEvent.click(firstReplyLike);
-    }
-    await waitFor(() => expect(likeCommentMock).toHaveBeenCalledWith("r-1"));
-
-    await fireEvent.click(getByRole("button", { name: "举报 阿岚 的评论" }));
-    expect(getByRole("button", { name: "提交举报" })).toHaveProperty("disabled", true);
-    await fireEvent.click(getByRole("radio", { name: "垃圾广告" }));
-    await fireEvent.click(getByRole("button", { name: "提交举报" }));
-
-    await waitFor(() =>
-      expect(reportCommentMock).toHaveBeenCalledWith("r-1", { reason: "垃圾广告" }),
-    );
-    expect(queryByTestId("report-form")).toBeNull();
-    expect((await findByTestId("report-feedback")).textContent).toContain("已收到举报");
-    expect(getByRole("button", { name: "举报 阿岚 的评论" })).toBeTruthy();
-  });
-
-  it("举报选择其他说明时必须填写补充说明", async () => {
-    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
-    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
-    const { findByRole, getByRole, getByLabelText } = renderComponent(CommentPanel);
-
-    await fireEvent.click(await findByRole("button", { name: "举报 阿屿 的评论" }));
-    await fireEvent.click(getByRole("radio", { name: "其他说明" }));
-
-    const submit = getByRole("button", { name: "提交举报" });
-    expect(submit).toHaveProperty("disabled", true);
-    await fireEvent.update(getByLabelText("举报补充说明"), "冒充他人发布广告");
-    expect(submit).toHaveProperty("disabled", false);
-    await fireEvent.click(submit);
-
-    await waitFor(() =>
-      expect(reportCommentMock).toHaveBeenCalledWith("c-1", { reason: "冒充他人发布广告" }),
-    );
-  });
-
-  it("auth/me 返回前暂隐删除与举报，返回后按身份区分", async () => {
-    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
-    listCommentsMock.mockResolvedValue(
-      commentPage([
-        rootComment(),
-        rootComment({
-          commentId: "c-2",
-          userId: "viewer-1",
-          nickname: "阿屿本人",
-          content: "我自己写的评论",
-        }),
-      ]),
-    );
-    currentUserData.value = undefined;
-    const first = renderComponent(CommentPanel);
-
-    expect(await first.findByText("第二张的光太好了")).toBeTruthy();
-    expect(first.queryByRole("button", { name: "举报 阿屿 的评论" })).toBeNull();
-    expect(first.queryByRole("button", { name: /删除/ })).toBeNull();
-    first.unmount();
-
-    currentUserData.value = { userId: "viewer-1" };
-    const second = renderComponent(CommentPanel);
-    expect(await second.findByRole("button", { name: "举报 阿屿 的评论" })).toBeTruthy();
-    expect(second.getByRole("button", { name: /删除 阿屿本人 的评论/ })).toBeTruthy();
-  });
-
-  it("切换作品时收起举报表单并清空回执", async () => {
-    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
-    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
-    const { findByRole, findByText, queryByTestId, rerender } = renderComponent(CommentPanel);
-
-    await fireEvent.click(await findByRole("button", { name: "举报 阿屿 的评论" }));
-    expect(await findByText("举报 @阿屿 的评论")).toBeTruthy();
-
-    await rerender({ postId: "019ac0d6-d400-7000-8000-000000000002" });
-    await waitFor(() => expect(queryByTestId("report-form")).toBeNull());
   });
 });

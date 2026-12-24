@@ -146,13 +146,20 @@ function resetFilters(): void {
   applyFilters({ keyword: "", status: "", type: "", page: 1 });
 }
 
+/** 即时筛选入口：丢弃未提交的关键词草稿，避免输入框与已生效条件不一致。 */
+function discardKeywordDraft(): void {
+  keywordDraft.value = filters.value.keyword;
+}
+
 function changeStatus(event: Event): void {
   const status = (event.target as HTMLSelectElement).value as PostStatusFilter;
+  discardKeywordDraft();
   applyFilters({ status, page: 1 });
 }
 
 function changeType(event: Event): void {
   const type = (event.target as HTMLSelectElement).value as PostTypeFilter;
+  discardKeywordDraft();
   applyFilters({ type, page: 1 });
 }
 

@@ -207,4 +207,43 @@ describe("CommentsPanel", () => {
       );
     });
   });
+
+  it("即时切换状态或举报条件会丢弃未提交草稿，外部路由变化仍同步输入框", async () => {
+    listCommentsMock.mockResolvedValue(createPage([createComment()]));
+    const activePostId = "019ac0d6-d400-7000-8000-000000000101";
+    const nextPostId = "019ac0d6-d400-7000-8000-000000000102";
+    const { findByLabelText, findByRole, router } = await renderPanel(
+      `/comments?keyword=已生效&postId=${activePostId}`,
+    );
+    const keywordInput = (await findByLabelText("评论关键词")) as HTMLInputElement;
+    const postIdInput = (await findByLabelText("作品 UUID")) as HTMLInputElement;
+
+    await fireEvent.update(keywordInput, "未提交关键词");
+    await fireEvent.update(postIdInput, nextPostId);
+    expect(keywordInput.value).toBe("未提交关键词");
+    expect(postIdInput.value).toBe(nextPostId);
+    await fireEvent.change(await findByRole("combobox", { name: "评论状态" }), {
+      target: { value: "NORMAL" },
+    });
+
+    await waitFor(() => expect(router.currentRoute.value.query.status).toBe("NORMAL"));
+    expect(keywordInput.value).toBe("已生效");
+    expect(postIdInput.value).toBe(activePostId);
+
+    await fireEvent.update(keywordInput, "另一份草稿");
+    await fireEvent.update(postIdInput, nextPostId);
+    expect(keywordInput.value).toBe("另一份草稿");
+    expect(postIdInput.value).toBe(nextPostId);
+    await fireEvent.click(await findByRole("checkbox", { name: "只看被举报" }));
+
+    await waitFor(() => expect(router.currentRoute.value.query.reportedOnly).toBe("true"));
+    expect(keywordInput.value).toBe("已生效");
+    expect(postIdInput.value).toBe(activePostId);
+
+    await router.push(`/comments?keyword=外部路由&postId=${nextPostId}`);
+    await waitFor(() => {
+      expect(keywordInput.value).toBe("外部路由");
+      expect(postIdInput.value).toBe(nextPostId);
+    });
+  });
 });

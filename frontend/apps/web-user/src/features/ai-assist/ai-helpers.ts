@@ -5,10 +5,12 @@ export interface AiErrorNotice {
   message: string;
 }
 
-const MAX_POST_TAGS = 10;
+function cleanTagName(raw: string): string {
+  return raw.trim().replace(/^#+/, "").trim();
+}
 
 export function normalizeTagName(raw: string): string {
-  return raw.trim().replace(/^#+/, "").trim().toLowerCase();
+  return cleanTagName(raw).toLowerCase();
 }
 
 export function normalizeTagNames(tags: readonly string[]): string[] {
@@ -25,22 +27,35 @@ export function normalizeTagNames(tags: readonly string[]): string[] {
   return normalized;
 }
 
+/** 编辑器保留首次输入的写法，比较键才转小写。 */
+export function dedupeTagNames(tags: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const tag of tags) {
+    const cleaned = cleanTagName(tag);
+    const key = cleaned.toLowerCase();
+    if (!cleaned || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    deduped.push(cleaned);
+  }
+  return deduped;
+}
+
 export function mergeAdoptedTags(
   currentTags: readonly string[],
   incomingTags: readonly string[],
-  maxTags = MAX_POST_TAGS,
 ): string[] {
-  const merged = normalizeTagNames(currentTags);
-  const seen = new Set(merged);
+  const merged = dedupeTagNames(currentTags);
+  const seen = new Set(merged.map(normalizeTagName));
   for (const tag of incomingTags) {
-    if (merged.length >= maxTags) {
-      break;
-    }
-    const cleaned = normalizeTagName(tag);
-    if (!cleaned || seen.has(cleaned)) {
+    const cleaned = cleanTagName(tag);
+    const key = cleaned.toLowerCase();
+    if (!cleaned || seen.has(key)) {
       continue;
     }
-    seen.add(cleaned);
+    seen.add(key);
     merged.push(cleaned);
   }
   return merged;

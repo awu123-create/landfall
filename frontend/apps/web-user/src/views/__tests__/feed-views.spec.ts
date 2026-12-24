@@ -7,6 +7,7 @@ import {
   getListFeedMockHandler,
   getListFollowingFeedMockHandler,
   getListMineMockHandler,
+  getListHotTagsMockHandler,
   getRatingStateMockHandler,
   getSearchMockHandler,
   mockError,
@@ -226,6 +227,28 @@ describe("PostDetailView", () => {
     expect(getByTestId("interaction-mount")).toBeTruthy();
   });
 
+  it("标签链接携带同序名称提示", async () => {
+    const tagId = "00000000-0000-4000-8000-000000000011";
+    getDetailMock.mockResolvedValue({
+      ...apiSummary(0),
+      title: "带标签的作品",
+      content: "正文",
+      tags: [{ tagId, name: "Spring Boot" }],
+      media: [],
+      rating: { avg: 4.2, count: 12 },
+      currentUser: undefined,
+    });
+    const { findByRole, router } = await renderPage("/posts/p-0", PostDetailView);
+
+    await fireEvent.click(await findByRole("link", { name: "查看标签 Spring Boot 的作品" }));
+
+    await waitFor(() => expect(router.currentRoute.value.name).toBe("search"));
+    expect(router.currentRoute.value.query).toMatchObject({
+      tagIds: tagId,
+      tagNames: "Spring Boot",
+    });
+  });
+
   it("接口返回 30001 时展示「不存在或无权查看」", async () => {
     useMockHandlers(
       http.get("*/api/v1/public/posts/unknown", () => mockError(404, 30001, "not found")),
@@ -290,6 +313,40 @@ describe("restricted feed views", () => {
 });
 
 describe("SearchView", () => {
+  const firstTagId = "00000000-0000-4000-8000-000000000001";
+  const secondTagId = "00000000-0000-4000-8000-000000000002";
+
+  it("站外非热门标签有名称胶囊，无名称标签回退短 UUID", async () => {
+    useMockHandlers(getListHotTagsMockHandler([]));
+    const { findByRole, getByRole } = await renderPage(
+      `/search?tagIds=${firstTagId}&tagIds=${secondTagId}&tagNames=站外标签&tagNames=另一个标签`,
+      SearchView,
+    );
+
+    expect(await findByRole("button", { name: "移除标签 站外标签" })).toBeTruthy();
+    expect(getByRole("button", { name: "移除标签 另一个标签" })).toBeTruthy();
+
+    const { getByRole: getAnonymousRole } = await renderPage(
+      `/search?tagIds=${firstTagId}`,
+      SearchView,
+    );
+    expect(getAnonymousRole("button", { name: "移除标签 00000000" })).toBeTruthy();
+  });
+
+  it("可单独移除标签并一键清空全部筛选", async () => {
+    const { findByRole, getByRole, router } = await renderPage(
+      `/search?keyword=海景&type=TEXT&from=2026-12-01&to=2026-12-03&sort=HOT&tagIds=${firstTagId}&tagIds=${secondTagId}&tagNames=春天&tagNames=夏天`,
+      SearchView,
+    );
+
+    await fireEvent.click(await findByRole("button", { name: "移除标签 春天" }));
+    await waitFor(() => expect(router.currentRoute.value.query.tagIds).toEqual([secondTagId]));
+    expect(router.currentRoute.value.query.tagNames).toEqual(["夏天"]);
+
+    await fireEvent.click(getByRole("button", { name: "清空筛选" }));
+    await waitFor(() => expect(router.currentRoute.value.query).toEqual({}));
+  });
+
   it("没有筛选条件时提示先选择条件，而不是空列表", async () => {
     const { findByTestId } = await renderPage("/search", SearchView);
 
@@ -350,6 +407,7 @@ describe("SearchView", () => {
     expect(requestUrl?.search).toContain(`?tagIds=${firstTagId}&tagIds=${secondTagId}`);
     expect(requestUrl?.searchParams.getAll("tagIds")).toEqual([firstTagId, secondTagId]);
     expect(requestUrl?.searchParams.has("tagIds[]")).toBe(false);
+    expect(requestUrl?.searchParams.has("tagNames")).toBe(false);
   });
 
   it("加载第二页并对跨页重复 postId 保序去重", async () => {
