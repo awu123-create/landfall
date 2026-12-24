@@ -73,7 +73,8 @@ class CustomTokenTransportTest {
                 Map.of(adminId.toString(), List.of(RbacConstants.ROLE_ADMIN)));
 
         withCustomTokenTransport(stpInterface, config -> {
-            AuthRequestAuthenticator authenticator = new AuthRequestAuthenticator(authAccountStore, rbacCache, config);
+            AuthRequestAuthenticator authenticator =
+                    new AuthRequestAuthenticator(authAccountStore, rbacCache, config, mock(BannedTokenRegistry.class));
             String adminToken = StpUtil.createLoginSession(adminId.toString());
             assertTrue(OpaqueTokenCodec.isWellFormed(adminToken));
             assertEquals(43, adminToken.length());
@@ -115,7 +116,8 @@ class CustomTokenTransportTest {
             request.headerMap = Map.of("Authorization", "Bearer " + token);
 
             assertNull(StpUtil.getTokenValue());
-            AuthRequestAuthenticator authenticator = new AuthRequestAuthenticator(authAccountStore, rbacCache, config);
+            AuthRequestAuthenticator authenticator =
+                    new AuthRequestAuthenticator(authAccountStore, rbacCache, config, mock(BannedTokenRegistry.class));
             BusinessException ex = assertThrows(BusinessException.class, () -> authenticator.requireActive(false));
             assertEquals(ErrorCode.UNAUTHORIZED, ex.getErrorCode());
             verifyNoInteractions(authAccountStore, rbacCache);

@@ -21,16 +21,19 @@ class AuthenticationService {
     private final PasswordEncoder passwordEncoder;
     private final RbacCache rbacCache;
     private final ActivityLogRecorder activityLogRecorder;
+    private final BannedTokenRegistry bannedTokenRegistry;
 
     AuthenticationService(
             AuthAccountStore authAccountStore,
             PasswordEncoder passwordEncoder,
             RbacCache rbacCache,
-            ActivityLogRecorder activityLogRecorder) {
+            ActivityLogRecorder activityLogRecorder,
+            BannedTokenRegistry bannedTokenRegistry) {
         this.authAccountStore = authAccountStore;
         this.passwordEncoder = passwordEncoder;
         this.rbacCache = rbacCache;
         this.activityLogRecorder = activityLogRecorder;
+        this.bannedTokenRegistry = bannedTokenRegistry;
     }
 
     LoginResp login(LoginReq req) {
@@ -44,9 +47,18 @@ class AuthenticationService {
         }
 
         String token = StpUtil.createLoginSession(user.id().toString());
-        RbacSnapshot rbac = rbacCache.loadForUser(user.id(), user.rbacVersion());
+        AccountUser fresh = authAccountStore.findActiveById(user.id()).orElse(null);
+        if (fresh == null) {
+            StpUtil.logoutByTokenValue(token);
+            throw new BusinessException(ErrorCode.SESSION_EXPIRED);
+        }
+        if (fresh.status() == UserStatus.BANNED) {
+            bannedTokenRegistry.revokeAndMarkToken(token);
+            throw new BusinessException(ErrorCode.ACCOUNT_BANNED);
+        }
+        RbacSnapshot rbac = rbacCache.loadForUser(user.id(), fresh.rbacVersion());
         activityLogRecorder.record(user.id(), ActivityAction.LOGIN, null);
-        return new LoginResp(token, AuthUserResp.from(user, rbac.roles(), rbac.permissions()));
+        return new LoginResp(token, AuthUserResp.from(fresh, rbac.roles(), rbac.permissions()));
     }
 
     void logout(String token) {

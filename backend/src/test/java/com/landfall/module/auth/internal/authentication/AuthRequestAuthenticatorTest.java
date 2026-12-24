@@ -6,7 +6,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import cn.dev33.satoken.config.SaTokenConfig;
 import cn.dev33.satoken.stp.StpUtil;
@@ -23,8 +25,9 @@ class AuthRequestAuthenticatorTest {
 
     private final AuthAccountStore authAccountStore = mock(AuthAccountStore.class);
     private final RbacCache rbacCache = mock(RbacCache.class);
+    private final BannedTokenRegistry bannedTokenRegistry = mock(BannedTokenRegistry.class);
     private final AuthRequestAuthenticator authenticator =
-            new AuthRequestAuthenticator(authAccountStore, rbacCache, new SaTokenConfig());
+            new AuthRequestAuthenticator(authAccountStore, rbacCache, new SaTokenConfig(), bannedTokenRegistry);
 
     @ParameterizedTest
     @ValueSource(strings = {" ", "   ", "forged-token", "A"})
@@ -36,7 +39,7 @@ class AuthRequestAuthenticatorTest {
 
             assertEquals(ErrorCode.SESSION_EXPIRED, ex.getErrorCode());
             stp.verify(() -> StpUtil.getLoginIdByToken(anyString()), never());
-            verifyNoInteractions(authAccountStore, rbacCache);
+            verifyNoInteractions(authAccountStore, rbacCache, bannedTokenRegistry);
         }
     }
 
@@ -50,7 +53,7 @@ class AuthRequestAuthenticatorTest {
 
             assertEquals(ErrorCode.SESSION_EXPIRED, ex.getErrorCode());
             stp.verify(() -> StpUtil.getLoginIdByToken(anyString()), never());
-            verifyNoInteractions(authAccountStore, rbacCache);
+            verifyNoInteractions(authAccountStore, rbacCache, bannedTokenRegistry);
         }
     }
 
@@ -64,6 +67,38 @@ class AuthRequestAuthenticatorTest {
 
             assertEquals(ErrorCode.UNAUTHORIZED, ex.getErrorCode());
             stp.verify(() -> StpUtil.getLoginIdByToken(anyString()), never());
+            verifyNoInteractions(authAccountStore, rbacCache, bannedTokenRegistry);
+        }
+    }
+
+    @Test
+    void missingSessionWithBanMark_isRejectedAsAccountBanned() {
+        String token = "A".repeat(43);
+        when(bannedTokenRegistry.isBanKicked(token)).thenReturn(true);
+        try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
+            stp.when(StpUtil::getTokenValue).thenReturn(token);
+            stp.when(() -> StpUtil.getLoginIdByToken(token)).thenReturn(null);
+
+            BusinessException ex = assertThrows(BusinessException.class, () -> authenticator.requireActive(false));
+
+            assertEquals(ErrorCode.ACCOUNT_BANNED, ex.getErrorCode());
+            verify(bannedTokenRegistry).isBanKicked(token);
+            verifyNoInteractions(authAccountStore, rbacCache);
+        }
+    }
+
+    @Test
+    void missingSessionWithoutBanMark_isRejectedAsSessionExpired() {
+        String token = "A".repeat(43);
+        when(bannedTokenRegistry.isBanKicked(token)).thenReturn(false);
+        try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
+            stp.when(StpUtil::getTokenValue).thenReturn(token);
+            stp.when(() -> StpUtil.getLoginIdByToken(token)).thenReturn(null);
+
+            BusinessException ex = assertThrows(BusinessException.class, () -> authenticator.requireActive(false));
+
+            assertEquals(ErrorCode.SESSION_EXPIRED, ex.getErrorCode());
+            verify(bannedTokenRegistry).isBanKicked(token);
             verifyNoInteractions(authAccountStore, rbacCache);
         }
     }
