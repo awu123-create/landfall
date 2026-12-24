@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { Button } from "@landfall/ui";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { HlsErrorData, HlsInstance, HlsModule, PlayableMedia } from "./models";
 
 const props = defineProps<{
   media: PlayableMedia;
   hlsLoader?: () => Promise<HlsModule>;
+  /** 向上层索取新签名地址；返回是否成功取得有效详情。缺省时不做自动恢复。 */
+  requestReload?: () => Promise<boolean>;
 }>();
-
-const emit = defineEmits<{ reload: [] }>();
 
 const loadHlsFromBundle = async (): Promise<HlsModule> => {
   const module = await import("hls.js");
@@ -46,6 +46,8 @@ let pendingSeekSeconds: number | null = null;
 let lastAssetId = props.media.assetId;
 /** 异步加载 hls.js 的挂载代际：await 期间卸载或重新挂载时，过期实例直接丢弃。 */
 let attachGeneration = 0;
+/** 恢复流程代际：等待父层刷新期间又发生换源或卸载时，过期恢复直接作废。 */
+let reloadGeneration = 0;
 let isUnmounted = false;
 
 /** 记录当前位置，供重载后续播。 */
@@ -80,12 +82,67 @@ function destroyHls(): void {
   hlsInstance = null;
 }
 
-/** 向上层请求新签名地址（自动重签与手动重试共用），并记录续播位置。 */
-function requestRenewedSource(): void {
+function isCurrentReload(generation: number, assetId: string): boolean {
+  return !isUnmounted && generation === reloadGeneration && assetId === props.media.assetId;
+}
+
+/**
+ * 向上层请求新签名地址（自动重签与手动重试共用），并记录续播位置。
+ *
+ * <p>必须等父层刷新成功后才允许重新拉流：刷新失败停在错误态并保留重载按钮；
+ * 刷新成功但播放源未变（同一秒内签出的地址相同）时 watcher 不会触发，这里显式重挂。
+ */
+async function requestRenewedSource(): Promise<void> {
   capturePosition();
   recoveryRequested = true;
   playerError.value = "视频加载失败，正在重新获取播放地址…";
-  emit("reload");
+
+  const assetId = props.media.assetId;
+  const previousSourceUrl = sourceUrl.value;
+  const previousUsesNativeSource = usesNativeSource.value;
+  const generation = ++reloadGeneration;
+  // 等待父层刷新期间，旧实例及其错误回调必须失效：不能用已过期的签名继续拉流。
+  attachGeneration += 1;
+  destroyHls();
+
+  const requestReload = props.requestReload;
+  if (!requestReload) {
+    playerError.value = "视频加载失败，请稍后重试";
+    return;
+  }
+
+  try {
+    const refreshed = await requestReload();
+    if (!isCurrentReload(generation, assetId)) return;
+    if (!refreshed) {
+      playerError.value = "视频加载失败，请稍后重试";
+      return;
+    }
+
+    await nextTick();
+    if (!isCurrentReload(generation, assetId)) return;
+    if (
+      usesNativeSource.value !== previousUsesNativeSource ||
+      sourceUrl.value !== previousSourceUrl
+    ) {
+      // 播放源已变化：watcher 已重挂 hls.js，或原生 src 绑定已触发新请求。
+      // 这里不能再写 playerError，否则会抹掉 watcher 刚写入的错误态与重载按钮。
+      return;
+    }
+
+    playerError.value = null;
+    if (usesNativeSource.value) {
+      if (typeof videoElement.value?.load === "function") {
+        videoElement.value.load();
+      }
+      return;
+    }
+    await attachHls();
+  } catch {
+    if (isCurrentReload(generation, assetId)) {
+      playerError.value = "视频加载失败，请稍后重试";
+    }
+  }
 }
 
 async function attachHls(): Promise<void> {
@@ -126,7 +183,7 @@ function handleHlsError(data: HlsErrorData): void {
   if (fatalErrorCount === 1 && !recoveryRequested) {
     // 首次致命错误多为播放列表/切片签名过期（TTL 10 / 15 分钟）：先请上层重取详情换新签名
     console.warn("[hls] fatal", data.type, data.details);
-    requestRenewedSource();
+    void requestRenewedSource();
     return;
   }
   playerError.value = "视频加载失败，请稍后重试";
@@ -137,7 +194,7 @@ function handleNativeError(): void {
   if (isHls.value && prefersNativeHls.value) {
     fatalErrorCount += 1;
     if (fatalErrorCount === 1 && !recoveryRequested) {
-      requestRenewedSource();
+      void requestRenewedSource();
       return;
     }
   }
@@ -146,7 +203,7 @@ function handleNativeError(): void {
 
 function handleReload(): void {
   // 手动重试也先向上层索取新签名 URL，等新地址到达后再重挂，绝不拿已过期的旧链接触发加载
-  requestRenewedSource();
+  void requestRenewedSource();
 }
 
 onMounted(() => {
@@ -155,7 +212,9 @@ onMounted(() => {
 });
 
 watch(
-  () => [props.media.assetId, props.media.playMode, props.media.hlsUrl, props.media.rawUrl],
+  // 用标量键比较：数组 getter 每次求值都是新对象，props.media 一换对象就会误触发重挂；
+  // 且 HLS 播放期间 rawUrl 变化与播放无关，不能触发重建。
+  () => `${props.media.assetId}\u0000${usesNativeSource.value}\u0000${sourceUrl.value}`,
   () => {
     if (props.media.assetId !== lastAssetId) {
       // 换到另一条视频：丢弃续播位置并重置失败计数；同一素材换新签名必须保留计数与续播位置
@@ -172,6 +231,7 @@ watch(
 onBeforeUnmount(() => {
   isUnmounted = true;
   attachGeneration += 1;
+  reloadGeneration += 1;
   destroyHls();
 });
 </script>

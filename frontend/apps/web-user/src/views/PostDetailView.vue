@@ -38,6 +38,16 @@ function goBack(): void {
   }
   void router.push({ name: "discover" });
 }
+
+/** 媒体恢复入口：重新拉取详情换新签名地址，并告知调用方是否取得有效详情。 */
+async function requestMediaReload(): Promise<boolean> {
+  try {
+    const result = await detailQuery.refetch();
+    return result.isSuccess && Boolean(result.data);
+  } catch {
+    return false;
+  }
+}
 </script>
 
 <template>
@@ -85,7 +95,7 @@ function goBack(): void {
           v-if="media.length > 0"
           :media="media"
           :title="post.title"
-          @reload="detailQuery.refetch()"
+          :request-reload="requestMediaReload"
         />
 
         <div class="flex flex-col gap-4 p-5 lg:p-6">
