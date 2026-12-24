@@ -59,7 +59,6 @@ CODE_POST_NOT_FOUND = 30001
 CODE_SENSITIVE_WORD = 30004
 CODE_CANNOT_RATE_OWN_POST = 40001
 CODE_CANNOT_REPORT_OWN_COMMENT = 40004
-CODE_AI_UNAVAILABLE = 60002
 CODE_BUILTIN_ROLE_DELETE = 70001
 
 
@@ -93,6 +92,7 @@ class SmokeRunner:
     web_admin_url: str
     skip_web: bool
     require_hls: bool
+    with_llm: bool
     username: str
     password: str
     admin_username: str
@@ -126,6 +126,7 @@ class SmokeRunner:
         base_url: str | None = None,
         body: dict[str, Any] | None = None,
         token: str | None = None,
+        timeout: float | None = None,
     ) -> tuple[int, dict[str, str], Any]:
         target_base = (base_url or self.base_url).rstrip("/")
         url = target_base + path
@@ -138,7 +139,7 @@ class SmokeRunner:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout if timeout is not None else self.timeout) as resp:
                 raw = resp.read()
                 return resp.status, dict(resp.headers), self._decode_json(raw)
         except urllib.error.HTTPError as err:
@@ -146,6 +147,8 @@ class SmokeRunner:
             return err.code, dict(err.headers or {}), self._decode_json(raw)
         except urllib.error.URLError as err:
             raise ConnectionError(f"{method} {url} 不可达：{err.reason}") from err
+        except TimeoutError as err:
+            raise ConnectionError(f"{method} {url} 超时：{err}") from err
 
     def request_raw(
         self,
@@ -1379,30 +1382,25 @@ class SmokeRunner:
             f"{st_stat} + users={stat_data.get('totalUsers')} + posts={stat_data.get('totalPosts')} + active={len(stat_data.get('activeUsers') or [])}",
         )
 
-        # 无 LLM 密钥时验证 503/60002 降级；显式配置密钥时验证正常返回
-        llm_key = os.environ.get("LLM_API_KEY") or load_dotenv(REPO_ROOT / ".env").get("LLM_API_KEY") or ""
+        # 默认仅验证本地输入校验：51 字已有标签在配额与上游之前被拒；不读宿主机 LLM_API_KEY、不访问外网
+        long_tag = "标" * 51
         st_ai, _, pl_ai = self.request_json(
             "POST",
             "/api/v1/ai/publish-assist",
-            body={"title": "冒烟 AI 降级测试", "content": "验证未配置密钥时的降级响应。"},
+            body={
+                "title": "冒烟 AI 输入护栏测试",
+                "content": "验证 existingTags 超长时在配额与上游之前被拦截。",
+                "existingTags": [long_tag],
+            },
             token=self.yufeng_token,
         )
-        if not llm_key:
-            self.check(
-                "AI 未配密钥 503/60002 降级",
-                st_ai == 503 and isinstance(pl_ai, dict) and pl_ai.get("code") == CODE_AI_UNAVAILABLE,
-                "POST /api/v1/ai/publish-assist (LLM_API_KEY 为空)",
-                "503 + code 60002",
-                f"{st_ai} + {pl_ai.get('code') if isinstance(pl_ai, dict) else pl_ai}",
-            )
-        else:
-            self.check(
-                "AI 接口已配置密钥可调用",
-                st_ai == 200 and isinstance(pl_ai, dict) and pl_ai.get("code") == CODE_OK,
-                "POST /api/v1/ai/publish-assist (LLM_API_KEY 已配置)",
-                "200 + code 0",
-                f"{st_ai} + {pl_ai.get('code') if isinstance(pl_ai, dict) else pl_ai}",
-            )
+        self.check(
+            "AI 已有标签超过 50 字输入校验拦截（10400）",
+            st_ai == 400 and isinstance(pl_ai, dict) and pl_ai.get("code") == CODE_BAD_REQUEST,
+            "POST /api/v1/ai/publish-assist (existingTags 含 51 字标签)",
+            "400 + code 10400",
+            f"{st_ai} + {pl_ai.get('code') if isinstance(pl_ai, dict) else pl_ai}",
+        )
 
         # 7.2 RBAC 角色保护与权限树、敏感词检测
         st_roles, _, pl_roles = self.request_json("GET", "/api/v1/admin/roles", token=self.admin_token)
@@ -1571,6 +1569,34 @@ class SmokeRunner:
             f"logout={st_out}, me={st_expired}/{pl_expired.get('code') if isinstance(pl_expired, dict) else pl_expired}",
         )
 
+    def verify_live_llm(self) -> None:
+        st_ai, _, pl_ai = self.request_json(
+            "POST",
+            "/api/v1/ai/publish-assist",
+            body={"title": "冒烟 AI 真实模型检查", "content": "记录周末海边散步与手冲咖啡。"},
+            token=self.yufeng_token,
+            timeout=max(self.timeout, 15.0),
+        )
+        data = (pl_ai.get("data") or {}) if isinstance(pl_ai, dict) else {}
+        suggested_tags = data.get("suggestedTags")
+        polished = data.get("polishedContent")
+        summary = data.get("summary")
+        self.check(
+            "AI 真实模型调用（--with-llm）",
+            st_ai == 200
+            and isinstance(pl_ai, dict)
+            and pl_ai.get("code") == CODE_OK
+            and isinstance(suggested_tags, list)
+            and all(isinstance(tag, str) and tag for tag in suggested_tags)
+            and isinstance(polished, str)
+            and bool(polished.strip())
+            and isinstance(summary, str)
+            and bool(summary.strip()),
+            "POST /api/v1/ai/publish-assist (--with-llm)",
+            "200 + code 0 + suggestedTags 列表 + polishedContent/summary 非空",
+            f"{st_ai} + {pl_ai.get('code') if isinstance(pl_ai, dict) else pl_ai} + keys={sorted(data) if isinstance(data, dict) else data}",
+        )
+
     def run(self) -> int:
         print(f"Landfall 全栈端到端冒烟测试 -> API: {self.base_url}")
         if not self.skip_web:
@@ -1584,6 +1610,8 @@ class SmokeRunner:
                 self.verify_object_storage_media()
                 self.verify_interactions_and_avalon()
                 self.verify_admin_and_account_lifecycle()
+                if self.with_llm:
+                    self.verify_live_llm()
         except ConnectionError as err:
             self.check("网络连接稳定性", False, str(err), "服务可达", "连接失败")
         return self._print_summary()
@@ -1641,6 +1669,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--web-admin-url", default=f"http://127.0.0.1:{admin_port}", help="管理后台容器地址")
     parser.add_argument("--skip-web", action="store_true", help="跳过双前端容器探测（仅验证后端与对象存储）")
     parser.add_argument("--require-hls", action="store_true", help="要求短视频已完成 HLS 转码（需 media-worker 在运行）")
+    parser.add_argument("--with-llm", action="store_true", help="显式发起真实 LLM 调用检查（默认不启用，不进入 make verify）")
     parser.add_argument("--username", default=DEFAULT_USERNAME, help="演示主账号")
     parser.add_argument("--password", default=DEFAULT_PASSWORD, help="演示主账号密码")
     parser.add_argument("--admin-username", default=admin_user, help="管理员账号")
@@ -1656,6 +1685,7 @@ def main(argv: list[str] | None = None) -> int:
         web_admin_url=args.web_admin_url,
         skip_web=args.skip_web,
         require_hls=args.require_hls,
+        with_llm=args.with_llm,
         username=args.username,
         password=args.password,
         admin_username=args.admin_username,

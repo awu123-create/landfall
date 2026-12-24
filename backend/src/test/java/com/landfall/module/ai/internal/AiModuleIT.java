@@ -13,13 +13,21 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +38,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 
 @AutoConfigureMockMvc
 class AiModuleIT extends AbstractIntegrationTest {
@@ -44,6 +53,7 @@ class AiModuleIT extends AbstractIntegrationTest {
     private final List<UUID> createdPostIds = new ArrayList<>();
     private final List<String> createdSensitiveWords = new ArrayList<>();
     private HttpServer mockLlmServer;
+    private ExecutorService mockLlmExecutor;
 
     @Autowired
     AiModuleIT(
@@ -66,6 +76,10 @@ class AiModuleIT extends AbstractIntegrationTest {
         if (mockLlmServer != null) {
             mockLlmServer.stop(0);
             mockLlmServer = null;
+        }
+        if (mockLlmExecutor != null) {
+            mockLlmExecutor.shutdownNow();
+            mockLlmExecutor = null;
         }
         for (String word : createdSensitiveWords) {
             jdbcTemplate.update("DELETE FROM sensitive_words WHERE word = ?", word);
@@ -227,6 +241,245 @@ class AiModuleIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void publishAssist_rejectsIllegalExistingTagsBeforeQuotaAndUpstreamThenValidRequestSucceeds() throws Exception {
+        UUID user = registerUser("ai_tags_");
+        String token = login(accountOf(user), "Pass123456");
+        AtomicInteger upstreamHits = new AtomicInteger(0);
+        startMockLlm(Duration.ofSeconds(5), body -> {
+            upstreamHits.incrementAndGet();
+            return new MockLlmResponse(
+                    200,
+                    wrapCompletion("{\"suggestedTags\":[\"海风\"],\"polishedContent\":\"润色正文\",\"summary\":\"摘要\"}"));
+        });
+        aiQuotaService.overrideDailyLimitForTest(1);
+
+        List<String> elevenTags = new ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            elevenTags.add("标签" + i);
+        }
+        publishAssist(token, Map.of("title", "非法标签", "content", "正文", "existingTags", List.of("标".repeat(51))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+        publishAssist(token, Map.of("title", "非法标签", "content", "正文", "existingTags", elevenTags))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+        publishAssist(token, Map.of("title", "非法标签", "content", "正文", "existingTags", List.of("   ")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10400));
+        assertThat(upstreamHits.get()).isZero();
+
+        List<String> validTags = new ArrayList<>();
+        validTags.add("标".repeat(50));
+        for (int i = 1; i < 10; i++) {
+            validTags.add("标签" + i);
+        }
+        publishAssist(token, Map.of("title", "合法标签", "content", "正文", "existingTags", validTags))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.suggestedTags[0]").value("海风"))
+                .andExpect(jsonPath("$.data.polishedContent").value("润色正文"))
+                .andExpect(jsonPath("$.data.summary").value("摘要"));
+        assertThat(upstreamHits.get()).isEqualTo(1);
+    }
+
+    @Test
+    void aiFailuresRefundQuotaAndFencedJsonWithProseReturns200() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+        String sensitive = "ai退款敏感词_" + suffix();
+        registerSensitiveWord(adminToken, sensitive, "NORMAL");
+
+        UUID user = registerUser("ai_refund_");
+        String token = login(accountOf(user), "Pass123456");
+        aiQuotaService.overrideDailyLimitForTest(1);
+        AtomicInteger mode = new AtomicInteger(0);
+        AtomicInteger upstreamHits = new AtomicInteger(0);
+        startMockLlm(Duration.ofMillis(300), body -> {
+            upstreamHits.incrementAndGet();
+            int current = mode.get();
+            if (current == 0) {
+                return new MockLlmResponse(502, "{\"error\":{\"message\":\"bad gateway\"}}");
+            }
+            if (current == 1) {
+                sleepQuietly(700L);
+                return new MockLlmResponse(200, wrapCompletion("{\"suggestedTags\":[\"late\"]}"));
+            }
+            if (current == 2) {
+                return new MockLlmResponse(200, wrapCompletion("not-valid-json"));
+            }
+            if (current == 3) {
+                return new MockLlmResponse(
+                        200,
+                        wrapCompletion("{\"suggestedTags\":[\"海风\"],\"polishedContent\":\"正常润色\",\"summary\":\"含"
+                                + sensitive + "的摘要\"}"));
+            }
+            return new MockLlmResponse(
+                    200,
+                    wrapCompletion(
+                            "前散文含 {} 示例\r\n```JSON\r\n{\"suggestedTags\":[\"海风\"],\"polishedContent\":\"润色后的正文\",\"summary\":\"摘要\"}\r\n```\r\n尾声"));
+        });
+
+        for (int failureMode = 0; failureMode < 4; failureMode++) {
+            mode.set(failureMode);
+            MvcResult result = publishAssist(token, Map.of("title", "退款验证", "content", "正文内容"))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value(60002))
+                    .andReturn();
+            assertThat(result.getResponse().getContentAsString()).doesNotContain(sensitive, "正常润色");
+        }
+        assertThat(upstreamHits.get()).isEqualTo(4);
+
+        mode.set(4);
+        publishAssist(token, Map.of("title", "围栏成功", "content", "正文内容"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.suggestedTags[0]").value("海风"))
+                .andExpect(jsonPath("$.data.polishedContent").value("润色后的正文"))
+                .andExpect(jsonPath("$.data.summary").value("摘要"));
+        assertThat(upstreamHits.get()).isEqualTo(5);
+    }
+
+    @Test
+    void aiOutputComplianceRejectsHighAndNormalSensitiveWordsOnBothEndpointsAndRefunds() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+        String highWord = "ai高危输出词_" + suffix();
+        String normalWord = "ai一般输出词_" + suffix();
+        registerSensitiveWord(adminToken, highWord, "HIGH");
+        registerSensitiveWord(adminToken, normalWord, "NORMAL");
+
+        UUID user = registerUser("ai_output_");
+        String token = login(accountOf(user), "Pass123456");
+        UUID publicPost = createPost(token, "输出合规测试作品", "用于验证两条 AI 接口的输出敏感词合规。", "PUBLIC");
+        createComment(token, publicPost, "一条正常可见评论");
+        aiQuotaService.overrideDailyLimitForTest(2);
+
+        AtomicInteger mode = new AtomicInteger(0);
+        AtomicInteger upstreamHits = new AtomicInteger(0);
+        startMockLlm(Duration.ofSeconds(5), body -> {
+            upstreamHits.incrementAndGet();
+            int current = mode.get();
+            if (current == 0) {
+                return new MockLlmResponse(
+                        200,
+                        wrapCompletion("{\"suggestedTags\":[\"" + highWord
+                                + "\"],\"polishedContent\":\"正常润色标记\",\"summary\":\"正常摘要标记\"}"));
+            }
+            if (current == 1) {
+                return new MockLlmResponse(
+                        200,
+                        wrapCompletion("{\"suggestedTags\":[\"海风\"],\"polishedContent\":\"正常润色标记\",\"summary\":\"含"
+                                + normalWord + "的摘要\"}"));
+            }
+            if (current == 2) {
+                return new MockLlmResponse(
+                        200,
+                        wrapCompletion("{\"postSummary\":\"含" + highWord + "的正文总结\",\"commentSummary\":\"正常评论总结标记\"}"));
+            }
+            if (current == 3) {
+                return new MockLlmResponse(
+                        200,
+                        wrapCompletion("{\"postSummary\":\"正常正文总结\",\"commentSummary\":\"含" + normalWord + "的评论总结\"}"));
+            }
+            if (body.contains("作品正文核心要点总结")) {
+                return new MockLlmResponse(
+                        200, wrapCompletion("{\"postSummary\":\"作者总结正文\",\"commentSummary\":\"评论总结友好\"}"));
+            }
+            return new MockLlmResponse(
+                    200,
+                    wrapCompletion("{\"suggestedTags\":[\"海风\"],\"polishedContent\":\"干净润色\",\"summary\":\"干净摘要\"}"));
+        });
+
+        mode.set(0);
+        MvcResult publishHigh = publishAssist(token, Map.of("title", "输出合规", "content", "正文"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(60002))
+                .andReturn();
+        assertThat(publishHigh.getResponse().getContentAsString()).doesNotContain(highWord, "正常润色标记", "正常摘要标记");
+
+        mode.set(1);
+        MvcResult publishNormal = publishAssist(token, Map.of("title", "输出合规", "content", "正文"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(60002))
+                .andReturn();
+        assertThat(publishNormal.getResponse().getContentAsString()).doesNotContain(normalWord, "正常润色标记", "正常摘要标记");
+
+        mode.set(2);
+        MvcResult summaryHigh = summarizePost(token, publicPost)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(60002))
+                .andReturn();
+        assertThat(summaryHigh.getResponse().getContentAsString()).doesNotContain(highWord, "正常评论总结标记");
+
+        mode.set(3);
+        MvcResult summaryNormal = summarizePost(token, publicPost)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(60002))
+                .andReturn();
+        assertThat(summaryNormal.getResponse().getContentAsString()).doesNotContain(normalWord, "正常正文总结");
+        assertThat(upstreamHits.get()).isEqualTo(4);
+
+        mode.set(4);
+        publishAssist(token, Map.of("title", "干净输出", "content", "正文"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.suggestedTags[0]").value("海风"))
+                .andExpect(jsonPath("$.data.polishedContent").value("干净润色"))
+                .andExpect(jsonPath("$.data.summary").value("干净摘要"));
+        summarizePost(token, publicPost)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.postSummary").value("作者总结正文"))
+                .andExpect(jsonPath("$.data.commentSummary").value("评论总结友好"));
+        assertThat(upstreamHits.get()).isEqualTo(6);
+    }
+
+    @Test
+    void aiQuotaRefundAcrossMidnightOnlyDecrementsOriginalDayKey() throws Exception {
+        UUID user = registerUser("ai_midnight_");
+        String token = login(accountOf(user), "Pass123456");
+        aiQuotaService.overrideDailyLimitForTest(1);
+        Instant dayOneBeforeMidnight = Instant.parse("2026-03-01T15:59:00Z");
+        Instant dayTwoAfterMidnight = Instant.parse("2026-03-01T16:01:00Z");
+        MutableClock clock = new MutableClock(dayOneBeforeMidnight, ZoneOffset.UTC);
+        aiQuotaService.overrideClockForTest(clock);
+
+        AtomicBoolean failAndCrossMidnight = new AtomicBoolean(true);
+        AtomicInteger upstreamHits = new AtomicInteger(0);
+        startMockLlm(Duration.ofSeconds(5), body -> {
+            upstreamHits.incrementAndGet();
+            if (failAndCrossMidnight.getAndSet(false)) {
+                clock.setInstant(dayTwoAfterMidnight);
+                return new MockLlmResponse(502, "{\"error\":{\"message\":\"bad gateway\"}}");
+            }
+            return new MockLlmResponse(
+                    200,
+                    wrapCompletion("{\"suggestedTags\":[\"海风\"],\"polishedContent\":\"润色正文\",\"summary\":\"摘要\"}"));
+        });
+
+        publishAssist(token, Map.of("title", "跨零点退款", "content", "正文"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(60002));
+        assertThat(upstreamHits.get()).isEqualTo(1);
+
+        clock.setInstant(dayOneBeforeMidnight);
+        publishAssist(token, Map.of("title", "原日恢复", "content", "正文"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+        publishAssist(token, Map.of("title", "原日超限", "content", "正文"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(60001));
+        assertThat(upstreamHits.get()).isEqualTo(2);
+
+        clock.setInstant(dayTwoAfterMidnight);
+        publishAssist(token, Map.of("title", "次日首次", "content", "正文"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+        publishAssist(token, Map.of("title", "次日超限", "content", "正文"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(60001));
+        assertThat(upstreamHits.get()).isEqualTo(3);
+    }
+
+    @Test
     void summarizePost_enforcesPostAccessPolicyAndExcludesOthersShadowHiddenAndTakedownComments() throws Exception {
         String adminToken = login("admin", "Admin123456");
         String softWord = "ai软隐藏词_" + suffix();
@@ -346,24 +599,55 @@ class AiModuleIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.commentSummary").value("暂无公开评论可供总结"));
     }
 
+    private ResultActions publishAssist(String token, Object body) throws Exception {
+        return mockMvc.perform(post("/api/v1/ai/publish-assist")
+                .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)));
+    }
+
+    private ResultActions summarizePost(String token, UUID postId) throws Exception {
+        return mockMvc.perform(
+                post("/api/v1/ai/posts/{postId}/summary", postId).header(HttpHeaders.AUTHORIZATION, bearer(token)));
+    }
+
     private void startMockLlm(Duration clientTimeout, Function<String, MockLlmResponse> handler) throws Exception {
         if (mockLlmServer != null) {
             mockLlmServer.stop(0);
+            mockLlmServer = null;
+        }
+        if (mockLlmExecutor != null) {
+            mockLlmExecutor.shutdownNow();
+            mockLlmExecutor = null;
         }
         mockLlmServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        mockLlmExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        mockLlmServer.setExecutor(mockLlmExecutor);
         mockLlmServer.createContext("/v1/chat/completions", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             MockLlmResponse resp = handler.apply(body);
             byte[] bytes = resp.body().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(resp.status(), bytes.length);
-            try (OutputStream out = exchange.getResponseBody()) {
-                out.write(bytes);
+            try {
+                exchange.sendResponseHeaders(resp.status(), bytes.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(bytes);
+                }
+            } catch (java.io.IOException ignored) {
+                // 客户端已因超时断开连接，忽略回写失败。
             }
         });
         mockLlmServer.start();
         String baseUrl = "http://127.0.0.1:" + mockLlmServer.getAddress().getPort() + "/v1";
         openAiSdkClient.overrideForTest(baseUrl, "sk-it-mock", "deepseek-chat", clientTimeout);
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private String wrapCompletion(String contentJson) {
@@ -470,4 +754,38 @@ class AiModuleIT extends AbstractIntegrationTest {
     }
 
     private record MockLlmResponse(int status, String body) {}
+
+    private static final class MutableClock extends Clock {
+
+        private final AtomicReference<Instant> now;
+        private final ZoneId zone;
+
+        private MutableClock(Instant initial, ZoneId zone) {
+            this(new AtomicReference<>(initial), zone);
+        }
+
+        private MutableClock(AtomicReference<Instant> now, ZoneId zone) {
+            this.now = now;
+            this.zone = zone;
+        }
+
+        void setInstant(Instant instant) {
+            now.set(instant);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return new MutableClock(now, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return now.get();
+        }
+    }
 }

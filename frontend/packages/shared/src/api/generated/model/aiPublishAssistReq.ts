@@ -16,6 +16,8 @@ export interface AiPublishAssistReq {
    * 已选标签（可选，用于去重）
    * @minItems 0
    * @maxItems 10
+   * @items.minLength 1
+   * @items.maxLength 50
    */
   existingTags?: string[];
   /** 作品标题（与正文至少一项非空） */

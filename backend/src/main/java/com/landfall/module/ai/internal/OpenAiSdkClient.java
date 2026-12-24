@@ -13,10 +13,11 @@ import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.chat.completions.ChatCompletionMessage;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -31,6 +32,8 @@ import org.springframework.stereotype.Component;
 class OpenAiSdkClient {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiSdkClient.class);
+    private static final Pattern JSON_FENCE_PATTERN = Pattern.compile(
+            "```[ \\t]*json[ \\t]*\\R(.*?)\\R[ \\t]*```[ \\t]*(?=\\R|$)", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private final ObjectMapper objectMapper;
     private final ClientConfig defaultConfig;
@@ -104,6 +107,13 @@ class OpenAiSdkClient {
     }
 
     static String extractJsonPayload(String rawText) {
+        if (rawText == null) {
+            return "";
+        }
+        Matcher fencedJson = JSON_FENCE_PATTERN.matcher(rawText);
+        if (fencedJson.find()) {
+            return fencedJson.group(1).strip();
+        }
         String trimmed = rawText.strip();
         if (trimmed.startsWith("```")) {
             int firstNewline = trimmed.indexOf('\n');
@@ -182,10 +192,8 @@ class OpenAiSdkClient {
     private static void restoreInterruptIfNeeded(Throwable ex) {
         Throwable cursor = ex;
         while (cursor != null) {
-            if (cursor instanceof InterruptedException || cursor instanceof InterruptedIOException) {
-                if (cursor instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                }
+            if (cursor instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
                 return;
             }
             cursor = cursor.getCause();
