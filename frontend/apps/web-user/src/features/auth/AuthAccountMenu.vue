@@ -8,6 +8,8 @@ import ChangePasswordDialog from "./ChangePasswordDialog.vue";
 import { useCurrentUserQuery, useIsChangingPassword, useLogoutMutation } from "./queries";
 import { formatAuthError } from "./validation";
 
+withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
+
 const authSession = useAuthSessionStore();
 const currentUserQuery = useCurrentUserQuery();
 const logoutMutation = useLogoutMutation();
@@ -48,12 +50,16 @@ async function handleLogout(): Promise<void> {
 </script>
 
 <template>
-  <div class="flex flex-col gap-2">
-    <Skeleton v-if="isRestoringSession" class="h-9 w-40" aria-label="正在恢复登录状态" />
+  <div :class="compact ? 'relative flex items-center' : 'flex flex-col gap-2'">
+    <Skeleton
+      v-if="isRestoringSession"
+      :class="compact ? 'h-8 w-24 rounded-full' : 'h-9 w-40'"
+      aria-label="正在恢复登录状态"
+    />
 
-    <div v-else-if="currentUser" class="flex flex-col gap-2">
-      <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <div class="flex min-w-0 items-center gap-2.5">
+    <div v-else-if="currentUser">
+      <div v-if="compact" class="flex items-center gap-1">
+        <div class="flex items-center gap-2 pr-1">
           <Avatar class="size-8 shrink-0">
             <AvatarImage
               v-if="currentUser.avatarUrl"
@@ -62,42 +68,93 @@ async function handleLogout(): Promise<void> {
             />
             <AvatarFallback>{{ currentUser.nickname.slice(0, 1).toUpperCase() }}</AvatarFallback>
           </Avatar>
-          <div class="min-w-0 leading-tight">
-            <p class="truncate text-sm font-medium text-foreground">{{ currentUser.nickname }}</p>
-            <p class="truncate text-xs text-muted-foreground">@{{ currentUser.username }}</p>
-          </div>
+          <span class="hidden max-w-28 truncate text-sm font-medium text-foreground xl:inline">
+            {{ currentUser.nickname }}
+          </span>
         </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          class="rounded-full"
+          aria-label="修改密码"
+          title="修改密码"
+          aria-haspopup="dialog"
+          :disabled="isAccountActionPending"
+          @click="isChangePasswordDialogOpen = true"
+        >
+          <KeyRound class="size-4" aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          class="rounded-full"
+          aria-label="退出登录"
+          title="退出登录"
+          :disabled="isAccountActionPending"
+          @click="handleLogout"
+        >
+          <LogOut class="size-4" aria-hidden="true" />
+        </Button>
+      </div>
 
-        <div class="flex shrink-0 flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            class="gap-1.5 px-2.5"
-            aria-label="修改密码"
-            aria-haspopup="dialog"
-            :disabled="isAccountActionPending"
-            @click="isChangePasswordDialogOpen = true"
-          >
-            <KeyRound class="size-4" aria-hidden="true" />
-            <span class="hidden sm:inline">修改密码</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            class="gap-1.5 px-2.5"
-            aria-label="退出登录"
-            :disabled="isAccountActionPending"
-            @click="handleLogout"
-          >
-            <LogOut class="size-4" aria-hidden="true" />
-            <span class="hidden sm:inline">退出登录</span>
-          </Button>
+      <div v-else class="flex flex-col gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex min-w-0 items-center gap-2.5">
+            <Avatar class="size-8 shrink-0">
+              <AvatarImage
+                v-if="currentUser.avatarUrl"
+                :src="currentUser.avatarUrl"
+                :alt="`${currentUser.nickname}的头像`"
+              />
+              <AvatarFallback>{{ currentUser.nickname.slice(0, 1).toUpperCase() }}</AvatarFallback>
+            </Avatar>
+            <div class="min-w-0 leading-tight">
+              <p class="truncate text-sm font-medium text-foreground">{{ currentUser.nickname }}</p>
+              <p class="truncate text-xs text-muted-foreground">@{{ currentUser.username }}</p>
+            </div>
+          </div>
+
+          <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="gap-1.5 px-2.5"
+              aria-label="修改密码"
+              aria-haspopup="dialog"
+              :disabled="isAccountActionPending"
+              @click="isChangePasswordDialogOpen = true"
+            >
+              <KeyRound class="size-4" aria-hidden="true" />
+              <span class="hidden sm:inline">修改密码</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="gap-1.5 px-2.5"
+              aria-label="退出登录"
+              :disabled="isAccountActionPending"
+              @click="handleLogout"
+            >
+              <LogOut class="size-4" aria-hidden="true" />
+              <span class="hidden sm:inline">退出登录</span>
+            </Button>
+          </div>
         </div>
       </div>
 
-      <p v-if="logoutError" role="alert" class="text-xs text-destructive">
+      <p
+        v-if="logoutError"
+        role="alert"
+        :class="
+          compact
+            ? 'absolute right-0 top-full z-30 mt-2 w-max rounded-md border border-border bg-background px-2.5 py-1 text-xs text-destructive shadow-sm'
+            : 'text-xs text-destructive'
+        "
+      >
         {{ logoutError }}
       </p>
     </div>
@@ -125,11 +182,19 @@ async function handleLogout(): Promise<void> {
     </div>
 
     <div v-else class="flex items-center gap-2">
-      <Button type="button" size="sm" @click="authSession.openAuthDialog('login')"> 登录 </Button>
+      <Button
+        type="button"
+        size="sm"
+        :class="compact ? 'rounded-full px-4' : ''"
+        @click="authSession.openAuthDialog('login')"
+      >
+        登录
+      </Button>
       <Button
         type="button"
         variant="outline"
         size="sm"
+        :class="compact ? 'rounded-full px-4' : ''"
         @click="authSession.openAuthDialog('register')"
       >
         注册

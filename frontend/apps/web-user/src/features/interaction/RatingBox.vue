@@ -39,12 +39,12 @@ async function chooseScore(score: number): Promise<void> {
 
 <template>
   <div class="flex flex-wrap items-center gap-2" data-testid="rating-box">
-    <span class="text-xs text-muted-foreground">我的评分</span>
+    <span class="text-sm text-muted-foreground">我的评分</span>
     <button
       v-for="score in 5"
       :key="score"
       type="button"
-      class="text-lg leading-none text-amber-500 disabled:opacity-60"
+      class="text-xl leading-none text-amber-500 disabled:opacity-60"
       :aria-label="`打 ${score} 星`"
       :aria-pressed="myScore === score"
       :disabled="rateMutation.isPending.value"
@@ -52,8 +52,8 @@ async function chooseScore(score: number): Promise<void> {
     >
       <span aria-hidden="true">{{ myScore !== null && score <= myScore ? "★" : "☆" }}</span>
     </button>
-    <span class="text-xs text-muted-foreground"> {{ avg.toFixed(1) }} 分（{{ count }} 人评） </span>
-    <span v-if="myScore !== null" class="text-xs text-brand">已评 {{ myScore }} 星</span>
+    <span class="text-sm text-muted-foreground"> {{ avg.toFixed(1) }} 分（{{ count }} 人评） </span>
+    <span v-if="myScore !== null" class="text-sm text-muted-foreground">已评 {{ myScore }} 星</span>
     <p v-if="errorMessage" role="alert" class="text-xs text-destructive">{{ errorMessage }}</p>
   </div>
 </template>

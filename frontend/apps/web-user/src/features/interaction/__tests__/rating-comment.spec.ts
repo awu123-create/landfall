@@ -243,7 +243,7 @@ describe("rating box and comment panel", () => {
         );
       },
     );
-    const { findByRole, getAllByText, getByRole, getByLabelText, findByText } =
+    const { findByRole, getAllByText, getByRole, getByLabelText, findByText, queryByText } =
       renderComponent(CommentPanel);
 
     await fireEvent.click(await findByRole("button", { name: "展开 4 条回复" }));
@@ -279,7 +279,17 @@ describe("rating box and comment panel", () => {
         content: "我也这样觉得",
       }),
     );
-    expect(getByRole("button", { name: "收起回复" })).toBeTruthy();
+    const collapseButton = getByRole("button", { name: "收起回复" });
+    expect(collapseButton).toBeTruthy();
+    const lastReplyNode = await findByText("回复四");
+    expect(
+      lastReplyNode.compareDocumentPosition(collapseButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await fireEvent.click(collapseButton);
+    await waitFor(() => expect(queryByText("回复四")).toBeNull());
+    expect(queryByText("回复一")).toBeNull();
+    expect(getByRole("button", { name: "展开 4 条回复" })).toBeTruthy();
   });
 
   it("一级评论支持加载更多并按 commentId 去重", async () => {
@@ -324,12 +334,16 @@ describe("rating box and comment panel", () => {
       reply("r-1", "回复一", { likeCount: 0, liked: false }),
       reply("r-2", "回复二", { userId: "viewer-1" }),
     ];
-    listCommentsMock.mockResolvedValue(
-      commentPage([rootComment({ replyCount: 2, replies: previews })]),
+    listCommentsMock.mockImplementation((_postId: string, params: { rootId?: string }) =>
+      Promise.resolve(
+        commentPage(params.rootId ? previews : [rootComment({ replyCount: 2, replies: previews })]),
+      ),
     );
-    const { findAllByRole, findByTestId, getByRole, queryByTestId } = renderComponent(CommentPanel);
+    const { findAllByRole, findByTestId, findByRole, getByRole, queryByTestId } =
+      renderComponent(CommentPanel);
 
     expect(await findByTestId("comment-panel")).toBeTruthy();
+    await fireEvent.click(await findByRole("button", { name: "展开 2 条回复" }));
     const replyLikes = await findAllByRole("button", { name: "点赞评论 阿岚" });
     const firstReplyLike = replyLikes[0];
     expect(firstReplyLike).toBeTruthy();
