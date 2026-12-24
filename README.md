@@ -25,7 +25,7 @@ landfall/
 仅需安装 **Docker Compose** 与 **Python 3**：
 
 ```bash
-make up      # 构建并启动全栈 6 个容器，等待全部健康检查就绪
+make up      # 先清空旧数据卷，全新构建并启动全栈 6 个容器，等待全部健康检查就绪
 make seed    # 通过真实后端 HTTP API 与 MinIO 预签名直传注入全套演示数据
 make smoke   # 运行零 SKIP 全栈端到端黑盒冒烟验证（自动还原测试现场）
 ```
@@ -34,7 +34,9 @@ make smoke   # 运行零 SKIP 全栈端到端黑盒冒烟验证（自动还原�
 - 用户端：`http://localhost:5173`（演示账号 `seed_yufeng` / `Seed@12345`）
 - 管理后台：`http://localhost:5174`（超级管理员 `admin` / `Admin123456`，审核员 `seed_moderator` / `Seed@12345`）
 - 后端健康检查与 OpenAPI：`http://localhost:8080/api/v1/public/health`、`http://localhost:8080/swagger-ui.html`
-- 清空数据卷并重灌演示环境：`make reset`；停止容器：`make down`
+- 清空数据卷并启动 + 重灌演示数据：`make reset`（等价于全新 `make up` + `make seed`）
+- 停止容器并删除数据卷：`make down`；清空旧卷并完整验证（含转码 worker 与 HLS 冒烟）：`make verify`
+- `make up` / `make verify` / `make reset` 每次都会 `down -v` 清空旧数据卷，不会复用上次遗留的数据或旧密码卷。
 
 ## 本地开发（宿主机运行前后端）
 
@@ -43,7 +45,7 @@ make smoke   # 运行零 SKIP 全栈端到端黑盒冒烟验证（自动还原�
 ```bash
 cp .env.example .env
 make setup-hooks              # 安装本地 pre-commit 钩子
-make infra-up                 # 仅启动 PostgreSQL 16 + Redis 7 + MinIO 基础设施容器
+make infra-up                 # 仅启动 PG 16 + Redis 7 + MinIO（保留数据卷；旧卷密码/库名与 .env 不一致时自动重建）
 make backend-run              # 宿主机启动后端（默认 8080）
 make frontend-install         # 安装前端工作区依赖
 cd frontend && pnpm dev:user  # 宿主机启动用户端（5173）

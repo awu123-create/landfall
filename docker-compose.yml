@@ -12,7 +12,8 @@ services:
     volumes:
       - landfall_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-landfall} -d ${POSTGRES_DB:-landfall}"]
+      # pg_isready 不查密码，且官方镜像对容器内 127.0.0.1 是 trust；连非回环 IP 走 scram-sha-256 才真验密码与库名。
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -w -h \"$$(hostname -i | cut -d' ' -f1)\" -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -tAc 'SELECT 1' >/dev/null 2>&1"]
       interval: 5s
       timeout: 5s
       retries: 12
