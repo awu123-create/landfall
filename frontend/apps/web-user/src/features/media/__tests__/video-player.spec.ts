@@ -132,22 +132,149 @@ describe("VideoPlayer", () => {
     );
   });
 
-  it("原生视频加载失败后可重新加载并向上抛出重载事件", async () => {
-    const { getByLabelText, getByRole, queryByRole, emitted } = render(VideoPlayer, {
+  it("原生视频加载失败后先向上抛出重载事件，等新签名地址到达再重挂", async () => {
+    const { getByLabelText, getByRole, queryByRole, emitted, rerender } = render(VideoPlayer, {
       props: { media: baseMedia },
     });
     const video = getByLabelText("视频播放器") as HTMLVideoElement;
-    const loadMock = vi.fn();
-    video.load = loadMock;
 
     await fireEvent.error(video);
     expect(getByRole("alert").textContent).toContain("视频加载失败");
 
     await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
 
-    expect(queryByRole("alert")).toBeNull();
-    expect(loadMock).toHaveBeenCalledTimes(1);
     expect(emitted().reload).toHaveLength(1);
+    expect(getByRole("alert").textContent).toContain("正在重新获取播放地址");
+
+    const renewed = "https://cdn.test/original.mp4?X-Amz-Signature=renewed";
+    await rerender({ media: { ...baseMedia, rawUrl: renewed } });
+    await waitFor(() => expect(video.src).toBe(renewed));
+    expect(queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("VideoPlayer · 持久 404 与异步卸载", () => {
+  it("持久 404 时最多自动重签一次；手动重载先等新签名，不复用旧链接", async () => {
+    const handlers: Array<(...args: unknown[]) => void> = [];
+    const attachMedia = vi.fn();
+    const loadSource = vi.fn();
+    const destroy = vi.fn();
+    class StormHls {
+      static isSupported(): boolean {
+        return true;
+      }
+
+      attachMedia = attachMedia;
+      loadSource = loadSource;
+      destroy = destroy;
+      on(event: string, callback: (...args: unknown[]) => void): void {
+        if (event === "hlsError") handlers.push(callback);
+      }
+    }
+    const loader = vi.fn(async () => StormHls as unknown as HlsModule);
+    const media = {
+      ...baseMedia,
+      playMode: "HLS" as const,
+      hlsUrl: "https://cdn.test/index.m3u8?exp=1",
+    };
+    const { rerender, emitted, getByRole } = render(VideoPlayer, {
+      props: { media, hlsLoader: loader },
+    });
+    const fireFatal = () => {
+      const handler = handlers[handlers.length - 1];
+      if (!handler) throw new Error("hls.js error handler 未订阅");
+      handler("hlsError", { fatal: true });
+    };
+
+    await waitFor(() => expect(handlers).toHaveLength(1));
+    fireFatal();
+    expect(emitted().reload).toHaveLength(1);
+
+    await rerender({
+      media: { ...media, hlsUrl: "https://cdn.test/index.m3u8?exp=2" },
+      hlsLoader: loader,
+    });
+    await waitFor(() => expect(handlers).toHaveLength(2));
+    fireFatal();
+    expect(emitted().reload).toHaveLength(1);
+    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
+    expect(loadSource).toHaveBeenCalledTimes(2);
+
+    await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
+    expect(emitted().reload).toHaveLength(2);
+    expect(loadSource).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/正在重新获取播放地址/)).toBeTruthy();
+
+    await rerender({
+      media: { ...media, hlsUrl: "https://cdn.test/index.m3u8?exp=3" },
+      hlsLoader: loader,
+    });
+    await waitFor(() =>
+      expect(loadSource).toHaveBeenLastCalledWith("https://cdn.test/index.m3u8?exp=3"),
+    );
+    await waitFor(() => expect(handlers).toHaveLength(3));
+    fireFatal();
+    expect(emitted().reload).toHaveLength(2);
+    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
+  });
+
+  it("Safari 原生 HLS 分支首次过期自动重签一次，再次失败停在错误态", async () => {
+    Object.defineProperty(window, "MediaSource", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    const media = {
+      ...baseMedia,
+      playMode: "HLS" as const,
+      hlsUrl: "https://cdn.test/index.m3u8?exp=1",
+    };
+    const { getByLabelText, emitted, rerender } = render(VideoPlayer, { props: { media } });
+    const video = getByLabelText("视频播放器") as HTMLVideoElement;
+
+    await fireEvent.error(video);
+    expect(emitted().reload).toHaveLength(1);
+    expect(screen.getByText(/正在重新获取播放地址/)).toBeTruthy();
+
+    await rerender({ media: { ...media, hlsUrl: "https://cdn.test/index.m3u8?exp=2" } });
+    await fireEvent.error(video);
+    expect(emitted().reload).toHaveLength(1);
+    expect(await screen.findByText("视频加载失败，请稍后重试")).toBeTruthy();
+  });
+
+  it("异步加载 hls.js 期间卸载不会创建吸附到旧实例的播放器", async () => {
+    const deferred: { resolve?: (mod: HlsModule) => void } = {};
+    const loader = vi.fn(
+      () =>
+        new Promise<HlsModule>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+    const attachMedia = vi.fn();
+    const loadSource = vi.fn();
+    class LateHls {
+      static isSupported(): boolean {
+        return true;
+      }
+
+      attachMedia = attachMedia;
+      loadSource = loadSource;
+      destroy = vi.fn();
+    }
+    const { unmount } = render(VideoPlayer, {
+      props: {
+        media: { ...baseMedia, playMode: "HLS", hlsUrl: "https://cdn.test/index.m3u8" },
+        hlsLoader: loader,
+      },
+    });
+
+    unmount();
+    deferred.resolve?.(LateHls as unknown as HlsModule);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(attachMedia).not.toHaveBeenCalled();
+    expect(loadSource).not.toHaveBeenCalled();
   });
 });
 

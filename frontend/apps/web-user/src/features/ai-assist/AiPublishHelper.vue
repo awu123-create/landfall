@@ -32,7 +32,10 @@ const assistMutation = usePublishAssistMutation();
 const result = ref<AiPublishAssistResp | null>(null);
 const notice = ref<AiErrorNotice | null>(null);
 const normalizedExistingTags = computed(() => normalizeTagNames(props.existingTags));
+/** 请求代际：切号或再次生成都会递增，旧账号的慢响应不再写回。 */
+let activeRequest = 0;
 
+// 切号时立即清空展示；慢请求是否写回由响应时的 (requestSeq, token) 快照判定。
 watch(
   () => authSession.token,
   () => {
@@ -57,13 +60,20 @@ async function runAssist(): Promise<void> {
     return;
   }
 
+  const requestToken = authSession.token;
+  const requestId = ++activeRequest;
+  const isStale = (): boolean => requestId !== activeRequest || authSession.token !== requestToken;
+
   try {
-    result.value = await assistMutation.mutateAsync({
+    const response = await assistMutation.mutateAsync({
       title: trimmedTitle,
       content: trimmedContent,
       existingTags: normalizedExistingTags.value,
     });
+    if (isStale()) return;
+    result.value = response;
   } catch (error) {
+    if (isStale()) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) {
       return;
     }

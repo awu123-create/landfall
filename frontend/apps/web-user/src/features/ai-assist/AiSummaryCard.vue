@@ -16,7 +16,11 @@ const summaryMutation = usePostSummaryMutation(() => props.postId);
 
 const summary = ref<AiPostSummaryResp | null>(null);
 const notice = ref<AiErrorNotice | null>(null);
+/** 请求代际：切帖 / 切号 / 发起新请求都会递增，只有仍是最新代际的响应才允许写回。 */
+let activeRequest = 0;
 
+// 切帖 / 切号时立即清空展示；在途请求是否写回由响应时的 (requestSeq, token, postId) 快照判定，
+// 这里不再递增代际，避免同一轮里「先切号、后点击」的请求被误判为过期。
 watch([() => props.postId, () => authSession.token], () => {
   summary.value = null;
   notice.value = null;
@@ -28,10 +32,20 @@ async function handleGenerateSummary(): Promise<void> {
     authSession.openAuthDialog("login", "登录后即可生成 AI 正文与评论双总结");
     return;
   }
+  const requestToken = authSession.token;
+  const requestPostId = props.postId;
+  const requestId = ++activeRequest;
+  const isStale = (): boolean =>
+    requestId !== activeRequest ||
+    authSession.token !== requestToken ||
+    props.postId !== requestPostId;
 
   try {
-    summary.value = await summaryMutation.mutateAsync();
+    const result = await summaryMutation.mutateAsync();
+    if (isStale()) return;
+    summary.value = result;
   } catch (error) {
+    if (isStale()) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) {
       return;
     }

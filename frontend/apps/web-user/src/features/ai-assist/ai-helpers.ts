@@ -5,8 +5,6 @@ export interface AiErrorNotice {
   message: string;
 }
 
-const MAX_POST_TAGS = 10;
-
 export function normalizeTagName(raw: string): string {
   return raw.trim().replace(/^#+/, "").trim().toLowerCase();
 }
@@ -25,25 +23,27 @@ export function normalizeTagNames(tags: readonly string[]): string[] {
   return normalized;
 }
 
+function cleanDisplayTag(raw: string): string {
+  return raw.trim().replace(/^#+/, "").trim();
+}
+
 export function mergeAdoptedTags(
   currentTags: readonly string[],
   incomingTags: readonly string[],
-  maxTags = MAX_POST_TAGS,
+  maxTags = Number.POSITIVE_INFINITY,
 ): string[] {
-  const merged = normalizeTagNames(currentTags);
-  const seen = new Set(merged);
-  for (const tag of incomingTags) {
-    if (merged.length >= maxTags) {
-      break;
-    }
-    const cleaned = normalizeTagName(tag);
-    if (!cleaned || seen.has(cleaned)) {
-      continue;
-    }
-    seen.add(cleaned);
+  // 大小写不敏感去重，但保留首次出现的写法（如 Spring Boot / Vue 3）；不做静默截断，超限交给表单校验。
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...currentTags, ...incomingTags]) {
+    const cleaned = cleanDisplayTag(raw);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     merged.push(cleaned);
   }
-  return merged;
+  return merged.slice(0, maxTags);
 }
 
 export function appendSummaryToContent(currentContent: string, summary: string): string {

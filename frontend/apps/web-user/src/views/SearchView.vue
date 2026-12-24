@@ -25,17 +25,59 @@ const sort = ref(parsedCriteria.value.criteria.sort ?? "LATEST");
 const from = ref(parsedCriteria.value.criteria.from ?? "");
 const to = ref(parsedCriteria.value.criteria.to ?? "");
 const selectedTagIds = ref<string[]>(parsedCriteria.value.criteria.tagIds ?? []);
+/** 与 selectedTagIds 对齐的标签名，仅用于展示胶囊；来源是 URL 的 tagNames 或热门标签点选。 */
+const selectedTagNames = ref<string[]>(parsedCriteria.value.tagNames);
+
+const UUID_SHORT_ID_PATTERN = /^[0-9a-f-]+$/i;
+
+/** 已选标签展示名：有名字用名字，缺失或数量不匹配时回退为短 ID。 */
+function tagDisplayName(index: number): string {
+  const name = selectedTagNames.value[index];
+  if (name) return name;
+  const id = selectedTagIds.value[index] ?? "";
+  return UUID_SHORT_ID_PATTERN.test(id) ? id.slice(0, 8) : id;
+}
+
+/** 按 tagIds 对齐补齐名字数组，避免只给部分标签携带名字时错位。 */
+function alignedTagNames(): string[] {
+  return selectedTagIds.value.map((_, index) => selectedTagNames.value[index] ?? "");
+}
 
 const hotTagsQuery = useHotTagsQuery(50);
 const hotTags = computed(() => hotTagsQuery.data.value ?? []);
 
 /** 多选：再次点击已选标签即取消；多个标签之间是「同时包含」的 AND 语义。 */
-function toggleTag(tagId: string): void {
-  const next = selectedTagIds.value.includes(tagId)
-    ? selectedTagIds.value.filter((id) => id !== tagId)
-    : [...selectedTagIds.value, tagId];
-  selectedTagIds.value = next;
+function toggleTag(tagId: string, tagName: string): void {
+  const index = selectedTagIds.value.indexOf(tagId);
+  if (index >= 0) {
+    removeTag(tagId);
+    return;
+  }
+  selectedTagIds.value = [...selectedTagIds.value, tagId];
+  selectedTagNames.value = [...alignedTagNames(), tagName];
   submit();
+}
+
+/** 从「当前已选标签」行移除单个标签；不依赖该标签是否仍在公开热门前 50。 */
+function removeTag(tagId: string): void {
+  const index = selectedTagIds.value.indexOf(tagId);
+  if (index < 0) return;
+  const names = alignedTagNames();
+  selectedTagIds.value = selectedTagIds.value.filter((_, itemIndex) => itemIndex !== index);
+  selectedTagNames.value = names.filter((_, itemIndex) => itemIndex !== index);
+  submit();
+}
+
+/** 一键清空全部筛选（关键词、标签、内容类型、日期、排序）。 */
+function clearFilters(): void {
+  keyword.value = "";
+  contentType.value = "";
+  sort.value = "LATEST";
+  from.value = "";
+  to.value = "";
+  selectedTagIds.value = [];
+  selectedTagNames.value = [];
+  void router.replace({ name: "search" });
 }
 
 const hasFilter = computed(() => {
@@ -49,6 +91,7 @@ const hasFilter = computed(() => {
   );
 });
 const hasDateRangeError = computed(() => parsedCriteria.value.hasDateRangeError);
+const hasActiveFilter = computed(() => hasFilter.value || sort.value !== "LATEST");
 const searchQuery = useSearchQuery(
   () => parsedCriteria.value.criteria,
   () => hasFilter.value && !hasDateRangeError.value,
@@ -57,13 +100,14 @@ const results = computed<PostCardItem[]>(() =>
   flattenPostPages(searchQuery.data.value?.pages ?? []),
 );
 
-watch(parsedCriteria, ({ criteria }) => {
+watch(parsedCriteria, ({ criteria, tagNames }) => {
   keyword.value = criteria.keyword ?? "";
   contentType.value = criteria.contentType ?? "";
   sort.value = criteria.sort ?? "LATEST";
   from.value = criteria.from ?? "";
   to.value = criteria.to ?? "";
   selectedTagIds.value = criteria.tagIds ?? [];
+  selectedTagNames.value = tagNames;
 });
 
 function submit(): void {
@@ -72,6 +116,7 @@ function submit(): void {
     query: {
       ...(keyword.value.trim() ? { keyword: keyword.value.trim() } : {}),
       ...(selectedTagIds.value.length > 0 ? { tagIds: selectedTagIds.value } : {}),
+      ...(selectedTagIds.value.length > 0 ? { tagNames: alignedTagNames() } : {}),
       ...(contentType.value ? { type: contentType.value } : {}),
       ...(from.value ? { from: from.value } : {}),
       ...(to.value ? { to: to.value } : {}),
@@ -173,13 +218,44 @@ function openPost(postId: string): void {
             type="button"
             :aria-pressed="selectedTagIds.includes(tag.tagId)"
             class="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted aria-[pressed=true]:border-brand aria-[pressed=true]:bg-brand-soft aria-[pressed=true]:font-medium aria-[pressed=true]:text-brand"
-            @click="toggleTag(tag.tagId)"
+            @click="toggleTag(tag.tagId, tag.name)"
           >
             #{{ tag.name }}
             <span class="text-[10px] opacity-70">{{ tag.postCount }}</span>
           </button>
         </div>
       </form>
+
+      <div
+        v-if="selectedTagIds.length > 0 || hasActiveFilter"
+        class="mb-4 flex flex-wrap items-center gap-2 text-sm"
+        data-testid="selected-tags"
+      >
+        <span v-if="selectedTagIds.length > 0" class="text-muted-foreground">已选标签</span>
+        <span
+          v-for="(tagId, index) in selectedTagIds"
+          :key="tagId"
+          class="inline-flex items-center gap-1 rounded-full border border-brand bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand"
+        >
+          #{{ tagDisplayName(index) }}
+          <button
+            type="button"
+            class="ml-0.5 rounded-full px-0.5 text-brand/70 hover:text-brand"
+            :aria-label="`移除标签 ${tagDisplayName(index)}`"
+            @click="removeTag(tagId)"
+          >
+            ×
+          </button>
+        </span>
+        <button
+          type="button"
+          class="ml-auto rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+          data-testid="clear-filters"
+          @click="clearFilters"
+        >
+          清空筛选
+        </button>
+      </div>
 
       <p
         v-if="hasFilter && hasDateRangeError"

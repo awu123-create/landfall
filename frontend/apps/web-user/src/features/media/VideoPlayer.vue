@@ -35,12 +35,18 @@ const sourceUrl = computed(() => (isHls.value ? (props.media.hlsUrl ?? "") : pro
 const posterUrl = computed(() => props.media.coverUrl ?? undefined);
 
 let hlsInstance: HlsInstance | null = null;
-/** 同一地址的致命错误次数与「已自动请求重签」标记：签名过期只自动兜底一次，避免无限重试。 */
+/**
+ * 连续致命错误次数与「已请求重签」标记：只在 <video> 真正进入可播状态（playing / loadeddata）后清零。
+ * 持久 404 时签名 URL 即使变化也不清零，确保最多自动重签一次后停在错误态，不出现无限重拉风暴。
+ */
 let fatalErrorCount = 0;
 let recoveryRequested = false;
 /** 重签前的播放位置：重载会重建播放器，不记录就会从头播。 */
 let pendingSeekSeconds: number | null = null;
 let lastAssetId = props.media.assetId;
+/** 异步加载 hls.js 的挂载代际：await 期间卸载或重新挂载时，过期实例直接丢弃。 */
+let attachGeneration = 0;
+let isUnmounted = false;
 
 /** 记录当前位置，供重载后续播。 */
 function capturePosition(): void {
@@ -63,9 +69,23 @@ function applyPendingSeek(): void {
   }
 }
 
+/** 视频真正进入可播状态后才清零失败计数：持久 404 下 loadeddata / playing 不会触发，自动重签不连环。 */
+function markPlayable(): void {
+  fatalErrorCount = 0;
+  recoveryRequested = false;
+}
+
 function destroyHls(): void {
   hlsInstance?.destroy();
   hlsInstance = null;
+}
+
+/** 向上层请求新签名地址（自动重签与手动重试共用），并记录续播位置。 */
+function requestRenewedSource(): void {
+  capturePosition();
+  recoveryRequested = true;
+  playerError.value = "视频加载失败，正在重新获取播放地址…";
+  emit("reload");
 }
 
 async function attachHls(): Promise<void> {
@@ -73,9 +93,12 @@ async function attachHls(): Promise<void> {
   playerError.value = null;
   if (!isHls.value || prefersNativeHls.value) return;
 
+  const generation = ++attachGeneration;
   const loader = props.hlsLoader ?? loadHlsFromBundle;
   try {
     const Hls = await loader();
+    // await 期间可能已卸载或重新挂载：丢弃过期结果，避免旧实例吸附到新播放器上
+    if (isUnmounted || generation !== attachGeneration) return;
     if (!Hls.isSupported()) {
       playerError.value = "当前浏览器无法播放该视频，请更换浏览器后重试";
       return;
@@ -86,9 +109,13 @@ async function attachHls(): Promise<void> {
     instance.loadSource(props.media.hlsUrl ?? "");
     instance.attachMedia(element);
     // hls.js 的致命错误不会冒泡成 <video> 的 error 事件（Chrome/Edge/Firefox 尤其），必须显式订阅
-    instance.on?.("hlsError", (_event, data) => handleHlsError(data));
+    instance.on?.("hlsError", (_event, data) => {
+      if (isUnmounted || generation !== attachGeneration) return;
+      handleHlsError(data);
+    });
     hlsInstance = instance;
   } catch {
+    if (isUnmounted || generation !== attachGeneration) return;
     playerError.value = "视频加载失败，请稍后重试";
   }
 }
@@ -98,30 +125,32 @@ function handleHlsError(data: HlsErrorData): void {
   fatalErrorCount += 1;
   if (fatalErrorCount === 1 && !recoveryRequested) {
     // 首次致命错误多为播放列表/切片签名过期（TTL 10 / 15 分钟）：先请上层重取详情换新签名
-    recoveryRequested = true;
     console.warn("[hls] fatal", data.type, data.details);
-    capturePosition();
-    playerError.value = "视频加载失败，正在重新获取播放地址…";
-    emit("reload");
+    requestRenewedSource();
     return;
   }
   playerError.value = "视频加载失败，请稍后重试";
 }
 
-function handleReload(): void {
-  playerError.value = null;
-  capturePosition();
-  emit("reload");
-  if (usesNativeSource.value) {
-    if (typeof videoElement.value?.load === "function") {
-      videoElement.value.load();
+/** 原生 <video> 的错误分支：Safari 原生 HLS 首次过期同样自动重签一次；RANGE 仍只提示。 */
+function handleNativeError(): void {
+  if (isHls.value && prefersNativeHls.value) {
+    fatalErrorCount += 1;
+    if (fatalErrorCount === 1 && !recoveryRequested) {
+      requestRenewedSource();
+      return;
     }
-    return;
   }
-  void attachHls();
+  playerError.value = "视频加载失败，请稍后重试";
+}
+
+function handleReload(): void {
+  // 手动重试也先向上层索取新签名 URL，等新地址到达后再重挂，绝不拿已过期的旧链接触发加载
+  requestRenewedSource();
 }
 
 onMounted(() => {
+  isUnmounted = false;
   void attachHls();
 });
 
@@ -129,17 +158,22 @@ watch(
   () => [props.media.assetId, props.media.playMode, props.media.hlsUrl, props.media.rawUrl],
   () => {
     if (props.media.assetId !== lastAssetId) {
-      // 只有换到另一条视频才丢弃续播位置；同一素材换新签名必须保留
+      // 换到另一条视频：丢弃续播位置并重置失败计数；同一素材换新签名必须保留计数与续播位置
       lastAssetId = props.media.assetId;
       pendingSeekSeconds = null;
+      fatalErrorCount = 0;
+      recoveryRequested = false;
     }
-    fatalErrorCount = 0;
-    recoveryRequested = false;
+    playerError.value = null;
     void attachHls();
   },
 );
 
-onBeforeUnmount(destroyHls);
+onBeforeUnmount(() => {
+  isUnmounted = true;
+  attachGeneration += 1;
+  destroyHls();
+});
 </script>
 
 <template>
@@ -154,8 +188,10 @@ onBeforeUnmount(destroyHls);
       playsinline
       preload="metadata"
       aria-label="视频播放器"
+      @playing="markPlayable"
+      @loadeddata="markPlayable"
       @loadedmetadata="applyPendingSeek"
-      @error="playerError = '视频加载失败，请稍后重试'"
+      @error="handleNativeError"
     />
     <div
       v-if="playerError"

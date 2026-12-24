@@ -118,7 +118,12 @@ export function mockComments(
     params.sort === "HOT"
       ? [...roots].sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
       : roots;
-  return { items: ordered, page, pageSize: 20, total: ordered.length, hasMore: false };
+  // 回复总数与预览始终由明细计算，避免演示数据的 replyCount 与真实回复数漂移。
+  const withReplies = ordered.map((root) => {
+    const rootReplies = all.filter((item) => item.rootId === root.commentId);
+    return { ...root, replyCount: rootReplies.length, replies: rootReplies.slice(0, 2) };
+  });
+  return { items: withReplies, page, pageSize: 20, total: withReplies.length, hasMore: false };
 }
 
 export function mockCreateComment(postId: string, req: CreateCommentReq): CommentItemResp {
