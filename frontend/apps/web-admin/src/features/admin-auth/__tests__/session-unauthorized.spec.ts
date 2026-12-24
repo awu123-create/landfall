@@ -1,4 +1,10 @@
-import type { AuthUserResp, LoginReq, LoginResp } from "@landfall/shared";
+import {
+  AUTH_ERROR_CODES,
+  ApiError,
+  type AuthUserResp,
+  type LoginReq,
+  type LoginResp,
+} from "@landfall/shared";
 import { getLoginMockHandler, useMockHandlers } from "@landfall/shared/mocks";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
@@ -8,7 +14,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { useAdminSessionStore } from "@/stores/admin-session";
 import LoginForm from "../LoginForm.vue";
 import { adminAuthKeys } from "../queries";
-import { handleAdminUnauthorized } from "../session-unauthorized";
+import { handleAdminForbiddenError, handleAdminUnauthorized } from "../session-unauthorized";
 
 const loginMock = vi.fn<(req: LoginReq) => Promise<LoginResp>>();
 
@@ -83,6 +89,34 @@ describe("handleAdminUnauthorized", () => {
 
     expect(replaceSpy).not.toHaveBeenCalled();
     expect(router.currentRoute.value.query.redirect).toBeUndefined();
+  });
+
+  it("已登录管理员被踢下线（20004）时清理会话回登录页，普通 403 与游客登录失败不清会话", async () => {
+    const router = createTestRouter();
+    await router.push("/users");
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["admin", "users"], ["敏感列表"]);
+    const clearSession = vi.fn();
+    const deps = { clearSession, queryClient, router };
+    const bannedError = new ApiError({
+      code: AUTH_ERROR_CODES.ACCOUNT_BANNED,
+      message: "账号已被封禁",
+      httpStatus: 403,
+    });
+
+    handleAdminForbiddenError(bannedError, "admin-token", deps);
+    await waitFor(() => expect(router.currentRoute.value.name).toBe("admin-login"));
+    expect(clearSession).toHaveBeenCalledTimes(1);
+    expect(queryClient.getQueryData(["admin", "users"])).toBeUndefined();
+
+    clearSession.mockClear();
+    handleAdminForbiddenError(
+      new ApiError({ code: AUTH_ERROR_CODES.FORBIDDEN, message: "无权限", httpStatus: 403 }),
+      "admin-token",
+      deps,
+    );
+    handleAdminForbiddenError(bannedError, null, deps);
+    expect(clearSession).not.toHaveBeenCalled();
   });
 });
 

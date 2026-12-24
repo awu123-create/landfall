@@ -3,7 +3,7 @@ import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
-import { handleUnauthorizedAuthError } from "./features/auth";
+import { handleAccountForbiddenError, handleUnauthorizedAuthError } from "./features/auth";
 import { router } from "./router";
 import { useAuthSessionStore } from "./stores/auth-session";
 import "./styles/main.css";
@@ -27,6 +27,9 @@ configureApiClient({
   getToken: () => authSession.token,
   onUnauthorized: (error) => {
     handleUnauthorizedAuthError(error, authSession, queryClient);
+  },
+  onForbidden: (error) => {
+    handleAccountForbiddenError(error, authSession, queryClient);
   },
 });
 

@@ -1,3 +1,4 @@
+import { AUTH_ERROR_CODES, type ApiError } from "@landfall/shared";
 import type { QueryClient } from "@tanstack/vue-query";
 import type { Router } from "vue-router";
 
@@ -25,4 +26,15 @@ export function handleAdminUnauthorized({
     name: "admin-login",
     query: shouldPreserveRedirect ? { redirect: currentRoute.fullPath } : {},
   });
+}
+
+/** 后台仅因封禁被踢下线（20004）且当前仍持有会话时走统一清理；普通权限不足或游客登录失败交由页面处理。 */
+export function handleAdminForbiddenError(
+  error: ApiError,
+  token: string | null,
+  deps: AdminUnauthorizedHandlerInput,
+): void {
+  if (error.code === AUTH_ERROR_CODES.ACCOUNT_BANNED && token !== null) {
+    handleAdminUnauthorized(deps);
+  }
 }
