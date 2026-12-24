@@ -8,9 +8,8 @@ import VideoPlayer from "./VideoPlayer.vue";
 const props = defineProps<{
   media: PlayableMedia[];
   title: string;
+  requestReload?: () => Promise<boolean>;
 }>();
-
-const emit = defineEmits<{ reload: [] }>();
 
 const activeIndex = ref(0);
 const failedAssetId = ref<string | null>(null);
@@ -39,15 +38,20 @@ function markActiveImageFailed(): void {
   failedAssetId.value = activeMedia.value?.assetId ?? null;
 }
 
-function reloadActiveMedia(): void {
-  failedAssetId.value = null;
-  emit("reload");
+async function reloadActiveMedia(): Promise<void> {
+  try {
+    if (await props.requestReload?.()) {
+      failedAssetId.value = null;
+    }
+  } catch {
+    // 刷新失败时保留当前错误态，避免重新请求已过期的图片地址。
+  }
 }
 </script>
 
 <template>
   <div v-if="media.length > 0" class="relative bg-muted" data-testid="media-gallery">
-    <VideoPlayer v-if="isVideo && media[0]" :media="media[0]" @reload="emit('reload')" />
+    <VideoPlayer v-if="isVideo && media[0]" :media="media[0]" :request-reload="requestReload" />
 
     <template v-else>
       <img

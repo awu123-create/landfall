@@ -12,30 +12,52 @@ const props = defineProps<{
 }>();
 
 const authSession = useAuthSessionStore();
-const summaryMutation = usePostSummaryMutation(() => props.postId);
+const summaryMutation = usePostSummaryMutation();
 
 const summary = ref<AiPostSummaryResp | null>(null);
 const notice = ref<AiErrorNotice | null>(null);
+const isGenerating = ref(false);
+let requestGeneration = 0;
 
-watch([() => props.postId, () => authSession.token], () => {
-  summary.value = null;
-  notice.value = null;
-});
+watch(
+  [() => props.postId, () => authSession.token],
+  () => {
+    requestGeneration += 1;
+    summary.value = null;
+    notice.value = null;
+    isGenerating.value = false;
+  },
+  { flush: "sync" },
+);
 
 async function handleGenerateSummary(): Promise<void> {
   notice.value = null;
-  if (!authSession.token) {
+  const token = authSession.token;
+  if (!token) {
     authSession.openAuthDialog("login", "登录后即可生成 AI 正文与评论双总结");
     return;
   }
 
+  const postId = props.postId;
+  const generation = requestGeneration;
+  const isCurrentRequest = () =>
+    generation === requestGeneration && postId === props.postId && token === authSession.token;
+  isGenerating.value = true;
+
   try {
-    summary.value = await summaryMutation.mutateAsync();
+    const nextSummary = await summaryMutation.mutateAsync(postId);
+    if (!isCurrentRequest()) return;
+    summary.value = nextSummary;
   } catch (error) {
+    if (!isCurrentRequest()) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) {
       return;
     }
     notice.value = describeAiError(error);
+  } finally {
+    if (isCurrentRequest()) {
+      isGenerating.value = false;
+    }
   }
 }
 </script>
@@ -56,20 +78,20 @@ async function handleGenerateSummary(): Promise<void> {
         type="button"
         size="sm"
         variant="outline"
-        :disabled="summaryMutation.isPending.value"
+        :disabled="isGenerating"
         @click="handleGenerateSummary"
       >
         <RefreshCw
           v-if="summary"
-          :class="['size-3.5', summaryMutation.isPending.value ? 'animate-spin' : '']"
+          :class="['size-3.5', isGenerating ? 'animate-spin' : '']"
           aria-hidden="true"
         />
         <Sparkles v-else class="size-3.5" aria-hidden="true" />
-        {{ summaryMutation.isPending.value ? "正在总结…" : summary ? "重新生成" : "生成 AI 总结" }}
+        {{ isGenerating ? "正在总结…" : summary ? "重新生成" : "生成 AI 总结" }}
       </Button>
     </div>
 
-    <div v-if="summaryMutation.isPending.value" class="space-y-2">
+    <div v-if="isGenerating" class="space-y-2">
       <Skeleton class="h-4 w-3/4" />
       <Skeleton class="h-4 w-full" />
       <Skeleton class="h-4 w-2/3" />

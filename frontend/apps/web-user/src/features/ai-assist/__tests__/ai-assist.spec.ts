@@ -18,6 +18,20 @@ const { publishAssistMock, summarizePostMock } = vi.hoisted(() => ({
   summarizePostMock: vi.fn(),
 }));
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+async function settleAsync(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 function createTestPlugins() {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -43,6 +57,7 @@ describe("ai-assist components", () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllEnvs();
   });
 
   it("AiPublishHelper 未登录点击时打开登录框，不触发 AI 请求", async () => {
@@ -201,5 +216,100 @@ describe("ai-assist components", () => {
     await fireEvent.click(getByRole("button", { name: "生成 AI 总结" }));
     const alert = await findByTestId("ai-summary-notice");
     expect(alert.textContent).toContain("AI 服务暂不可用");
+  });
+
+  it("AiSummaryCard 切帖后丢弃迟到成功结果，并允许新帖独立生成", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "token-user-1");
+    const oldPostResponse = deferred<{ postSummary: string; commentSummary: string }>();
+    summarizePostMock.mockImplementationOnce(() => oldPostResponse.promise);
+
+    const { plugins } = createTestPlugins();
+    const { getByRole, findByTestId, queryByTestId, rerender } = render(AiSummaryCard, {
+      props: { postId: "post-old" },
+      global: { plugins },
+    });
+    await fireEvent.click(getByRole("button", { name: "生成 AI 总结" }));
+    await waitFor(() => expect(summarizePostMock).toHaveBeenCalledWith("post-old"));
+
+    await rerender({ postId: "post-new" });
+    expect(queryByTestId("ai-summary-content")).toBeNull();
+    expect(getByRole("button", { name: "生成 AI 总结" })).toBeTruthy();
+
+    oldPostResponse.resolve({
+      postSummary: "旧帖正文总结",
+      commentSummary: "旧帖评论总结",
+    });
+    await settleAsync();
+    expect(queryByTestId("ai-summary-content")).toBeNull();
+    expect(queryByTestId("ai-summary-notice")).toBeNull();
+
+    summarizePostMock.mockResolvedValueOnce({
+      postSummary: "新帖正文总结",
+      commentSummary: "新帖评论总结",
+    });
+    await fireEvent.click(getByRole("button", { name: "生成 AI 总结" }));
+    expect((await findByTestId("ai-summary-content")).textContent).toContain("新帖正文总结");
+    expect(summarizePostMock).toHaveBeenLastCalledWith("post-new");
+  });
+
+  it("AiPublishHelper 切号后丢弃迟到结果与错误，不污染新账号界面", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "token-user-1");
+    const oldAccountResponse = deferred<{
+      suggestedTags: string[];
+      polishedContent: string;
+      summary: string;
+    }>();
+    publishAssistMock.mockImplementationOnce(() => oldAccountResponse.promise);
+
+    const { plugins } = createTestPlugins();
+    const auth = useAuthSessionStore();
+    const { getByRole, queryByTestId } = render(AiPublishHelper, {
+      props: { title: "标题", content: "正文", existingTags: [] },
+      global: { plugins },
+    });
+    await fireEvent.click(getByRole("button", { name: "生成 AI 建议" }));
+    await waitFor(() => expect(publishAssistMock).toHaveBeenCalledTimes(1));
+
+    auth.setToken("token-user-2");
+    oldAccountResponse.resolve({
+      suggestedTags: ["旧账号标签"],
+      polishedContent: "旧账号润色",
+      summary: "旧账号摘要",
+    });
+    await settleAsync();
+    expect(queryByTestId("ai-publish-result")).toBeNull();
+    expect(queryByTestId("ai-publish-notice")).toBeNull();
+
+    const oldAccountError = deferred<never>();
+    publishAssistMock.mockImplementationOnce(() => oldAccountError.promise);
+    await fireEvent.click(getByRole("button", { name: "生成 AI 建议" }));
+    await waitFor(() => expect(publishAssistMock).toHaveBeenCalledTimes(2));
+    auth.setToken("token-user-3");
+    oldAccountError.reject(new Error("旧账号请求失败"));
+    await settleAsync();
+    expect(queryByTestId("ai-publish-result")).toBeNull();
+    expect(queryByTestId("ai-publish-notice")).toBeNull();
+  });
+
+  it("VITE_USE_MOCK_FEED=true 时两个 AI 操作使用本地演示数据且不打网络", async () => {
+    vi.stubEnv("VITE_USE_MOCK_FEED", "true");
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "token-user-1");
+    const { plugins } = createTestPlugins();
+    const summary = render(AiSummaryCard, {
+      props: { postId: "post-demo" },
+      global: { plugins },
+    });
+    const helper = render(AiPublishHelper, {
+      props: { title: "演示标题", content: "演示正文", existingTags: [] },
+      global: { plugins },
+    });
+
+    await fireEvent.click(summary.getByRole("button", { name: "生成 AI 总结" }));
+    await fireEvent.click(helper.getByRole("button", { name: "生成 AI 建议" }));
+
+    expect(await summary.findByTestId("ai-summary-content")).toBeTruthy();
+    expect(await helper.findByTestId("ai-publish-result")).toBeTruthy();
+    expect(summarizePostMock).not.toHaveBeenCalled();
+    expect(publishAssistMock).not.toHaveBeenCalled();
   });
 });

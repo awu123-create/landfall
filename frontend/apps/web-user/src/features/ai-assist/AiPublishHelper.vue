@@ -31,19 +31,25 @@ const assistMutation = usePublishAssistMutation();
 
 const result = ref<AiPublishAssistResp | null>(null);
 const notice = ref<AiErrorNotice | null>(null);
+const isAssisting = ref(false);
 const normalizedExistingTags = computed(() => normalizeTagNames(props.existingTags));
+let requestGeneration = 0;
 
 watch(
   () => authSession.token,
   () => {
+    requestGeneration += 1;
     result.value = null;
     notice.value = null;
+    isAssisting.value = false;
   },
+  { flush: "sync" },
 );
 
 async function runAssist(): Promise<void> {
   notice.value = null;
-  if (!authSession.token) {
+  const token = authSession.token;
+  if (!token) {
     authSession.openAuthDialog("login", "登录后即可使用 AI 创作助手");
     return;
   }
@@ -57,17 +63,28 @@ async function runAssist(): Promise<void> {
     return;
   }
 
+  const generation = requestGeneration;
+  const isCurrentRequest = () => generation === requestGeneration && token === authSession.token;
+  isAssisting.value = true;
+
   try {
-    result.value = await assistMutation.mutateAsync({
+    const nextResult = await assistMutation.mutateAsync({
       title: trimmedTitle,
       content: trimmedContent,
       existingTags: normalizedExistingTags.value,
     });
+    if (!isCurrentRequest()) return;
+    result.value = nextResult;
   } catch (error) {
+    if (!isCurrentRequest()) return;
     if (isApiError(error) && (error.code === 20001 || error.code === 20006)) {
       return;
     }
     notice.value = describeAiError(error);
+  } finally {
+    if (isCurrentRequest()) {
+      isAssisting.value = false;
+    }
   }
 }
 
@@ -93,11 +110,11 @@ function isTagAdopted(tag: string): boolean {
         type="button"
         size="sm"
         variant="secondary"
-        :disabled="disabled || assistMutation.isPending.value"
+        :disabled="disabled || isAssisting"
         @click="runAssist"
       >
         <Sparkles class="size-3.5" aria-hidden="true" />
-        {{ assistMutation.isPending.value ? "生成建议中…" : "生成 AI 建议" }}
+        {{ isAssisting ? "生成建议中…" : "生成 AI 建议" }}
       </Button>
     </div>
 

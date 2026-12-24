@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from "@testing-library/vue";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MediaGallery from "../MediaGallery.vue";
 import type { PlayableMedia } from "../models";
@@ -47,9 +47,14 @@ describe("MediaGallery", () => {
     );
   });
 
-  it("裂图后显示显式失败态，点击重新加载只向上发起一次重载", async () => {
-    const { getByAltText, getByRole, queryByRole, emitted } = render(MediaGallery, {
-      props: { media: [image("a-1", "https://cdn.test/expired.jpg")], title: "海边日记" },
+  it("裂图后点击重新加载会调用父层回调并恢复图片", async () => {
+    const requestReload = vi.fn(async () => true);
+    const { getByAltText, getByRole, queryByRole } = render(MediaGallery, {
+      props: {
+        media: [image("a-1", "https://cdn.test/expired.jpg")],
+        title: "海边日记",
+        requestReload,
+      },
     });
 
     await fireEvent.error(getByAltText("海边日记 的第 1 张图"));
@@ -57,23 +62,29 @@ describe("MediaGallery", () => {
 
     await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
 
-    expect(emitted().reload).toHaveLength(1);
+    await waitFor(() => expect(requestReload).toHaveBeenCalledTimes(1));
     expect(queryByRole("alert")).toBeNull();
   });
 
-  it("视频加载失败后的重载按钮经 MediaGallery 向上透传", async () => {
-    const { getByLabelText, getByRole, queryByRole, emitted } = render(MediaGallery, {
-      props: { media: [video("v-1", "https://cdn.test/expired.mp4")], title: "海边视频" },
+  it("视频重载按钮经 MediaGallery 透传同一个可等待回调", async () => {
+    const requestReload = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
+    const { getByLabelText, getByRole } = render(MediaGallery, {
+      props: {
+        media: [video("v-1", "https://cdn.test/expired.mp4")],
+        title: "海边视频",
+        requestReload,
+      },
     });
     const player = getByLabelText("视频播放器") as HTMLVideoElement;
     player.load = vi.fn();
 
     await fireEvent.error(player);
+    await waitFor(() => expect(requestReload).toHaveBeenCalledTimes(1));
     expect(getByRole("alert").textContent).toContain("视频加载失败");
 
     await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
 
-    expect(queryByRole("alert")).toBeNull();
-    expect(emitted().reload).toHaveLength(1);
+    await waitFor(() => expect(requestReload).toHaveBeenCalledTimes(2));
+    expect(player.load).not.toHaveBeenCalled();
   });
 });
