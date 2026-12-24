@@ -78,7 +78,14 @@ const STATUS_LABELS: Record<string, string> = {
   DELETED: "已删除",
 };
 
+function syncDraftsToCommitted(): void {
+  keywordDraft.value = filters.value.keyword;
+  postIdDraft.value = filters.value.postId;
+}
+
 function applyFilters(patch: Partial<CommentFilters>): void {
+  // 勾选 / 下拉 / 翻页等即时查询会整体替换筛选条件：未提交的文本草稿若保留，会与已生效条件不一致。
+  syncDraftsToCommitted();
   void router.replace({
     query: buildCommentQueryFromFilters({ ...filters.value, ...patch }),
   });

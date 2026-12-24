@@ -1,3 +1,4 @@
+import type { AiPostSummaryResp } from "@landfall/shared";
 import {
   getPublishAssistMockHandler,
   getSummarizePostMockHandler,
@@ -201,5 +202,32 @@ describe("ai-assist components", () => {
     await fireEvent.click(getByRole("button", { name: "生成 AI 总结" }));
     const alert = await findByTestId("ai-summary-notice");
     expect(alert.textContent).toContain("AI 服务暂不可用");
+  });
+
+  it("切号后旧账号的 AI 总结慢响应不会写回", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const { plugins } = createTestPlugins();
+    const auth = useAuthSessionStore();
+    const deferred: { resolve?: (value: AiPostSummaryResp) => void } = {};
+    summarizePostMock.mockImplementation(
+      () =>
+        new Promise<AiPostSummaryResp>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+    const { getByRole, queryByTestId } = render(AiSummaryCard, {
+      props: { postId: "post-1" },
+      global: { plugins },
+    });
+
+    await fireEvent.click(getByRole("button", { name: "生成 AI 总结" }));
+    await waitFor(() => expect(summarizePostMock).toHaveBeenCalledWith("post-1"));
+
+    auth.clearSession();
+    deferred.resolve?.({ postSummary: "旧账号的总结", commentSummary: "旧账号的评论总结" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(queryByTestId("ai-summary-content")).toBeNull();
+    expect(queryByTestId("ai-summary-notice")).toBeNull();
   });
 });

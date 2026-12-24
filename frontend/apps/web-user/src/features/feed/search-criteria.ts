@@ -15,6 +15,8 @@ export interface PostSearchCriteria {
 
 export interface ParsedSearchCriteria {
   criteria: PostSearchCriteria;
+  /** 与 criteria.tagIds 一一对应的标签名；缺失或长度不匹配时为空数组，由视图回退显示短 ID。 */
+  tagNames: string[];
   hasDateRangeError: boolean;
 }
 
@@ -54,6 +56,18 @@ function parseTagIds(value: LocationQuery[keyof LocationQuery]): string[] | unde
   return unique.length > 0 ? unique : undefined;
 }
 
+/** 解析与 tagIds 对齐的标签名映射：仅支持重复参数（`?tagNames=a&tagNames=b`）。 */
+function parseTagNames(
+  value: LocationQuery[keyof LocationQuery],
+  tagIds: string[] | undefined,
+): string[] {
+  if (!tagIds || tagIds.length === 0) return [];
+  const rawValues = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  const names = rawValues.map((item) => String(item).trim());
+  if (names.length !== tagIds.length) return [];
+  return names;
+}
+
 /** URL 是外部输入：在这里一次完成裁剪、白名单校验与日期归一化。 */
 export function parseSearchCriteria(query: LocationQuery): ParsedSearchCriteria {
   const keyword = queryValue(query.keyword).trim();
@@ -61,16 +75,18 @@ export function parseSearchCriteria(query: LocationQuery): ParsedSearchCriteria 
   const rawTo = queryValue(query.to);
   const from = isValidDate(rawFrom) ? rawFrom : undefined;
   const to = isValidDate(rawTo) ? rawTo : undefined;
+  const tagIds = parseTagIds(query.tagIds);
 
   return {
     criteria: {
       keyword: keyword || undefined,
-      tagIds: parseTagIds(query.tagIds),
+      tagIds,
       contentType: parseContentType(queryValue(query.type)),
       from,
       to,
       sort: parseSort(queryValue(query.sort)),
     },
+    tagNames: parseTagNames(query.tagNames, tagIds),
     hasDateRangeError: Boolean(from && to && from > to),
   };
 }

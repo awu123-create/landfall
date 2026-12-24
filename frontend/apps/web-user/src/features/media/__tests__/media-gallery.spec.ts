@@ -73,7 +73,8 @@ describe("MediaGallery", () => {
 
     await fireEvent.click(getByRole("button", { name: "重新加载媒体" }));
 
-    expect(queryByRole("alert")).toBeNull();
+    // 重载先向父组件索取新签名；新地址到达前保持「重新获取播放地址」状态，不拿过期旧链接重试
+    expect(queryByRole("alert")?.textContent).toContain("正在重新获取播放地址");
     expect(emitted().reload).toHaveLength(1);
   });
 });

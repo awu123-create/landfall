@@ -378,4 +378,50 @@ describe("SearchView", () => {
     await waitFor(() => expect(getAllByTestId("post-card")).toHaveLength(2));
     expect(getByText("作品 1")).toBeTruthy();
   });
+
+  it("不在公开热门里的已选标签仍展示胶囊，可单独移除并一键清空全部筛选", async () => {
+    const hiddenTagId = "11111111-1111-4111-8111-111111111111";
+    searchMock.mockResolvedValue(apiPage(0));
+    const { findByTestId, getByLabelText, getByRole, router } = await renderPage(
+      `/search?tagIds=${hiddenTagId}&tagNames=${encodeURIComponent("私密标签")}&keyword=海景&type=IMAGE`,
+      SearchView,
+    );
+
+    const row = await findByTestId("selected-tags");
+    expect(row.textContent).toContain("#私密标签");
+    expect(getByRole("button", { name: "移除标签 私密标签" })).toBeTruthy();
+
+    await fireEvent.click(getByLabelText("移除标签 私密标签"));
+    await waitFor(() => expect(router.currentRoute.value.query.tagIds).toBeUndefined());
+    expect(router.currentRoute.value.query.tagNames).toBeUndefined();
+    expect(router.currentRoute.value.query.keyword).toBe("海景");
+
+    await fireEvent.click(getByRole("button", { name: "清空筛选" }));
+    await waitFor(() => expect(router.currentRoute.value.query.keyword).toBeUndefined());
+    expect(router.currentRoute.value.query.type).toBeUndefined();
+    expect(router.currentRoute.value.query.tagIds).toBeUndefined();
+  });
+
+  it("tagNames 缺失或与 tagIds 数量不匹配时回退显示短 ID", async () => {
+    searchMock.mockResolvedValue(apiPage(0));
+    const { findByTestId, rerender, router } = await renderPage(
+      "/search?tagIds=11111111-1111-4111-8111-111111111111&tagIds=22222222-2222-4222-8222-222222222222&tagNames=只有一个名字",
+      SearchView,
+    );
+
+    const row = await findByTestId("selected-tags");
+    expect(row.textContent).toContain("#11111111");
+    expect(row.textContent).toContain("#22222222");
+    expect(row.textContent).not.toContain("只有一个名字");
+
+    await router.push(
+      "/search?tagIds=11111111-1111-4111-8111-111111111111&tagNames=" +
+        encodeURIComponent("私密标签"),
+    );
+    await waitFor(() =>
+      expect(router.currentRoute.value.query.tagIds).toBe("11111111-1111-4111-8111-111111111111"),
+    );
+    expect((await findByTestId("selected-tags")).textContent).toContain("#私密标签");
+    expect(rerender).toBeTruthy();
+  });
 });

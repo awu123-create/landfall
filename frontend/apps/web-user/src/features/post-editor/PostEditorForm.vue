@@ -36,9 +36,9 @@ const mutation = useSavePostMutation();
 const hotTagsQuery = useHotTagsQuery(20);
 const hotTags = computed(() => hotTagsQuery.data.value ?? []);
 
+/** 热门标签快捷点选：与已填标签去重；超过 10 个交给实时校验报错，不再静默截断。 */
 function adoptHotTag(name: string): void {
-  const merged = mergeAdoptedTags(parsedTags.value, [name]).slice(0, 10);
-  tagInput.value = merged.join(", ");
+  tagInput.value = mergeAdoptedTags(parsedTags.value, [name]).join(", ");
 }
 const isSubmitting = computed(() => mutation.isPending.value || isUploading.value);
 const submitLabel = computed(() => {
@@ -59,18 +59,35 @@ function toUploaded(media: PlayableMedia[]): UploadedMedia[] {
   }));
 }
 
+/**
+ * 只按中英文逗号与换行切分，保留标签内部空格（Spring Boot、Vue 3 不被拆开）；
+ * 去重大小写不敏感，保留首次出现的写法。
+ */
 function parseTags(): string[] {
-  return Array.from(
-    new Set(
-      tagInput.value
-        .split(/[,，\s]+/)
-        .map((tag) => tag.trim().replace(/^#+/, ""))
-        .filter(Boolean),
-    ),
-  );
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const raw of tagInput.value.split(/[,，\n]+/)) {
+    const tag = raw.trim().replace(/^#+/, "").trim();
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+  }
+  return tags;
 }
 
 const parsedTags = computed(() => parseTags());
+
+/** 标签实时校验：超过 10 个或单个超 50 字直接报错并禁用提交，不等提交才提示。 */
+const tagError = computed(() => {
+  const tags = parsedTags.value;
+  if (tags.length > 10) return "最多 10 个标签";
+  if (tags.some((tag) => tag.length > 50)) return "单个标签不能超过 50 字";
+  return null;
+});
+
+const tagFieldError = computed(() => fieldErrors.value.tags ?? tagError.value);
 
 function adoptAiTag(tag: string): void {
   tagInput.value = mergeAdoptedTags(parsedTags.value, [tag]).join(", ");
@@ -110,10 +127,7 @@ async function handleSubmit(): Promise<void> {
   if (!trimmedTitle) fieldErrors.value.title = "标题不能为空";
   else if (trimmedTitle.length > 100) fieldErrors.value.title = "标题不能超过 100 字";
   if (!trimmedContent) fieldErrors.value.content = "正文不能为空";
-  if (tagNames.length > 10) fieldErrors.value.tags = "最多 10 个标签";
-  else if (tagNames.some((tag) => tag.length > 50)) {
-    fieldErrors.value.tags = "单个标签不能超过 50 字";
-  }
+  if (tagError.value) fieldErrors.value.tags = tagError.value;
   const mediaError = validateMedia();
   if (mediaError) fieldErrors.value.media = mediaError;
 
@@ -189,7 +203,7 @@ async function handleSubmit(): Promise<void> {
           +{{ tag.name }}
         </button>
       </div>
-      <p v-if="fieldErrors.tags" class="text-xs text-destructive">{{ fieldErrors.tags }}</p>
+      <p v-if="tagFieldError" class="text-xs text-destructive">{{ tagFieldError }}</p>
     </div>
 
     <AiPublishHelper
@@ -207,7 +221,7 @@ async function handleSubmit(): Promise<void> {
     <p v-if="isUploading" class="text-xs text-muted-foreground">素材上传中，完成后即可提交</p>
 
     <div class="flex justify-end">
-      <Button type="submit" :disabled="isSubmitting">{{ submitLabel }}</Button>
+      <Button type="submit" :disabled="isSubmitting || Boolean(tagError)">{{ submitLabel }}</Button>
     </div>
   </form>
 </template>

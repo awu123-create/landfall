@@ -207,4 +207,35 @@ describe("CommentsPanel", () => {
       );
     });
   });
+
+  it("切换只看被举报或状态下拉时清理未提交的文本草稿", async () => {
+    listCommentsMock.mockResolvedValue(createPage([createComment()]));
+
+    const { findByRole, getByLabelText, router } = await renderPanel("/comments");
+    const keyword = getByLabelText("评论关键词") as HTMLInputElement;
+    const postId = getByLabelText("作品 UUID") as HTMLInputElement;
+    await fireEvent.update(keyword, "未提交的关键词");
+    await fireEvent.update(postId, "019ac0d6-d400-7000-8000-000000000101");
+
+    await fireEvent.click(await findByRole("checkbox", { name: "只看被举报" }));
+    await waitFor(() => {
+      expect(router.currentRoute.value.query.reportedOnly).toBe("true");
+    });
+    expect(keyword.value).toBe("");
+    expect(postId.value).toBe("");
+
+    // 提交搜索后草稿才应生效；随后切状态下拉同样清理新输入的草稿
+    await fireEvent.update(keyword, "已经生效的关键词");
+    await fireEvent.click(await findByRole("button", { name: "搜索" }));
+    await waitFor(() => {
+      expect(router.currentRoute.value.query.keyword).toBe("已经生效的关键词");
+    });
+    await fireEvent.update(keyword, "又改了但没提交");
+    const statusSelect = getByLabelText("评论状态") as HTMLSelectElement;
+    await fireEvent.update(statusSelect, "TAKEDOWN");
+    await waitFor(() => {
+      expect(router.currentRoute.value.query.status).toBe("TAKEDOWN");
+    });
+    expect(keyword.value).toBe("已经生效的关键词");
+  });
 });
