@@ -6,6 +6,7 @@ import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
+import com.landfall.common.persistence.TransactionTemplates;
 import com.landfall.module.auth.UserWriteGuard;
 import com.landfall.module.post.PostCounterView;
 import com.landfall.module.post.PostInteractionSupport;
@@ -16,8 +17,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -37,6 +36,7 @@ class PostInteractionService {
     private final ActivityLogRecorder activityLogRecorder;
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate readOnlyRepeatableReadTemplate;
 
     PostInteractionService(
             PostLikeMapper postLikeMapper,
@@ -53,6 +53,7 @@ class PostInteractionService {
         this.activityLogRecorder = activityLogRecorder;
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
+        this.readOnlyRepeatableReadTemplate = TransactionTemplates.readOnlyRepeatableRead(transactionTemplate);
     }
 
     PostInteractionStateResp like(UUID userId, UUID postId) {
@@ -109,8 +110,11 @@ class PostInteractionService {
     }
 
     /** 游客可读的互动状态：不可见作品统一 {@code 30001}。 */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     PostInteractionStateResp state(UUID viewerId, UUID postId) {
+        return readOnlyRepeatableReadTemplate.execute(status -> stateInSnapshot(viewerId, postId));
+    }
+
+    private PostInteractionStateResp stateInSnapshot(UUID viewerId, UUID postId) {
         PostCounterView counts = postInteractionSupport.requireViewableCounts(viewerId, postId);
         boolean liked = viewerId != null && postLikeMapper.existsLike(postId, viewerId);
         boolean collected = viewerId != null && postCollectMapper.existsCollect(postId, viewerId);
@@ -120,8 +124,11 @@ class PostInteractionService {
     /**
      * 批量互动状态：只返回当前访问者可见的作品项，不可见作品静默过滤。
      */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     List<BatchInteractionStateResp> batchStates(UUID viewerId, List<UUID> postIds) {
+        return readOnlyRepeatableReadTemplate.execute(status -> batchStatesInSnapshot(viewerId, postIds));
+    }
+
+    private List<BatchInteractionStateResp> batchStatesInSnapshot(UUID viewerId, List<UUID> postIds) {
         if (postIds.isEmpty()) {
             return List.of();
         }

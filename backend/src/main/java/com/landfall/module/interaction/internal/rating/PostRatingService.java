@@ -5,6 +5,7 @@ import com.landfall.common.activity.ActivityLogRecorder;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.common.id.UuidV7Generator;
+import com.landfall.common.persistence.TransactionTemplates;
 import com.landfall.module.auth.UserWriteGuard;
 import com.landfall.module.post.PostCounterView;
 import com.landfall.module.post.PostInteractionSupport;
@@ -13,8 +14,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -48,6 +47,7 @@ public class PostRatingService {
     private final ActivityLogRecorder activityLogRecorder;
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate readOnlyRepeatableReadTemplate;
 
     PostRatingService(
             PostRatingMapper postRatingMapper,
@@ -62,6 +62,7 @@ public class PostRatingService {
         this.activityLogRecorder = activityLogRecorder;
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
+        this.readOnlyRepeatableReadTemplate = TransactionTemplates.readOnlyRepeatableRead(transactionTemplate);
     }
 
     PostRatingStateResp rate(UUID userId, UUID postId, int score) {
@@ -103,8 +104,11 @@ public class PostRatingService {
     }
 
     /** 游客可读：不可见作品统一 {@code 30001}；登录时叠加自己的 myScore。 */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     PostRatingStateResp state(UUID viewerId, UUID postId) {
+        return readOnlyRepeatableReadTemplate.execute(status -> stateInSnapshot(viewerId, postId));
+    }
+
+    private PostRatingStateResp stateInSnapshot(UUID viewerId, UUID postId) {
         PostCounterView counts = postInteractionSupport.requireViewableCounts(viewerId, postId);
         Integer myScore =
                 viewerId == null ? null : findUserScore(postId, viewerId).orElse(null);
