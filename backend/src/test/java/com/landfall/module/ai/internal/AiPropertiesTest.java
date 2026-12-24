@@ -28,7 +28,7 @@ class AiPropertiesTest {
             AiProperties props = context.getBean(AiProperties.class);
             assertEquals("https://api.deepseek.com/v1", props.baseUrl());
             assertEquals("", props.apiKey());
-            assertEquals("deepseek-chat", props.model());
+            assertEquals("deepseek-flash", props.model());
             assertEquals(30, props.dailyUserLimit());
             assertEquals(Duration.ofSeconds(12), props.timeout());
         });
