@@ -8,6 +8,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -16,13 +17,21 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
   Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@landfall/ui";
 import { KeyRound, RefreshCw, Search, ShieldBan, ShieldCheck, Trash2, Users } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter, type LocationQuery, type LocationQueryRaw } from "vue-router";
 import { ADMIN_PERMISSIONS } from "@/auth/permissions";
 import { describeAdminApiError } from "@/lib/admin-api-error";
+import { formatDateTime } from "@/lib/format";
 import { useAdminSessionStore } from "@/stores/admin-session";
 import {
   useAdminRolesQuery,
@@ -270,28 +279,21 @@ function setConfirmationOpen(open: boolean): void {
     modalError.value = null;
   }
 }
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString("zh-CN", { hour12: false });
-}
 </script>
 
 <template>
   <section class="space-y-6" aria-label="后台用户管理">
     <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">用户管理</h1>
-          <Badge variant="outline">封禁即全端踢下线</Badge>
-        </div>
+        <h1 class="text-xl font-semibold tracking-tight text-foreground">用户管理</h1>
         <p class="text-sm text-muted-foreground">
-          查询社区账号、封禁/解封、重置临时密码、分配角色与软删；所有动作只经包 1
-          提供的后台用户接口。
+          查询社区账号、封禁/解封、重置临时密码、分配角色与软删，封禁后该账号全端立即下线。
         </p>
       </div>
       <Button
         type="button"
         variant="outline"
+        size="sm"
         aria-label="刷新用户列表"
         :disabled="usersQuery.isFetching.value"
         @click="reload"
@@ -316,8 +318,10 @@ function formatTime(iso: string): string {
         </div>
 
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="applyKeyword">
-          <div class="min-w-56 flex-1 space-y-1">
-            <Label for="users-filter-keyword">关键词</Label>
+          <div class="min-w-56 flex-1 space-y-1.5">
+            <Label for="users-filter-keyword" class="text-xs font-medium text-muted-foreground">
+              关键词
+            </Label>
             <Input
               id="users-filter-keyword"
               v-model="keywordDraft"
@@ -325,25 +329,22 @@ function formatTime(iso: string): string {
               autocomplete="off"
             />
           </div>
-          <div class="w-40 space-y-1">
-            <Label for="users-filter-status">账号状态</Label>
-            <select
-              id="users-filter-status"
-              :value="filters.status"
-              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
-              @change="changeStatus"
-            >
+          <div class="w-40 space-y-1.5">
+            <Label for="users-filter-status" class="text-xs font-medium text-muted-foreground">
+              账号状态
+            </Label>
+            <Select id="users-filter-status" :value="filters.status" @change="changeStatus">
               <option value="">全部状态</option>
               <option value="NORMAL">正常</option>
               <option value="BANNED">已封禁</option>
-            </select>
+            </Select>
           </div>
           <div class="flex items-center gap-2">
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" size="sm">
               <Search class="size-4" aria-hidden="true" />
               搜索
             </Button>
-            <Button type="button" variant="ghost" @click="resetFilters">重置</Button>
+            <Button type="button" variant="ghost" size="sm" @click="resetFilters">重置</Button>
           </div>
         </form>
       </CardHeader>
@@ -379,105 +380,105 @@ function formatTime(iso: string): string {
         </div>
 
         <template v-else-if="pageData">
-          <div class="overflow-x-auto rounded-lg border border-border">
-            <table class="w-full text-left text-sm" aria-label="后台用户列表">
-              <thead class="bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" class="px-4 py-2.5 font-medium">用户</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">邮箱</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">状态</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">角色</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">注册时间</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-border">
-                <tr v-for="user in pageData.items" :key="user.userId">
-                  <td class="px-4 py-2.5">
-                    <p class="font-medium text-foreground">{{ user.nickname }}</p>
-                    <p class="font-mono text-xs text-muted-foreground">@{{ user.username }}</p>
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground">{{ user.email }}</td>
-                  <td class="px-4 py-2.5">
-                    <Badge :variant="user.status === 'BANNED' ? 'destructive' : 'secondary'">
-                      {{ user.status === "BANNED" ? "已封禁" : "正常" }}
+          <Table class="min-w-[880px]" aria-label="后台用户列表">
+            <TableHeader>
+              <TableRow>
+                <TableHead>用户</TableHead>
+                <TableHead>邮箱</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>角色</TableHead>
+                <TableHead>注册时间</TableHead>
+                <TableHead sticky class="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="user in pageData.items" :key="user.userId">
+                <TableCell class="whitespace-nowrap">
+                  <p class="font-medium text-foreground">{{ user.nickname }}</p>
+                  <p class="text-xs font-mono text-muted-foreground">@{{ user.username }}</p>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground">
+                  {{ user.email }}
+                </TableCell>
+                <TableCell class="whitespace-nowrap">
+                  <Badge :variant="user.status === 'BANNED' ? 'destructive' : 'success'">
+                    {{ user.status === "BANNED" ? "已封禁" : "正常" }}
+                  </Badge>
+                </TableCell>
+                <TableCell>
+                  <div class="flex flex-wrap gap-1">
+                    <Badge
+                      v-for="role in user.roles"
+                      :key="role.roleId"
+                      variant="outline"
+                      :title="role.code"
+                    >
+                      {{ role.name }}
                     </Badge>
-                  </td>
-                  <td class="px-4 py-2.5">
-                    <div class="flex flex-wrap gap-1">
-                      <Badge
-                        v-for="role in user.roles"
-                        :key="role.roleId"
-                        variant="outline"
-                        class="font-mono text-[10px]"
-                      >
-                        {{ role.code }}
-                      </Badge>
-                      <span v-if="user.roles.length === 0" class="text-xs text-muted-foreground"
-                        >无角色</span
-                      >
-                    </div>
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
-                    {{ formatTime(user.createdAt) }}
-                  </td>
-                  <td class="px-4 py-2.5 text-right">
-                    <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        :aria-label="`${user.status === 'BANNED' ? '解封' : '封禁'}用户 ${user.username}`"
-                        :disabled="statusMutation.isPending.value"
-                        @click="handleToggleStatus(user)"
-                      >
-                        <ShieldBan
-                          v-if="user.status !== 'BANNED'"
-                          class="size-3.5"
-                          aria-hidden="true"
-                        />
-                        <ShieldCheck v-else class="size-3.5" aria-hidden="true" />
-                        {{ user.status === "BANNED" ? "解封" : "封禁" }}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        :aria-label="`重置用户 ${user.username} 的密码`"
-                        @click="askResetPassword(user)"
-                      >
-                        <KeyRound class="size-3.5" aria-hidden="true" />
-                        重置密码
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        :aria-label="`分配用户 ${user.username} 的角色`"
-                        :disabled="!canManageRoles"
-                        :title="canManageRoles ? '分配角色' : '需要角色管理权限'"
-                        @click="openRolesEditor(user)"
-                      >
-                        <Users class="size-3.5" aria-hidden="true" />
-                        角色
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        class="text-destructive hover:text-destructive"
-                        :aria-label="`删除用户 ${user.username}`"
-                        @click="askDeleteUser(user)"
-                      >
-                        <Trash2 class="size-3.5" aria-hidden="true" />
-                        删除
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                    <span v-if="user.roles.length === 0" class="text-xs text-muted-foreground"
+                      >无角色</span
+                    >
+                  </div>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  {{ formatDateTime(user.createdAt) }}
+                </TableCell>
+                <TableCell sticky class="whitespace-nowrap text-right">
+                  <div class="inline-flex flex-nowrap items-center justify-end gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      :aria-label="`${user.status === 'BANNED' ? '解封' : '封禁'}用户 ${user.username}`"
+                      :disabled="statusMutation.isPending.value"
+                      @click="handleToggleStatus(user)"
+                    >
+                      <ShieldBan
+                        v-if="user.status !== 'BANNED'"
+                        class="size-3.5"
+                        aria-hidden="true"
+                      />
+                      <ShieldCheck v-else class="size-3.5" aria-hidden="true" />
+                      {{ user.status === "BANNED" ? "解封" : "封禁" }}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      :aria-label="`重置用户 ${user.username} 的密码`"
+                      @click="askResetPassword(user)"
+                    >
+                      <KeyRound class="size-3.5" aria-hidden="true" />
+                      重置密码
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      :aria-label="`分配用户 ${user.username} 的角色`"
+                      :disabled="!canManageRoles"
+                      :title="canManageRoles ? '分配角色' : '需要角色管理权限'"
+                      @click="openRolesEditor(user)"
+                    >
+                      <Users class="size-3.5" aria-hidden="true" />
+                      角色
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      class="text-destructive hover:text-destructive"
+                      :aria-label="`删除用户 ${user.username}`"
+                      @click="askDeleteUser(user)"
+                    >
+                      <Trash2 class="size-3.5" aria-hidden="true" />
+                      删除
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
 
           <div
             class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
@@ -524,12 +525,13 @@ function formatTime(iso: string): string {
           {{ modalError }}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" @click="setConfirmationOpen(false)">
+          <Button type="button" variant="outline" size="sm" @click="setConfirmationOpen(false)">
             取消
           </Button>
           <Button
             type="button"
             variant="destructive"
+            size="sm"
             :disabled="resetMutation.isPending.value || deleteMutation.isPending.value"
             @click="runConfirmation"
           >
@@ -556,7 +558,7 @@ function formatTime(iso: string): string {
           {{ resetResult?.temporaryPassword }}
         </p>
         <DialogFooter>
-          <Button type="button" @click="resetResult = null">我已记下</Button>
+          <Button type="button" size="sm" @click="resetResult = null">我已记下</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -591,8 +593,7 @@ function formatTime(iso: string): string {
             :key="role.roleId"
             class="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
           >
-            <input
-              type="checkbox"
+            <Checkbox
               :checked="rolesEditor.selected.includes(role.roleId)"
               :aria-label="`授予角色 ${role.name}`"
               @change="toggleRole(role.roleId)"
@@ -609,9 +610,12 @@ function formatTime(iso: string): string {
           {{ modalError }}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" @click="setRolesEditorOpen(false)"> 取消 </Button>
+          <Button type="button" variant="outline" size="sm" @click="setRolesEditorOpen(false)">
+            取消
+          </Button>
           <Button
             type="button"
+            size="sm"
             :disabled="
               rolesMutation.isPending.value ||
               rolesQuery.isPending.value ||

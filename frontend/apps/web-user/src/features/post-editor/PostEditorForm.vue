@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CreatePostReq, CreatePostReqVisibility } from "@landfall/shared";
-import { Button, Input, Label, Textarea } from "@landfall/ui";
+import { Button, Input, Label, Select, Textarea } from "@landfall/ui";
 import { computed, ref } from "vue";
 import { AiPublishHelper, appendSummaryToContent, mergeAdoptedTags } from "@/features/ai-assist";
 import { useHotTagsQuery } from "@/features/feed";
@@ -176,15 +176,11 @@ async function handleSubmit(): Promise<void> {
 
     <div class="flex flex-col gap-1.5">
       <Label for="post-visibility">可见性</Label>
-      <select
-        id="post-visibility"
-        v-model="visibility"
-        class="h-9 rounded-md border border-input bg-background px-3 text-sm"
-      >
+      <Select id="post-visibility" v-model="visibility">
         <option value="PUBLIC">公开</option>
         <option value="FRIENDS">仅互关好友</option>
         <option value="PRIVATE">仅自己</option>
-      </select>
+      </Select>
     </div>
 
     <div class="flex flex-col gap-1.5">

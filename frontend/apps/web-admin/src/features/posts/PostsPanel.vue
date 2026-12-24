@@ -16,13 +16,22 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
   Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@landfall/ui";
 import { MessageSquare, RefreshCw, RotateCcw, Search, ShieldBan, Trash2 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter, type LocationQuery, type LocationQueryRaw } from "vue-router";
 import { ADMIN_PERMISSIONS } from "@/auth/permissions";
+import CopyableId from "@/components/CopyableId.vue";
 import { describeAdminApiError } from "@/lib/admin-api-error";
+import { formatDateTime } from "@/lib/format";
 import { useAdminSessionStore } from "@/stores/admin-session";
 import {
   useAdminPostsQuery,
@@ -242,20 +251,13 @@ function setConfirmationOpen(open: boolean): void {
     modalError.value = null;
   }
 }
-
-function formatTime(iso?: string): string {
-  return iso ? new Date(iso).toLocaleString("zh-CN", { hour12: false }) : "—";
-}
 </script>
 
 <template>
   <section class="space-y-6" aria-label="后台作品管理">
     <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">作品管理</h1>
-          <Badge variant="outline">下架不覆盖可见性</Badge>
-        </div>
+        <h1 class="text-xl font-semibold tracking-tight text-foreground">作品管理</h1>
         <p class="text-sm text-muted-foreground">
           按状态、形态与关键词筛选全站作品，下架违规内容或恢复上架；治理动作提交给包 2
           的作品门面执行。
@@ -264,6 +266,7 @@ function formatTime(iso?: string): string {
       <Button
         type="button"
         variant="outline"
+        size="sm"
         aria-label="刷新作品列表"
         :disabled="postsQuery.isFetching.value"
         @click="postsQuery.refetch()"
@@ -288,8 +291,10 @@ function formatTime(iso?: string): string {
         </div>
 
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="applyKeyword">
-          <div class="min-w-52 flex-1 space-y-1">
-            <Label for="posts-filter-keyword">关键词</Label>
+          <div class="min-w-52 flex-1 space-y-1.5">
+            <Label for="posts-filter-keyword" class="text-xs font-medium text-muted-foreground">
+              关键词
+            </Label>
             <Input
               id="posts-filter-keyword"
               v-model="keywordDraft"
@@ -297,40 +302,34 @@ function formatTime(iso?: string): string {
               autocomplete="off"
             />
           </div>
-          <div class="w-36 space-y-1">
-            <Label for="posts-filter-status">作品状态</Label>
-            <select
-              id="posts-filter-status"
-              :value="filters.status"
-              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
-              @change="changeStatus"
-            >
+          <div class="w-36 space-y-1.5">
+            <Label for="posts-filter-status" class="text-xs font-medium text-muted-foreground">
+              作品状态
+            </Label>
+            <Select id="posts-filter-status" :value="filters.status" @change="changeStatus">
               <option value="">全部状态</option>
               <option value="PUBLISHED">已发布</option>
               <option value="TAKEDOWN">已下架</option>
               <option value="DELETED">已删除</option>
-            </select>
+            </Select>
           </div>
-          <div class="w-32 space-y-1">
-            <Label for="posts-filter-type">作品形态</Label>
-            <select
-              id="posts-filter-type"
-              :value="filters.type"
-              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
-              @change="changeType"
-            >
+          <div class="w-32 space-y-1.5">
+            <Label for="posts-filter-type" class="text-xs font-medium text-muted-foreground">
+              作品形态
+            </Label>
+            <Select id="posts-filter-type" :value="filters.type" @change="changeType">
               <option value="">全部形态</option>
               <option value="TEXT">纯文</option>
               <option value="IMAGE">图文</option>
               <option value="VIDEO">视频</option>
-            </select>
+            </Select>
           </div>
           <div class="flex items-center gap-2">
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" size="sm">
               <Search class="size-4" aria-hidden="true" />
               搜索
             </Button>
-            <Button type="button" variant="ghost" @click="resetFilters">重置</Button>
+            <Button type="button" variant="ghost" size="sm" @click="resetFilters">重置</Button>
           </div>
         </form>
       </CardHeader>
@@ -368,106 +367,104 @@ function formatTime(iso?: string): string {
         </div>
 
         <template v-else-if="pageData">
-          <div class="overflow-x-auto rounded-lg border border-border">
-            <table class="w-full text-left text-sm" aria-label="后台作品列表">
-              <thead class="bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" class="px-4 py-2.5 font-medium">作品</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">作者</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">形态</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">可见性</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">状态</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">发布时间</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-border">
-                <tr v-for="post in pageData.items" :key="post.postId">
-                  <td class="max-w-64 px-4 py-2.5">
-                    <p class="truncate font-medium text-foreground">{{ post.title }}</p>
-                    <p class="font-mono text-[10px] text-muted-foreground">{{ post.postId }}</p>
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground">
-                    {{ post.authorNickname }}
-                  </td>
-                  <td class="px-4 py-2.5">
-                    <Badge variant="outline">{{
-                      TYPE_LABELS[post.postType ?? ""] ?? post.postType
-                    }}</Badge>
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground">
-                    {{ VISIBILITY_LABELS[post.visibility ?? ""] ?? post.visibility }}
-                  </td>
-                  <td class="px-4 py-2.5">
-                    <Badge
-                      :variant="
-                        post.status === 'PUBLISHED'
-                          ? 'secondary'
-                          : post.status === 'TAKEDOWN'
-                            ? 'destructive'
-                            : 'outline'
-                      "
+          <Table class="min-w-[920px]" aria-label="后台作品列表">
+            <TableHeader>
+              <TableRow>
+                <TableHead>作品</TableHead>
+                <TableHead>作者</TableHead>
+                <TableHead>形态</TableHead>
+                <TableHead>可见性</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>发布时间</TableHead>
+                <TableHead sticky class="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="post in pageData.items" :key="post.postId">
+                <TableCell class="max-w-64 min-w-56">
+                  <p class="truncate font-medium text-foreground">{{ post.title }}</p>
+                  <CopyableId :value="post.postId ?? ''" label="作品 ID" />
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground">
+                  {{ post.authorNickname }}
+                </TableCell>
+                <TableCell class="whitespace-nowrap">
+                  <Badge variant="secondary">{{
+                    TYPE_LABELS[post.postType ?? ""] ?? post.postType
+                  }}</Badge>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground">
+                  {{ VISIBILITY_LABELS[post.visibility ?? ""] ?? post.visibility }}
+                </TableCell>
+                <TableCell class="whitespace-nowrap">
+                  <Badge
+                    :variant="
+                      post.status === 'PUBLISHED'
+                        ? 'success'
+                        : post.status === 'TAKEDOWN'
+                          ? 'destructive'
+                          : 'secondary'
+                    "
+                  >
+                    {{ STATUS_LABELS[post.status ?? ""] ?? post.status }}
+                  </Badge>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  {{ post.createdAt ? formatDateTime(post.createdAt) : "—" }}
+                </TableCell>
+                <TableCell sticky class="whitespace-nowrap text-right">
+                  <div class="inline-flex flex-nowrap items-center justify-end gap-1">
+                    <Button
+                      v-if="canViewComments"
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      :aria-label="`查看作品 ${post.title} 的评论`"
+                      @click="viewComments(post)"
                     >
-                      {{ STATUS_LABELS[post.status ?? ""] ?? post.status }}
-                    </Badge>
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
-                    {{ formatTime(post.createdAt) }}
-                  </td>
-                  <td class="px-4 py-2.5 text-right">
-                    <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
-                      <Button
-                        v-if="canViewComments"
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        :aria-label="`查看作品 ${post.title} 的评论`"
-                        @click="viewComments(post)"
-                      >
-                        <MessageSquare class="size-3.5" aria-hidden="true" />
-                        查看评论
-                      </Button>
-                      <Button
-                        v-if="post.status === 'PUBLISHED'"
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        :aria-label="`下架作品 ${post.title}`"
-                        @click="askTakedown(post)"
-                      >
-                        <ShieldBan class="size-3.5" aria-hidden="true" />
-                        下架
-                      </Button>
-                      <Button
-                        v-else-if="post.status === 'TAKEDOWN'"
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        :aria-label="`恢复作品 ${post.title}`"
-                        :disabled="restoreMutation.isPending.value"
-                        @click="restore(post)"
-                      >
-                        <RotateCcw class="size-3.5" aria-hidden="true" />
-                        恢复上架
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        class="text-destructive hover:text-destructive"
-                        :aria-label="`删除作品 ${post.title}`"
-                        :disabled="post.status === 'DELETED'"
-                        @click="askDelete(post)"
-                      >
-                        <Trash2 class="size-3.5" aria-hidden="true" />
-                        删除
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                      <MessageSquare class="size-3.5" aria-hidden="true" />
+                      查看评论
+                    </Button>
+                    <Button
+                      v-if="post.status === 'PUBLISHED'"
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      :aria-label="`下架作品 ${post.title}`"
+                      @click="askTakedown(post)"
+                    >
+                      <ShieldBan class="size-3.5" aria-hidden="true" />
+                      下架
+                    </Button>
+                    <Button
+                      v-else-if="post.status === 'TAKEDOWN'"
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      :aria-label="`恢复作品 ${post.title}`"
+                      :disabled="restoreMutation.isPending.value"
+                      @click="restore(post)"
+                    >
+                      <RotateCcw class="size-3.5" aria-hidden="true" />
+                      恢复上架
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      class="text-destructive hover:text-destructive"
+                      :aria-label="`删除作品 ${post.title}`"
+                      :disabled="post.status === 'DELETED'"
+                      @click="askDelete(post)"
+                    >
+                      <Trash2 class="size-3.5" aria-hidden="true" />
+                      删除
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
 
           <div
             class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
@@ -512,12 +509,13 @@ function formatTime(iso?: string): string {
           {{ modalError }}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" @click="setConfirmationOpen(false)">
+          <Button type="button" variant="outline" size="sm" @click="setConfirmationOpen(false)">
             取消
           </Button>
           <Button
             type="button"
             variant="destructive"
+            size="sm"
             :disabled="takedownMutation.isPending.value || deleteMutation.isPending.value"
             @click="runConfirmation"
             >确认执行</Button

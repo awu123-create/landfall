@@ -98,11 +98,11 @@ function handleSignedOut(): void {
 <template>
   <div class="flex min-h-screen bg-muted/30">
     <aside
-      class="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-background lg:flex"
+      class="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border bg-background lg:flex"
     >
-      <div class="flex h-16 items-center gap-3 border-b border-border px-5">
+      <div class="flex h-14 items-center gap-3 border-b border-border px-4">
         <span
-          class="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground"
+          class="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground"
           aria-hidden="true"
         >
           <ShieldCheck class="size-5" />
@@ -113,15 +113,15 @@ function handleSignedOut(): void {
         </div>
       </div>
 
-      <nav class="flex-1 space-y-1 p-3" aria-label="后台主导航">
+      <nav class="flex-1 space-y-0.5 p-2" aria-label="后台主导航">
         <RouterLink
           v-for="item in navItems"
           :key="item.name"
           :to="item.to"
-          class="flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors"
+          class="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors"
           :class="
             isActiveNav(item.name)
-              ? 'bg-muted text-foreground'
+              ? 'bg-muted font-medium text-foreground'
               : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
           "
         >
@@ -137,7 +137,7 @@ function handleSignedOut(): void {
 
     <div class="flex min-w-0 flex-1 flex-col">
       <header
-        class="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-background px-4 sm:px-6"
+        class="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-background px-4 sm:px-6"
       >
         <Button
           type="button"
@@ -161,7 +161,7 @@ function handleSignedOut(): void {
         </p>
       </header>
 
-      <main class="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+      <main class="min-w-0 flex-1 bg-muted/20 px-4 py-5 sm:px-6">
         <RouterView />
       </main>
     </div>
@@ -169,7 +169,7 @@ function handleSignedOut(): void {
     <div v-if="isMobileNavOpen" class="fixed inset-0 z-40 lg:hidden">
       <div class="absolute inset-0 bg-black/40" aria-hidden="true" @click="closeMobileNav" />
       <div class="absolute inset-y-0 left-0 flex w-72 flex-col bg-background shadow-xl">
-        <div class="flex h-16 items-center justify-between border-b border-border px-4">
+        <div class="flex h-14 items-center justify-between border-b border-border px-4">
           <span class="text-sm font-semibold text-foreground">后台导航</span>
           <Button
             type="button"
@@ -182,15 +182,15 @@ function handleSignedOut(): void {
           </Button>
         </div>
 
-        <nav class="flex-1 space-y-1 p-3" aria-label="后台主导航（移动端）">
+        <nav class="flex-1 space-y-0.5 p-2" aria-label="后台主导航（移动端）">
           <RouterLink
             v-for="item in navItems"
             :key="item.name"
             :to="item.to"
-            class="flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors"
+            class="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors"
             :class="
               isActiveNav(item.name)
-                ? 'bg-muted text-foreground'
+                ? 'bg-muted font-medium text-foreground'
                 : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
             "
             @click="closeMobileNav"

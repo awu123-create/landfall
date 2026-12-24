@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SensitiveWordResp, SensitiveWordRespLevel } from "@landfall/shared";
-import { Button, DialogFooter, Input, Label } from "@landfall/ui";
+import { Button, Checkbox, DialogFooter, Input, Label, Select } from "@landfall/ui";
 import { reactive, ref } from "vue";
 import { describeModerationError, validateWordDraft, type WordDraftInput } from "./word-helpers";
 
@@ -63,15 +63,11 @@ function handleSubmit(): void {
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <div class="space-y-1.5">
         <Label for="sensitive-word-level">处置级别</Label>
-        <select
-          id="sensitive-word-level"
-          v-model="form.level"
-          class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
-        >
+        <Select id="sensitive-word-level" v-model="form.level">
           <option v-for="option in levelOptions" :key="option.value" :value="option.value">
             {{ option.label }}
           </option>
-        </select>
+        </Select>
       </div>
 
       <div class="space-y-1.5">
@@ -88,11 +84,7 @@ function handleSubmit(): void {
     </div>
 
     <label class="flex items-center gap-2 text-sm text-foreground">
-      <input
-        v-model="form.enabled"
-        type="checkbox"
-        class="size-4 rounded border-input accent-primary"
-      />
+      <Checkbox v-model="form.enabled" />
       保存后立即启用并热更新至 DFA 前缀树
     </label>
 
@@ -105,10 +97,16 @@ function handleSubmit(): void {
     </div>
 
     <DialogFooter>
-      <Button type="button" variant="outline" :disabled="isSubmitting" @click="emit('cancel')">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        :disabled="isSubmitting"
+        @click="emit('cancel')"
+      >
         取消
       </Button>
-      <Button type="submit" :disabled="isSubmitting">
+      <Button type="submit" size="sm" :disabled="isSubmitting">
         {{ isSubmitting ? "保存中..." : initialWord ? "保存修改" : "确认新增" }}
       </Button>
     </DialogFooter>

@@ -17,11 +17,18 @@ import {
   Input,
   Label,
   Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@landfall/ui";
 import { RefreshCw, Search, Tags, Trash2 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter, type LocationQuery, type LocationQueryRaw } from "vue-router";
 import { describeAdminApiError } from "@/lib/admin-api-error";
+import { formatDateTime } from "@/lib/format";
 import { useAdminTagsQuery, useDeleteAdminTagMutation } from "./queries";
 
 const PAGE_SIZE = 10;
@@ -141,20 +148,13 @@ async function confirmDelete(): Promise<void> {
     modalError.value = describeAdminApiError(error).detail;
   }
 }
-
-function formatTime(iso?: string): string {
-  return iso ? new Date(iso).toLocaleString("zh-CN", { hour12: false }) : "—";
-}
 </script>
 
 <template>
   <section class="space-y-6" aria-label="后台标签管理">
     <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">标签管理</h1>
-          <Badge variant="outline">仅统计非私密作品</Badge>
-        </div>
+        <h1 class="text-xl font-semibold tracking-tight text-foreground">标签管理</h1>
         <p class="text-sm text-muted-foreground">
           删除违规标签会解除作品关联，不影响作品原文与私密作品标签。
         </p>
@@ -162,6 +162,7 @@ function formatTime(iso?: string): string {
       <Button
         type="button"
         variant="outline"
+        size="sm"
         aria-label="刷新标签列表"
         :disabled="tagsQuery.isFetching.value"
         @click="tagsQuery.refetch()"
@@ -185,8 +186,10 @@ function formatTime(iso?: string): string {
           <Badge v-if="pageData" variant="secondary">共 {{ pageData.total }} 个标签</Badge>
         </div>
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="applyKeyword">
-          <div class="min-w-52 flex-1 space-y-1">
-            <Label for="tags-filter-keyword">关键词</Label>
+          <div class="min-w-52 flex-1 space-y-1.5">
+            <Label for="tags-filter-keyword" class="text-xs font-medium text-muted-foreground">
+              关键词
+            </Label>
             <Input
               id="tags-filter-keyword"
               v-model="keywordDraft"
@@ -195,11 +198,11 @@ function formatTime(iso?: string): string {
             />
           </div>
           <div class="flex items-center gap-2">
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" size="sm">
               <Search class="size-4" aria-hidden="true" />
               搜索
             </Button>
-            <Button type="button" variant="ghost" @click="resetFilters">重置</Button>
+            <Button type="button" variant="ghost" size="sm" @click="resetFilters">重置</Button>
           </div>
         </form>
       </CardHeader>
@@ -229,50 +232,46 @@ function formatTime(iso?: string): string {
         </div>
 
         <template v-else-if="pageData">
-          <div class="overflow-x-auto rounded-lg border border-border">
-            <table class="w-full text-left text-sm" aria-label="后台标签列表">
-              <thead class="bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" class="px-4 py-2.5 font-medium">标签</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">关联作品</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">创建时间</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-border">
-                <tr v-for="tag in pageData.items" :key="tag.tagId">
-                  <td class="px-4 py-2.5">
-                    <span
-                      class="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs text-foreground"
+          <Table class="min-w-[640px]" aria-label="后台标签列表">
+            <TableHeader>
+              <TableRow>
+                <TableHead>标签</TableHead>
+                <TableHead>关联作品</TableHead>
+                <TableHead>创建时间</TableHead>
+                <TableHead sticky class="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="tag in pageData.items" :key="tag.tagId">
+                <TableCell class="whitespace-nowrap">
+                  <Badge variant="outline">
+                    <Tags class="size-3" aria-hidden="true" /># {{ tag.name }}
+                  </Badge>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  {{ tag.postCount ?? 0 }} 篇
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  {{ tag.createdAt ? formatDateTime(tag.createdAt) : "—" }}
+                </TableCell>
+                <TableCell sticky class="whitespace-nowrap text-right">
+                  <div class="inline-flex flex-nowrap items-center justify-end gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      class="text-destructive hover:text-destructive"
+                      :aria-label="`删除标签 ${tag.name}`"
+                      @click="askDelete(tag)"
                     >
-                      <Tags class="size-3" aria-hidden="true" /># {{ tag.name }}
-                    </span>
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
-                    {{ tag.postCount ?? 0 }} 篇
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
-                    {{ formatTime(tag.createdAt) }}
-                  </td>
-                  <td class="px-4 py-2.5 text-right">
-                    <div class="inline-flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        class="text-destructive hover:text-destructive"
-                        :aria-label="`删除标签 ${tag.name}`"
-                        @click="askDelete(tag)"
-                      >
-                        <Trash2 class="size-3.5" aria-hidden="true" />
-                        删除
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                      <Trash2 class="size-3.5" aria-hidden="true" />
+                      删除
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
 
           <div
             class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
@@ -324,12 +323,13 @@ function formatTime(iso?: string): string {
           {{ modalError }}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" @click="setDeleteDialogOpen(false)">
+          <Button type="button" variant="outline" size="sm" @click="setDeleteDialogOpen(false)">
             取消
           </Button>
           <Button
             type="button"
             variant="destructive"
+            size="sm"
             :disabled="deleteMutation.isPending.value"
             @click="confirmDelete"
             >确认删除</Button

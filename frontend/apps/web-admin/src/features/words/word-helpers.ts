@@ -192,18 +192,3 @@ export function describeModerationError(error: unknown): ModerationErrorState {
     detail: "请检查后端服务是否已启动，或稍后点击重试。",
   };
 }
-
-export function formatWordTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toLocaleString("zh-CN", {
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
