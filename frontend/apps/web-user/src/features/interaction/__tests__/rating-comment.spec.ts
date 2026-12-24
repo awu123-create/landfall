@@ -29,6 +29,7 @@ const {
   unlikeCommentMock,
   reportCommentMock,
   currentUserData,
+  currentUserSuccess,
 } = vi.hoisted(() => ({
   ratingStateMock: vi.fn(),
   rateMock: vi.fn(),
@@ -41,10 +42,11 @@ const {
   currentUserData: { value: { userId: "viewer-1" } } as {
     value: { userId?: string } | undefined;
   },
+  currentUserSuccess: { value: true } as { value: boolean },
 }));
 
 vi.mock("@/features/auth", () => ({
-  useCurrentUserQuery: () => ({ data: currentUserData }),
+  useCurrentUserQuery: () => ({ data: currentUserData, isSuccess: currentUserSuccess }),
 }));
 
 const POST_ID = "019ac0d6-d400-7000-8000-000000000001";
@@ -125,6 +127,7 @@ describe("rating box and comment panel", () => {
       mock.mockReset();
     }
     currentUserData.value = { userId: "viewer-1" };
+    currentUserSuccess.value = true;
     vi.stubEnv("VITE_USE_MOCK_FEED", "false");
     ratingStateMock.mockResolvedValue({ avg: 4.2, count: 12, myScore: null });
     listCommentsMock.mockResolvedValue(emptyPage());
@@ -381,6 +384,7 @@ describe("rating box and comment panel", () => {
       ]),
     );
     currentUserData.value = undefined;
+    currentUserSuccess.value = false;
     const first = renderComponent(CommentPanel);
 
     expect(await first.findByText("第二张的光太好了")).toBeTruthy();
@@ -389,9 +393,60 @@ describe("rating box and comment panel", () => {
     first.unmount();
 
     currentUserData.value = { userId: "viewer-1" };
+    currentUserSuccess.value = true;
     const second = renderComponent(CommentPanel);
     expect(await second.findByRole("button", { name: "举报 阿屿 的评论" })).toBeTruthy();
     expect(second.getByRole("button", { name: /删除 阿屿本人 的评论/ })).toBeTruthy();
+  });
+
+  it("游客在 /auth/me 未返回时仍能看到举报按钮并拉起登录框", async () => {
+    currentUserData.value = undefined;
+    currentUserSuccess.value = false;
+    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
+    const { findByRole, pinia } = renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "举报 阿屿 的评论" }));
+
+    const authSession = useAuthSessionStore(pinia);
+    expect(authSession.isAuthDialogOpen).toBe(true);
+    expect(reportCommentMock).not.toHaveBeenCalled();
+  });
+
+  it("切帖后迟到的创建响应不清空新草稿，也不重复拉取新帖评论", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const nextPostId = "019ac0d6-d400-7000-8000-000000000002";
+    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
+    const deferred: { resolve?: (value: CommentItemResp) => void } = {};
+    createCommentMock.mockImplementation(
+      () =>
+        new Promise<CommentItemResp>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+    const { findByLabelText, getByRole, rerender } = renderComponent(CommentPanel);
+
+    await fireEvent.update(await findByLabelText("评论内容"), "旧帖评论");
+    await fireEvent.click(getByRole("button", { name: "发布" }));
+    await waitFor(() => expect(createCommentMock).toHaveBeenCalledTimes(1));
+
+    await rerender({ postId: nextPostId });
+    const nextTextarea = (await findByLabelText("评论内容")) as HTMLTextAreaElement;
+    await fireEvent.update(nextTextarea, "新帖草稿");
+    const nextPostCallsBefore = listCommentsMock.mock.calls.filter(
+      ([postId]) => postId === nextPostId,
+    ).length;
+
+    deferred.resolve?.(rootComment({ commentId: "late-comment" }));
+    await waitFor(() => expect(createCommentMock).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(getByRole("button", { name: "发布" })).toHaveProperty("disabled", false),
+    );
+
+    expect(nextTextarea.value).toBe("新帖草稿");
+    // 迟到响应只失效发起时的那篇作品：不得触发新帖评论的重复拉取。
+    expect(listCommentsMock.mock.calls.filter(([postId]) => postId === nextPostId).length).toBe(
+      nextPostCallsBefore,
+    );
   });
 
   it("切换作品时收起举报表单并清空回执", async () => {

@@ -200,14 +200,16 @@ export function useCreateCommentMutation(postId: MaybeRefOrGetter<string>) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    onMutate: () => ({ submittedPostId: toValue(postId) }),
     mutationFn: (req: CreateCommentReq): Promise<CommentItemResp> => {
       const id = toValue(postId);
       return isMockFeedEnabled()
         ? Promise.resolve(mockCreateComment(id, req))
         : createComment(id, req);
     },
-    onSuccess: () => {
-      const id = toValue(postId);
+    onSuccess: (_created, _req, context) => {
+      // 失效请求发起时的那篇作品：切帖后迟到的响应不能失效新帖缓存。
+      const id = context.submittedPostId;
       void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(id) });
       if (!isMockFeedEnabled()) {
         void queryClient.invalidateQueries({ queryKey: feedKeys.detail(id) });
@@ -221,6 +223,7 @@ export function useDeleteCommentMutation(postId: MaybeRefOrGetter<string>) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    onMutate: () => ({ submittedPostId: toValue(postId) }),
     mutationFn: (commentId: string): Promise<void> => {
       if (isMockFeedEnabled()) {
         mockDeleteComment(toValue(postId), commentId);
@@ -228,8 +231,8 @@ export function useDeleteCommentMutation(postId: MaybeRefOrGetter<string>) {
       }
       return deleteComment(commentId) as unknown as Promise<void>;
     },
-    onSuccess: () => {
-      const id = toValue(postId);
+    onSuccess: (_result, _commentId, context) => {
+      const id = context.submittedPostId;
       void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(id) });
       if (!isMockFeedEnabled()) {
         void queryClient.invalidateQueries({ queryKey: feedKeys.detail(id) });
@@ -316,14 +319,17 @@ export function useCommentLikeMutation(postId: MaybeRefOrGetter<string>) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    onMutate: () => ({ submittedPostId: toValue(postId) }),
     mutationFn: (input: { commentId: string; like: boolean }): Promise<CommentLikeStateResp> => {
       if (isMockFeedEnabled()) {
         return Promise.resolve(mockToggleCommentLike(toValue(postId), input.commentId, input.like));
       }
       return input.like ? likeComment(input.commentId) : unlikeComment(input.commentId);
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(toValue(postId)) });
+    onSuccess: (_state, _input, context) => {
+      void queryClient.invalidateQueries({
+        queryKey: interactionKeys.comments(context.submittedPostId),
+      });
     },
   });
 }
@@ -333,6 +339,7 @@ export function useCommentReportMutation(postId: MaybeRefOrGetter<string>) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    onMutate: () => ({ submittedPostId: toValue(postId) }),
     mutationFn: (input: { commentId: string; reason: string }): Promise<void> => {
       if (isMockFeedEnabled()) {
         mockReportComment(toValue(postId), input.commentId, input.reason);
@@ -340,8 +347,10 @@ export function useCommentReportMutation(postId: MaybeRefOrGetter<string>) {
       }
       return reportComment(input.commentId, { reason: input.reason }) as unknown as Promise<void>;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: interactionKeys.comments(toValue(postId)) });
+    onSuccess: (_result, _input, context) => {
+      void queryClient.invalidateQueries({
+        queryKey: interactionKeys.comments(context.submittedPostId),
+      });
     },
   });
 }
