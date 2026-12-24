@@ -2,8 +2,11 @@ import type { CommentItemResp, PageResultCommentItemResp } from "@landfall/share
 import {
   getCreateCommentMockHandler,
   getDeleteCommentMockHandler,
+  getLikeCommentMockHandler,
   getListCommentsMockHandler,
   getRateMockHandler,
+  getReportCommentMockHandler,
+  getUnlikeCommentMockHandler,
   getRatingStateMockHandler,
   mockError,
   useMockHandlers,
@@ -16,17 +19,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { USER_TOKEN_STORAGE_KEY, useAuthSessionStore } from "@/stores/auth-session";
 import { CommentPanel, RatingBox } from "../index";
 
-const { ratingStateMock, rateMock, listCommentsMock, createCommentMock, deleteCommentMock } =
-  vi.hoisted(() => ({
-    ratingStateMock: vi.fn(),
-    rateMock: vi.fn(),
-    listCommentsMock: vi.fn(),
-    createCommentMock: vi.fn(),
-    deleteCommentMock: vi.fn(),
-  }));
+const {
+  ratingStateMock,
+  rateMock,
+  listCommentsMock,
+  createCommentMock,
+  deleteCommentMock,
+  likeCommentMock,
+  unlikeCommentMock,
+  reportCommentMock,
+  currentUserData,
+} = vi.hoisted(() => ({
+  ratingStateMock: vi.fn(),
+  rateMock: vi.fn(),
+  listCommentsMock: vi.fn(),
+  createCommentMock: vi.fn(),
+  deleteCommentMock: vi.fn(),
+  likeCommentMock: vi.fn(),
+  unlikeCommentMock: vi.fn(),
+  reportCommentMock: vi.fn(),
+  currentUserData: { value: { userId: "viewer-1" } } as {
+    value: { userId?: string } | undefined;
+  },
+}));
 
 vi.mock("@/features/auth", () => ({
-  useCurrentUserQuery: () => ({ data: { value: { userId: "viewer-1" } } }),
+  useCurrentUserQuery: () => ({ data: currentUserData }),
 }));
 
 const POST_ID = "019ac0d6-d400-7000-8000-000000000001";
@@ -100,14 +118,21 @@ describe("rating box and comment panel", () => {
       listCommentsMock,
       createCommentMock,
       deleteCommentMock,
+      likeCommentMock,
+      unlikeCommentMock,
+      reportCommentMock,
     ]) {
       mock.mockReset();
     }
+    currentUserData.value = { userId: "viewer-1" };
     vi.stubEnv("VITE_USE_MOCK_FEED", "false");
     ratingStateMock.mockResolvedValue({ avg: 4.2, count: 12, myScore: null });
     listCommentsMock.mockResolvedValue(emptyPage());
     createCommentMock.mockResolvedValue(rootComment({ commentId: "new-comment" }));
     deleteCommentMock.mockResolvedValue(undefined);
+    likeCommentMock.mockResolvedValue({ likeCount: 1, liked: true });
+    unlikeCommentMock.mockResolvedValue({ likeCount: 0, liked: false });
+    reportCommentMock.mockResolvedValue(undefined);
     useMockHandlers(
       getRatingStateMockHandler(({ params }) => ratingStateMock(params.postId)),
       getRateMockHandler(async ({ params, request }) =>
@@ -128,6 +153,11 @@ describe("rating box and comment panel", () => {
         createCommentMock(params.postId, await request.json()),
       ),
       getDeleteCommentMockHandler(({ params }) => deleteCommentMock(params.commentId)),
+      getLikeCommentMockHandler(({ params }) => likeCommentMock(params.commentId)),
+      getUnlikeCommentMockHandler(({ params }) => unlikeCommentMock(params.commentId)),
+      getReportCommentMockHandler(async ({ params, request }) =>
+        reportCommentMock(params.commentId, await request.json()),
+      ),
     );
   });
 
@@ -283,5 +313,96 @@ describe("rating box and comment panel", () => {
     await fireEvent.click(getByRole("button", { name: "发布" }));
 
     expect(await findByText("该评论不可回复或已被删除")).toBeTruthy();
+  });
+
+  it("二级回复可点赞与按预设原因举报，成功回执在表单收起后仍可见", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    const previews = [
+      reply("r-1", "回复一", { likeCount: 0, liked: false }),
+      reply("r-2", "回复二", { userId: "viewer-1" }),
+    ];
+    listCommentsMock.mockResolvedValue(
+      commentPage([rootComment({ replyCount: 2, replies: previews })]),
+    );
+    const { findAllByRole, findByTestId, getByRole, queryByTestId } = renderComponent(CommentPanel);
+
+    expect(await findByTestId("comment-panel")).toBeTruthy();
+    const replyLikes = await findAllByRole("button", { name: "点赞评论 阿岚" });
+    const firstReplyLike = replyLikes[0];
+    expect(firstReplyLike).toBeTruthy();
+    if (firstReplyLike) {
+      await fireEvent.click(firstReplyLike);
+    }
+    await waitFor(() => expect(likeCommentMock).toHaveBeenCalledWith("r-1"));
+
+    await fireEvent.click(getByRole("button", { name: "举报 阿岚 的评论" }));
+    expect(getByRole("button", { name: "提交举报" })).toHaveProperty("disabled", true);
+    await fireEvent.click(getByRole("radio", { name: "垃圾广告" }));
+    await fireEvent.click(getByRole("button", { name: "提交举报" }));
+
+    await waitFor(() =>
+      expect(reportCommentMock).toHaveBeenCalledWith("r-1", { reason: "垃圾广告" }),
+    );
+    expect(queryByTestId("report-form")).toBeNull();
+    expect((await findByTestId("report-feedback")).textContent).toContain("已收到举报");
+    expect(getByRole("button", { name: "举报 阿岚 的评论" })).toBeTruthy();
+  });
+
+  it("举报选择其他说明时必须填写补充说明", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
+    const { findByRole, getByRole, getByLabelText } = renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "举报 阿屿 的评论" }));
+    await fireEvent.click(getByRole("radio", { name: "其他说明" }));
+
+    const submit = getByRole("button", { name: "提交举报" });
+    expect(submit).toHaveProperty("disabled", true);
+    await fireEvent.update(getByLabelText("举报补充说明"), "冒充他人发布广告");
+    expect(submit).toHaveProperty("disabled", false);
+    await fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(reportCommentMock).toHaveBeenCalledWith("c-1", { reason: "冒充他人发布广告" }),
+    );
+  });
+
+  it("auth/me 返回前暂隐删除与举报，返回后按身份区分", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    listCommentsMock.mockResolvedValue(
+      commentPage([
+        rootComment(),
+        rootComment({
+          commentId: "c-2",
+          userId: "viewer-1",
+          nickname: "阿屿本人",
+          content: "我自己写的评论",
+        }),
+      ]),
+    );
+    currentUserData.value = undefined;
+    const first = renderComponent(CommentPanel);
+
+    expect(await first.findByText("第二张的光太好了")).toBeTruthy();
+    expect(first.queryByRole("button", { name: "举报 阿屿 的评论" })).toBeNull();
+    expect(first.queryByRole("button", { name: /删除/ })).toBeNull();
+    first.unmount();
+
+    currentUserData.value = { userId: "viewer-1" };
+    const second = renderComponent(CommentPanel);
+    expect(await second.findByRole("button", { name: "举报 阿屿 的评论" })).toBeTruthy();
+    expect(second.getByRole("button", { name: /删除 阿屿本人 的评论/ })).toBeTruthy();
+  });
+
+  it("切换作品时收起举报表单并清空回执", async () => {
+    window.localStorage.setItem(USER_TOKEN_STORAGE_KEY, "tok-1");
+    listCommentsMock.mockResolvedValue(commentPage([rootComment()]));
+    const { findByRole, findByText, queryByTestId, rerender } = renderComponent(CommentPanel);
+
+    await fireEvent.click(await findByRole("button", { name: "举报 阿屿 的评论" }));
+    expect(await findByText("举报 @阿屿 的评论")).toBeTruthy();
+
+    await rerender({ postId: "019ac0d6-d400-7000-8000-000000000002" });
+    await waitFor(() => expect(queryByTestId("report-form")).toBeNull());
   });
 });

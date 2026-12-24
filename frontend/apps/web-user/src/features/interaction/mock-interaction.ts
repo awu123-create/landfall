@@ -157,7 +157,9 @@ export function mockToggleCommentLike(
   like: boolean,
 ): { likeCount: number; liked: boolean } {
   const all = comments.get(postId) ?? [];
-  const target = all.find((item) => item.commentId === commentId);
+  const target = all
+    .flatMap((item) => [item, ...(item.replies ?? [])])
+    .find((item) => item.commentId === commentId);
   if (!target) {
     return { likeCount: 0, liked: false };
   }
