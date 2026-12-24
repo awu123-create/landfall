@@ -26,7 +26,7 @@ class AiQuotaService {
     private static final String USER_KEY_PREFIX = "landfall:ai:quota:user:";
     private static final long KEY_TTL_SECONDS = Duration.ofHours(48).toSeconds();
 
-    private static final DefaultRedisScript<Long> CONSUME_SCRIPT = new DefaultRedisScript<>(
+    private static final DefaultRedisScript<Long> RESERVE_SCRIPT = new DefaultRedisScript<>(
             """
             local current = tonumber(redis.call('GET', KEYS[1]) or '0')
             local limit = tonumber(ARGV[1])
@@ -41,9 +41,21 @@ class AiQuotaService {
             """,
             Long.class);
 
+    private static final DefaultRedisScript<Long> REFUND_SCRIPT = new DefaultRedisScript<>(
+            """
+            local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+            if current > 0 then
+                redis.call('DECR', KEYS[1])
+                return 1
+            end
+            return 0
+            """,
+            Long.class);
+
     private final StringRedisTemplate stringRedisTemplate;
     private final AiProperties aiProperties;
-    private final Clock clock;
+    private final Clock defaultClock;
+    private volatile Clock clock;
     private volatile Integer dailyLimitOverrideForTest;
 
     @Autowired
@@ -54,18 +66,25 @@ class AiQuotaService {
     AiQuotaService(StringRedisTemplate stringRedisTemplate, AiProperties aiProperties, Clock clock) {
         this.stringRedisTemplate = Objects.requireNonNull(stringRedisTemplate, "stringRedisTemplate must not be null");
         this.aiProperties = Objects.requireNonNull(aiProperties, "aiProperties must not be null");
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.defaultClock = Objects.requireNonNull(clock, "clock must not be null");
+        this.clock = clock;
     }
 
-    int consumeUserQuota(UUID userId) {
+    QuotaReservation reserveUserQuota(UUID userId) {
         Objects.requireNonNull(userId, "userId must not be null");
+        String redisKey = userKey(userId);
         int limit = dailyUserLimit();
         Long remaining = stringRedisTemplate.execute(
-                CONSUME_SCRIPT, List.of(userKey(userId)), Integer.toString(limit), Long.toString(KEY_TTL_SECONDS));
+                RESERVE_SCRIPT, List.of(redisKey), Integer.toString(limit), Long.toString(KEY_TTL_SECONDS));
         if (remaining == null || remaining < 0L) {
             throw new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED);
         }
-        return remaining.intValue();
+        return new QuotaReservation(redisKey, remaining.intValue());
+    }
+
+    void refundUserQuota(QuotaReservation reservation) {
+        Objects.requireNonNull(reservation, "reservation must not be null");
+        stringRedisTemplate.execute(REFUND_SCRIPT, List.of(reservation.redisKey()));
     }
 
     int dailyUserLimit() {
@@ -77,12 +96,24 @@ class AiQuotaService {
         this.dailyLimitOverrideForTest = dailyLimit;
     }
 
+    void overrideClockForTest(Clock overrideClock) {
+        this.clock = Objects.requireNonNull(overrideClock, "overrideClock must not be null");
+    }
+
     void resetForTest() {
         this.dailyLimitOverrideForTest = null;
+        this.clock = defaultClock;
     }
 
     private String userKey(UUID userId) {
         LocalDate today = LocalDate.now(clock.withZone(QUOTA_ZONE));
         return USER_KEY_PREFIX + today + ":" + userId;
+    }
+
+    record QuotaReservation(String redisKey, int remaining) {
+
+        QuotaReservation {
+            Objects.requireNonNull(redisKey, "redisKey must not be null");
+        }
     }
 }

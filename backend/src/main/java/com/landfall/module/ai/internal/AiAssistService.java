@@ -4,13 +4,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.landfall.common.api.BusinessException;
 import com.landfall.common.api.ErrorCode;
 import com.landfall.module.interaction.CommentAiContentQuery;
+import com.landfall.module.moderation.SensitiveCheckResult;
+import com.landfall.module.moderation.SensitiveWordGuard;
 import com.landfall.module.post.PostAiContent;
 import com.landfall.module.post.PostAiContentQuery;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,6 +27,8 @@ import org.springframework.stereotype.Service;
  */
 @Service
 class AiAssistService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiAssistService.class);
 
     static final int MAX_TOTAL_INPUT_LENGTH = 12_000;
     static final int MAX_SUGGESTED_TAGS = 8;
@@ -58,17 +65,20 @@ class AiAssistService {
     private final AiQuotaService aiQuotaService;
     private final PostAiContentQuery postAiContentQuery;
     private final CommentAiContentQuery commentAiContentQuery;
+    private final SensitiveWordGuard sensitiveWordGuard;
 
     AiAssistService(
             OpenAiSdkClient openAiSdkClient,
             AiQuotaService aiQuotaService,
             PostAiContentQuery postAiContentQuery,
-            CommentAiContentQuery commentAiContentQuery) {
+            CommentAiContentQuery commentAiContentQuery,
+            SensitiveWordGuard sensitiveWordGuard) {
         this.openAiSdkClient = Objects.requireNonNull(openAiSdkClient, "openAiSdkClient must not be null");
         this.aiQuotaService = Objects.requireNonNull(aiQuotaService, "aiQuotaService must not be null");
         this.postAiContentQuery = Objects.requireNonNull(postAiContentQuery, "postAiContentQuery must not be null");
         this.commentAiContentQuery =
                 Objects.requireNonNull(commentAiContentQuery, "commentAiContentQuery must not be null");
+        this.sensitiveWordGuard = Objects.requireNonNull(sensitiveWordGuard, "sensitiveWordGuard must not be null");
     }
 
     AiPublishAssistResp publishAssist(UUID userId, AiPublishAssistReq req) {
@@ -81,21 +91,36 @@ class AiAssistService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "标题与正文至少填写一项");
         }
 
-        String safeTitle = truncate(rawTitle, MAX_TOTAL_INPUT_LENGTH);
-        String safeContent = truncate(rawContent, MAX_TOTAL_INPUT_LENGTH - safeTitle.length());
+        String safeTitle = truncateByCodePoints(rawTitle, MAX_TOTAL_INPUT_LENGTH);
+        String safeContent = truncateByCodePoints(rawContent, MAX_TOTAL_INPUT_LENGTH - codePointLength(safeTitle));
 
         if (!openAiSdkClient.isConfigured()) {
             throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
         }
 
-        aiQuotaService.consumeUserQuota(userId);
-        String userPrompt = buildPublishAssistPrompt(safeTitle, safeContent, req.existingTags());
-        JsonNode json = openAiSdkClient.completeJson(PUBLISH_ASSIST_SYSTEM_PROMPT, userPrompt);
+        AiQuotaService.QuotaReservation reservation = aiQuotaService.reserveUserQuota(userId);
+        boolean success = false;
+        try {
+            String userPrompt = buildPublishAssistPrompt(safeTitle, safeContent, req.existingTags());
+            JsonNode json = openAiSdkClient.completeJson(PUBLISH_ASSIST_SYSTEM_PROMPT, userPrompt);
 
-        List<String> suggestedTags = extractSuggestedTags(json.path("suggestedTags"), req.existingTags());
-        String polishedContent = requireNonBlankText(json.path("polishedContent"));
-        String summary = requireNonBlankText(json.path("summary"));
-        return new AiPublishAssistResp(suggestedTags, polishedContent, summary);
+            List<String> suggestedTags = extractSuggestedTags(json.path("suggestedTags"), req.existingTags());
+            String polishedContent = requireNonBlankText(json.path("polishedContent"));
+            String summary = requireNonBlankText(json.path("summary"));
+
+            List<String> visibleOutputs = new ArrayList<>(suggestedTags.size() + 2);
+            visibleOutputs.addAll(suggestedTags);
+            visibleOutputs.add(polishedContent);
+            visibleOutputs.add(summary);
+            assertVisibleOutputClean(visibleOutputs);
+
+            success = true;
+            return new AiPublishAssistResp(suggestedTags, polishedContent, summary);
+        } finally {
+            if (!success) {
+                refundQuietly(reservation);
+            }
+        }
     }
 
     AiPostSummaryResp summarizePost(UUID viewerId, UUID postId) {
@@ -109,23 +134,55 @@ class AiAssistService {
             throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
         }
 
-        aiQuotaService.consumeUserQuota(viewerId);
-        List<String> visibleComments =
-                commentAiContentQuery.listVisibleCommentContents(viewerId, postId, SUMMARY_COMMENT_LIMIT);
+        AiQuotaService.QuotaReservation reservation = aiQuotaService.reserveUserQuota(viewerId);
+        boolean success = false;
+        try {
+            List<String> visibleComments =
+                    commentAiContentQuery.listVisibleCommentContents(viewerId, postId, SUMMARY_COMMENT_LIMIT);
 
-        String userPrompt = buildSummaryPrompt(post, visibleComments);
-        JsonNode json = openAiSdkClient.completeJson(POST_SUMMARY_SYSTEM_PROMPT, userPrompt);
+            String userPrompt = buildSummaryPrompt(post, visibleComments);
+            JsonNode json = openAiSdkClient.completeJson(POST_SUMMARY_SYSTEM_PROMPT, userPrompt);
 
-        String postSummary = requireNonBlankText(json.path("postSummary"));
-        String commentSummary = visibleComments.isEmpty()
-                ? NO_VISIBLE_COMMENTS_SUMMARY
-                : requireNonBlankText(json.path("commentSummary"));
-        return new AiPostSummaryResp(postSummary, commentSummary);
+            String postSummary = requireNonBlankText(json.path("postSummary"));
+            String commentSummary = visibleComments.isEmpty()
+                    ? NO_VISIBLE_COMMENTS_SUMMARY
+                    : requireNonBlankText(json.path("commentSummary"));
+            assertVisibleOutputClean(List.of(postSummary, commentSummary));
+
+            success = true;
+            return new AiPostSummaryResp(postSummary, commentSummary);
+        } finally {
+            if (!success) {
+                refundQuietly(reservation);
+            }
+        }
+    }
+
+    private void refundQuietly(AiQuotaService.QuotaReservation reservation) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            aiQuotaService.refundUserQuota(reservation);
+        } catch (RuntimeException ex) {
+            log.warn("AI quota refund failed type={}", ex.getClass().getSimpleName());
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void assertVisibleOutputClean(List<String> visibleOutputs) {
+        SensitiveCheckResult result = sensitiveWordGuard.check(visibleOutputs);
+        if (result.hit()) {
+            throw new BusinessException(ErrorCode.AI_SERVICE_UNAVAILABLE);
+        }
     }
 
     private static String buildPublishAssistPrompt(String title, String content, List<String> existingTags) {
         String titlePart = title.isEmpty() ? "（未填写）" : title;
         String contentPart = content.isEmpty() ? "（未填写）" : content;
+        // existingTags 受请求校验约束为最多 10 项、每项最多 50 个 UTF-16 单元，不并入 12000 码点标题/正文预算；
+        // 提示词最坏因此额外增加 500 码点。
         String existingPart = existingTags == null || existingTags.isEmpty() ? "无" : String.join("、", existingTags);
         return """
                 作品标题：%s
@@ -136,9 +193,10 @@ class AiAssistService {
     }
 
     private static String buildSummaryPrompt(PostAiContent post, List<String> visibleComments) {
-        String safeTitle = truncate(post.title() == null ? "" : post.title().strip(), MAX_TOTAL_INPUT_LENGTH);
+        String safeTitle =
+                truncateByCodePoints(post.title() == null ? "" : post.title().strip(), MAX_TOTAL_INPUT_LENGTH);
         String rawContent = post.content() == null ? "" : post.content().strip();
-        String safeContent = truncate(rawContent, MAX_TOTAL_INPUT_LENGTH - safeTitle.length());
+        String safeContent = truncateByCodePoints(rawContent, MAX_TOTAL_INPUT_LENGTH - codePointLength(safeTitle));
         String contentPart = safeContent.isEmpty() ? "（无正文，纯媒体作品）" : safeContent;
 
         StringBuilder commentsBlock = new StringBuilder();
@@ -153,9 +211,9 @@ class AiAssistService {
                 if (line.isEmpty()) {
                     continue;
                 }
-                String clipped = truncate(line, remaining);
+                String clipped = truncateByCodePoints(line, remaining);
                 commentsBlock.append(i + 1).append(". ").append(clipped).append('\n');
-                remaining -= clipped.length();
+                remaining -= codePointLength(clipped);
             }
             if (commentsBlock.isEmpty()) {
                 commentsBlock.append("暂无可见评论。");
@@ -196,7 +254,9 @@ class AiAssistService {
                 continue;
             }
             String cleaned = normalizeTag(item.asText());
-            if (cleaned.isEmpty() || cleaned.length() > MAX_TAG_LENGTH || existingNormalized.contains(cleaned)) {
+            if (cleaned.isEmpty()
+                    || codePointLength(cleaned) > MAX_TAG_LENGTH
+                    || existingNormalized.contains(cleaned)) {
                 continue;
             }
             result.add(cleaned);
@@ -222,10 +282,18 @@ class AiAssistService {
         return trimmed;
     }
 
-    private static String truncate(String value, int maxLength) {
-        if (value == null || value.isEmpty() || maxLength <= 0) {
+    private static int codePointLength(String value) {
+        return value == null ? 0 : value.codePointCount(0, value.length());
+    }
+
+    private static String truncateByCodePoints(String value, int maxCodePoints) {
+        if (value == null || value.isEmpty() || maxCodePoints <= 0) {
             return "";
         }
-        return value.length() <= maxLength ? value : value.substring(0, maxLength);
+        if (codePointLength(value) <= maxCodePoints) {
+            return value;
+        }
+        int endIndex = value.offsetByCodePoints(0, maxCodePoints);
+        return value.substring(0, endIndex);
     }
 }

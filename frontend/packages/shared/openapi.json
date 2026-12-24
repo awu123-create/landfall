@@ -199,6 +199,8 @@
           "existingTags": {
             "description": "已选标签（可选，用于去重）",
             "items": {
+              "maxLength": 50,
+              "minLength": 1,
               "type": "string"
             },
             "maxItems": 10,
