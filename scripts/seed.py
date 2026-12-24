@@ -221,6 +221,49 @@ class ApiClient:
         return completed["assetId"]
 
 
+def fetch_all_items(
+    client: ApiClient,
+    path: str,
+    token: str,
+    *,
+    params: dict[str, Any] | None = None,
+    page_size: int = 100,
+) -> list[dict[str, Any]]:
+    """按分页上限 100 拉取全部条目，直到 hasMore 为假。"""
+    items: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        query = dict(params or {})
+        query["page"] = page
+        query["pageSize"] = page_size
+        data = client.must_ok("GET", f"{path}?{urllib.parse.urlencode(query)}", token=token)
+        batch = data.get("items") if isinstance(data, dict) else None
+        if not batch:
+            break
+        items.extend(batch)
+        if not data.get("hasMore"):
+            break
+        page += 1
+    return items
+
+
+def find_admin_user_by_username(
+    client: ApiClient,
+    admin_token: str,
+    username: str,
+) -> dict[str, Any] | None:
+    items = fetch_all_items(
+        client,
+        "/api/v1/admin/users",
+        token=admin_token,
+        params={"keyword": username},
+    )
+    matches = [item for item in items if item.get("username") == username]
+    if len(matches) > 1:
+        raise RuntimeError(f"管理端用户列表存在多条同名账号 {username}：{len(matches)} 条")
+    return matches[0] if matches else None
+
+
 ACCOUNTS = [
     ("seed_yufeng", "yufeng@landfall.local", "屿风", "喜欢拍照和咖啡，常在城市里乱走。"),
     ("seed_haiyan", "haiyan@landfall.local", "海盐", "骑行、做饭、读书，周末尽量不看手机。"),
@@ -432,118 +475,53 @@ POST_SPECS: list[dict[str, Any]] = [
     },
 ]
 
-
-def try_seed_login(client: ApiClient, username: str) -> tuple[str, str] | None:
-    status, payload = client.request_json(
-        "POST",
-        "/api/v1/auth/login",
-        body={"account": username, "password": SEED_PASSWORD},
-    )
-    if status == 200 and isinstance(payload, dict) and payload.get("code") == 0:
-        data = payload.get("data") or {}
-        token = data.get("token") or ""
-        user_id = (data.get("user") or {}).get("userId") or ""
-        if token and user_id:
-            return token, user_id
-    return None
-
-
-def ensure_seed_account(
-    client: ApiClient,
-    username: str,
-    email: str,
-    nickname: str,
-    bio: str,
-) -> dict[str, str]:
-    """已存在则复用登录；缺失则注册。恢复半途中断的种子而不重复建号。"""
-    session = try_seed_login(client, username)
-    if session is None:
-        status, payload = client.request_json(
-            "POST",
-            "/api/v1/auth/register",
-            body={"username": username, "email": email, "password": SEED_PASSWORD, "nickname": nickname},
-        )
-        if status != 200 or not isinstance(payload, dict) or payload.get("code") not in (0, 20101, 20102):
-            raise RuntimeError(f"注册演示账号失败 {username}: HTTP {status}, payload={payload}")
-        session = try_seed_login(client, username)
-        if session is None:
-            raise RuntimeError(f"演示账号 {username} 已存在但无法用种子口令登录，请先 make reset")
-    token, user_id = session
-    client.must_ok("PUT", "/api/v1/auth/profile", body={"nickname": nickname, "bio": bio}, token=token)
-    return {"userId": user_id, "token": token}
-
-
-def fetch_my_posts(client: ApiClient, token: str) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        data = client.must_ok("GET", f"/api/v1/posts/mine?page={page}&pageSize=100", token=token)
-        batch = data.get("items") or []
-        items.extend(batch)
-        if not data.get("hasMore"):
-            return items
-        page += 1
-
-
-def fetch_admin_comments(client: ApiClient, admin_token: str, post_id: str) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        data = client.must_ok(
-            "GET",
-            f"/api/v1/admin/comments?postId={post_id}&page={page}&pageSize=100",
-            token=admin_token,
-        )
-        batch = data.get("items") or []
-        items.extend(batch)
-        if not data.get("hasMore"):
-            return items
-        page += 1
-
-
-def ensure_comment(
-    client: ApiClient,
-    admin_token: str,
-    post_id: str,
-    content: str,
-    author_token: str,
-    *,
-    parent_id: str | None = None,
-    takedown: bool = False,
-) -> str:
-    """按内容查重，缺失才创建；下架样本缺下架状态时补下架。"""
-    visible_statuses = {"NORMAL", "SHADOW_HIDDEN"}
-    if takedown:
-        visible_statuses.add("TAKEDOWN")
-    existing = next(
-        (
-            item
-            for item in fetch_admin_comments(client, admin_token, post_id)
-            if item.get("content") == content
-            and item.get("status") in visible_statuses
-            and (
-                (parent_id is not None and item.get("rootId") == parent_id)
-                or (parent_id is None and item.get("rootId") is None)
-            )
-        ),
-        None,
-    )
-    if existing is not None:
-        comment_id = existing["commentId"]
-    else:
-        body: dict[str, Any] = {"content": content}
-        if parent_id:
-            body["parentId"] = parent_id
-        created = client.must_ok(
-            "POST",
-            f"/api/v1/posts/{post_id}/comments",
-            body=body,
-            token=author_token,
-        )
-        comment_id = created["commentId"]
-    if takedown and (existing is None or existing.get("status") != "TAKEDOWN"):
-        client.must_ok("POST", f"/api/v1/admin/comments/{comment_id}/takedown", token=admin_token)
-    return comment_id
+COMMENT_SPECS: list[dict[str, Any]] = [
+    {
+        "key": "qingdao_root_1",
+        "post_key": "qingdao_sea",
+        "author": "seed_haiyan",
+        "content": "栈桥晚风确实很舒服，下次可以去小麦岛看看日落。",
+    },
+    {
+        "key": "qingdao_reply_1",
+        "post_key": "qingdao_sea",
+        "author": "seed_yufeng",
+        "parent_key": "qingdao_root_1",
+        "content": "记下了，下次再去青岛一定安排上！",
+    },
+    {
+        "key": "qingdao_reply_2",
+        "post_key": "qingdao_sea",
+        "author": "seed_linjian",
+        "parent_key": "qingdao_root_1",
+        "content": "台东夜市的烤鱿鱼配冰啤很不错。",
+    },
+    {
+        "key": "qingdao_shadow",
+        "post_key": "qingdao_sea",
+        "author": "seed_linjian",
+        "content": "顺手留一条带广告词样本的评论，验证阿瓦隆影子隐藏。",
+    },
+    {
+        "key": "qingdao_takedown",
+        "post_key": "qingdao_sea",
+        "author": "seed_haiyan",
+        "content": "这条评论用于演示后台违规下架状态。",
+    },
+    {
+        "key": "video_root",
+        "post_key": "sunset_video",
+        "author": "seed_yufeng",
+        "content": "海面反光的颜色很稳，四秒刚刚好。",
+    },
+    {
+        "key": "video_reply",
+        "post_key": "sunset_video",
+        "author": "seed_haiyan",
+        "parent_key": "video_root",
+        "content": "那天云层刚好散开了一道口子。",
+    },
+]
 
 
 def backdate_activity_trends(
@@ -657,57 +635,137 @@ def main(argv: list[str] | None = None) -> int:
     )
     admin_token: str = admin_login["token"]
 
-    # 1. 注册/复用 5 个演示账号、补充个人简介并授予审核员角色
-    users: dict[str, dict[str, str]] = {}
+    # 1. 对账 5 个演示账号：缺失才注册，已有账号用固定种子密码登录；资料与审核员角色按目标状态补齐
+    users: dict[str, dict[str, Any]] = {}
+    accounts_created = 0
+    accounts_reused = 0
+    profile_updates = 0
     for username, email, nickname, bio in ACCOUNTS:
-        users[username] = ensure_seed_account(client, username, email, nickname, bio)
+        existing_user = find_admin_user_by_username(client, admin_token, username)
+        if existing_user is None:
+            client.must_ok(
+                "POST",
+                "/api/v1/auth/register",
+                body={"username": username, "email": email, "password": SEED_PASSWORD, "nickname": nickname},
+            )
+            accounts_created += 1
+        else:
+            accounts_reused += 1
+        status, payload = client.request_json(
+            "POST",
+            "/api/v1/auth/login",
+            body={"account": username, "password": SEED_PASSWORD},
+        )
+        if status != 200 or payload.get("code") != 0:
+            if existing_user is not None:
+                raise RuntimeError(
+                    f"已有账号 {username} 使用固定种子密码登录失败，未自动重置密码：HTTP {status}, payload={payload}"
+                )
+            raise RuntimeError(f"新注册账号 {username} 登录失败：HTTP {status}, payload={payload}")
+        logged_in = payload["data"]
+        tok = logged_in["token"]
+        user_info = logged_in["user"]
+        uid = user_info["userId"]
+        if user_info.get("nickname") != nickname or (user_info.get("bio") or "") != bio:
+            client.must_ok("PUT", "/api/v1/auth/profile", body={"nickname": nickname, "bio": bio}, token=tok)
+            profile_updates += 1
+        users[username] = {
+            "userId": uid,
+            "token": tok,
+            "roleCodes": set(user_info.get("roles") or []),
+        }
 
     roles = client.must_ok("GET", "/api/v1/admin/roles", token=admin_token)
     moderator_role = next((r for r in roles if r.get("code") == "ROLE_MODERATOR"), None)
     if not moderator_role:
         raise RuntimeError("未找到内置角色 ROLE_MODERATOR")
-    client.must_ok(
-        "PUT",
-        f"/api/v1/admin/users/{users['seed_moderator']['userId']}/roles",
-        body={"roleIds": [moderator_role["roleId"]]},
-        token=admin_token,
+    moderator_roles_updated = 0
+    if users["seed_moderator"]["roleCodes"] != {"ROLE_MODERATOR"}:
+        client.must_ok(
+            "PUT",
+            f"/api/v1/admin/users/{users['seed_moderator']['userId']}/roles",
+            body={"roleIds": [moderator_role["roleId"]]},
+            token=admin_token,
+        )
+        moderator_roles_updated += 1
+    print(
+        f"[seed] 账号就绪：新建 {accounts_created} / 复用 {accounts_reused}"
+        f"（资料补齐 {profile_updates}，审核员角色补齐 {moderator_roles_updated}）"
     )
-    print(f"[seed] 账号与角色就绪：{len(users)} 个账号（seed_moderator 已授予 ROLE_MODERATOR）")
 
-    # 2. 注入分级敏感词（确保后续评论触发真实阿瓦隆影子隐藏）
-    existing_words_page = client.must_ok(
-        "GET", "/api/v1/admin/sensitive-words?page=1&pageSize=100", token=admin_token
-    )
-    existing_words = {item.get("word") for item in (existing_words_page.get("items") or [])}
+    # 2. 对账分级敏感词：缺失新增，级别/分类/启用状态漂移用 PUT 纠偏
+    existing_words = fetch_all_items(client, "/api/v1/admin/sensitive-words", admin_token)
+    words_by_text: dict[str, dict[str, Any]] = {}
+    for item in existing_words:
+        word_text = item.get("word")
+        if word_text is not None:
+            words_by_text[word_text] = item
+    words_created = 0
+    words_reused = 0
+    words_updated = 0
     for word, level, category in SENSITIVE_WORDS:
-        if word not in existing_words:
+        existing_word = words_by_text.get(word.lower())
+        if existing_word is None:
             client.must_ok(
                 "POST",
                 "/api/v1/admin/sensitive-words",
                 body={"word": word, "level": level, "category": category, "enabled": True},
                 token=admin_token,
             )
-    print(f"[seed] 敏感词就绪：{len(SENSITIVE_WORDS)} 条")
+            words_created += 1
+            continue
+        words_reused += 1
+        if (
+            existing_word.get("level") != level
+            or existing_word.get("category") != category
+            or existing_word.get("enabled") is not True
+        ):
+            client.must_ok(
+                "PUT",
+                f"/api/v1/admin/sensitive-words/{existing_word['wordId']}",
+                body={"word": word, "level": level, "category": category, "enabled": True},
+                token=admin_token,
+            )
+            words_updated += 1
+    print(
+        f"[seed] 敏感词就绪：新建 {words_created} / 复用 {words_reused}"
+        f"（其中纠偏 {words_updated}）"
+    )
 
-    # 3. 预签名直传媒体并按时间顺序发布 21 篇作品；已存在作品按标题复用，缺口补齐
+    # 3. 逐作者读取「我的作品」，按「作者 + 固定标题」对账；缺失才上传素材并发布，命中则复用并跳过媒体上传
+    mine_by_author: dict[str, list[dict[str, Any]]] = {}
+    for author in sorted({spec["author"] for spec in POST_SPECS}):
+        mine_by_author[author] = fetch_all_items(
+            client,
+            "/api/v1/posts/mine",
+            token=users[author]["token"],
+        )
+
+    existing_post_by_key: dict[str, str] = {}
+    for spec in POST_SPECS:
+        matches = [
+            item
+            for item in mine_by_author[spec["author"]]
+            if item.get("title") == spec["title"]
+        ]
+        if len(matches) > 1:
+            raise RuntimeError(
+                f"作者 {spec['author']} 存在 {len(matches)} 篇同名作品「{spec['title']}」，"
+                "拒绝自动删除或任选一条，请人工清理后重跑"
+            )
+        if matches:
+            existing_post_by_key[spec["key"]] = matches[0]["postId"]
+
     posts_by_key: dict[str, str] = {}
     uploaded_media_count = 0
-    created_post_count = 0
-    existing_posts_by_author: dict[tuple[str, str], str] = {}
-    for username in users:
-        for item in fetch_my_posts(client, users[username]["token"]):
-            title = item.get("title") or ""
-            post_id = item.get("postId") or item.get("id") or ""
-            if title and post_id:
-                existing_posts_by_author[(username, title)] = post_id
-
+    posts_created = 0
+    posts_reused = 0
     for spec in POST_SPECS:
-        author = spec["author"]
-        existing_post_id = existing_posts_by_author.get((author, spec["title"]))
-        if existing_post_id:
-            posts_by_key[spec["key"]] = existing_post_id
+        if spec["key"] in existing_post_by_key:
+            posts_by_key[spec["key"]] = existing_post_by_key[spec["key"]]
+            posts_reused += 1
             continue
-        author_token = users[author]["token"]
+        author_token = users[spec["author"]]["token"]
         asset_ids: list[str] = []
         for rel_path, mime, derived_rel in spec["media"]:
             file_path = SEED_DIR / rel_path
@@ -738,11 +796,11 @@ def main(argv: list[str] | None = None) -> int:
             token=author_token,
         )
         posts_by_key[spec["key"]] = created_post["postId"]
-        created_post_count += 1
+        posts_created += 1
         time.sleep(0.015)
     print(
-        f"[seed] 媒体与作品就绪：新建 {created_post_count} 篇，复用 {len(posts_by_key) - created_post_count} 篇，"
-        f"共 {len(posts_by_key)} 篇；本轮新增 {uploaded_media_count} 个媒体素材"
+        f"[seed] 媒体与作品就绪：新建 {posts_created} 篇 / 复用 {posts_reused} 篇，"
+        f"本次上传 {uploaded_media_count} 个媒体素材（含视频封面）"
     )
 
     # 4. 建立关注关系（屿风 <-> 海盐互关；屿风 -> 林间单向关注）
@@ -801,67 +859,76 @@ def main(argv: list[str] | None = None) -> int:
                 token=users[uname]["token"],
             )
 
-    # 6. 两级评论 + 阿瓦隆影子隐藏样本 + 后台违规下架样本（按内容查重补齐）
-    qingdao_id = posts_by_key["qingdao_sea"]
-    root_1_id = ensure_comment(
-        client,
-        admin_token,
-        qingdao_id,
-        "栈桥晚风确实很舒服，下次可以去小麦岛看看日落。",
-        users["seed_haiyan"]["token"],
-    )
-    reply_1_id = ensure_comment(
-        client,
-        admin_token,
-        qingdao_id,
-        "记下了，下次再去青岛一定安排上！",
-        users["seed_yufeng"]["token"],
-        parent_id=root_1_id,
-    )
-    ensure_comment(
-        client,
-        admin_token,
-        qingdao_id,
-        "台东夜市的烤鱿鱼配冰啤很不错。",
-        users["seed_linjian"]["token"],
-        parent_id=root_1_id,
-    )
-    # 命中 NORMAL 敏感词「广告词样本」-> 自动进入 SHADOW_HIDDEN
-    ensure_comment(
-        client,
-        admin_token,
-        qingdao_id,
-        "顺手留一条带广告词样本的评论，验证阿瓦隆影子隐藏。",
-        users["seed_linjian"]["token"],
-    )
-    # 后台下架评论样本
-    ensure_comment(
-        client,
-        admin_token,
-        qingdao_id,
-        "这条评论用于演示后台违规下架状态。",
-        users["seed_haiyan"]["token"],
-        takedown=True,
+    # 6. 对账两级评论：先根评论再回复，DELETED 不视为可用实体；下架样本仅在状态不符时下架
+    comment_post_keys = sorted({spec["post_key"] for spec in COMMENT_SPECS})
+    comments_by_post: dict[str, list[dict[str, Any]]] = {}
+    for post_key in comment_post_keys:
+        post_id = posts_by_key[post_key]
+        comments_by_post[post_key] = fetch_all_items(
+            client,
+            "/api/v1/admin/comments",
+            admin_token,
+            params={"postId": post_id},
+        )
+
+    comment_ids: dict[str, str] = {}
+    comment_statuses: dict[str, str | None] = {}
+    comments_created = 0
+    comments_reused = 0
+    for spec in COMMENT_SPECS:
+        post_id = posts_by_key[spec["post_key"]]
+        author_id = users[spec["author"]]["userId"]
+        parent_key = spec.get("parent_key")
+        expected_root_id = comment_ids[parent_key] if parent_key else None
+        matches = [
+            item
+            for item in comments_by_post[spec["post_key"]]
+            if item.get("status") != "DELETED"
+            and item.get("userId") == author_id
+            and item.get("content") == spec["content"]
+            and (item.get("rootId") or None) == expected_root_id
+        ]
+        if len(matches) > 1:
+            raise RuntimeError(
+                f"作品 {post_id} 下存在 {len(matches)} 条匹配评论"
+                f"（作者={spec['author']}, rootId={expected_root_id}, 正文={spec['content']!r}），"
+                "请人工清理后重跑"
+            )
+        if matches:
+            matched = matches[0]
+            comment_ids[spec["key"]] = matched["commentId"]
+            comment_statuses[spec["key"]] = matched.get("status")
+            comments_reused += 1
+            continue
+        body: dict[str, Any] = {"content": spec["content"]}
+        if parent_key:
+            body["parentId"] = comment_ids[parent_key]
+        created_comment = client.must_ok(
+            "POST",
+            f"/api/v1/posts/{post_id}/comments",
+            body=body,
+            token=users[spec["author"]]["token"],
+        )
+        comment_ids[spec["key"]] = created_comment["commentId"]
+        comment_statuses[spec["key"]] = None
+        comments_created += 1
+
+    takedown_comment_id = comment_ids["qingdao_takedown"]
+    takedown_already_done = comment_statuses["qingdao_takedown"] == "TAKEDOWN"
+    if not takedown_already_done:
+        client.must_ok(
+            "POST",
+            f"/api/v1/admin/comments/{takedown_comment_id}/takedown",
+            token=admin_token,
+        )
+    print(
+        f"[seed] 评论就绪：新建 {comments_created} 条 / 复用 {comments_reused} 条"
+        f"（下架样本：{'状态已符合' if takedown_already_done else '已下架'}）"
     )
 
-    video_id = posts_by_key["sunset_video"]
-    video_root_id = ensure_comment(
-        client,
-        admin_token,
-        video_id,
-        "海面反光的颜色很稳，四秒刚刚好。",
-        users["seed_yufeng"]["token"],
-    )
-    ensure_comment(
-        client,
-        admin_token,
-        video_id,
-        "那天云层刚好散开了一道口子。",
-        users["seed_haiyan"]["token"],
-        parent_id=video_root_id,
-    )
-
-    # 评论点赞、举报样本：让评论区默认即有热度与后台“只看被举报”数据
+    # 评论点赞、举报样本：让评论区默认即有热度与后台“只看被举报”数据（后端幂等，直接重放）
+    root_1_id = comment_ids["qingdao_root_1"]
+    reply_1_id = comment_ids["qingdao_reply_1"]
     for uname in ("seed_yufeng", "seed_linjian", "seed_moderator"):
         client.must_ok(
             "POST",
