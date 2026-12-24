@@ -418,12 +418,12 @@ async function handleCheckSample(): Promise<void> {
           <Table class="min-w-[820px]" aria-label="敏感词库列表">
             <TableHeader>
               <TableRow>
-                <TableHead>敏感词</TableHead>
+                <TableHead class="w-48">敏感词</TableHead>
                 <TableHead>处置级别</TableHead>
                 <TableHead>分类</TableHead>
                 <TableHead>状态</TableHead>
                 <TableHead>更新时间</TableHead>
-                <TableHead sticky class="text-right">操作</TableHead>
+                <TableHead sticky class="w-px">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -447,8 +447,8 @@ async function handleCheckSample(): Promise<void> {
                 <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                   {{ formatDateTime(item.updatedAt) }}
                 </TableCell>
-                <TableCell sticky class="whitespace-nowrap text-right">
-                  <div class="inline-flex flex-nowrap items-center justify-end gap-1">
+                <TableCell sticky class="whitespace-nowrap">
+                  <div class="inline-flex flex-nowrap items-center justify-start gap-1">
                     <Button
                       type="button"
                       variant="outline"

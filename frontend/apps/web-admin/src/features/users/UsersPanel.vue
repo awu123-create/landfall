@@ -388,7 +388,7 @@ function setConfirmationOpen(open: boolean): void {
                 <TableHead>状态</TableHead>
                 <TableHead>角色</TableHead>
                 <TableHead>注册时间</TableHead>
-                <TableHead sticky class="text-right">操作</TableHead>
+                <TableHead sticky class="w-px">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -423,8 +423,8 @@ function setConfirmationOpen(open: boolean): void {
                 <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                   {{ formatDateTime(user.createdAt) }}
                 </TableCell>
-                <TableCell sticky class="whitespace-nowrap text-right">
-                  <div class="inline-flex flex-nowrap items-center justify-end gap-1">
+                <TableCell sticky class="whitespace-nowrap">
+                  <div class="inline-flex flex-nowrap items-center justify-start gap-1">
                     <Button
                       type="button"
                       variant="outline"
