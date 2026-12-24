@@ -21,12 +21,12 @@ import org.springframework.validation.annotation.Validated;
 record AiProperties(
         @DefaultValue("https://api.deepseek.com/v1") @NotBlank String baseUrl,
         String apiKey,
-        @DefaultValue("deepseek-chat") @NotBlank String model,
+        @DefaultValue("deepseek-flash") @NotBlank String model,
         @DefaultValue("30") @Positive int dailyUserLimit,
         @DefaultValue("12s") Duration timeout) {
 
     private static final String DEFAULT_BASE_URL = "https://api.deepseek.com/v1";
-    private static final String DEFAULT_MODEL = "deepseek-chat";
+    private static final String DEFAULT_MODEL = "deepseek-flash";
     private static final int DEFAULT_DAILY_USER_LIMIT = 30;
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(12);
 

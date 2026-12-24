@@ -99,7 +99,7 @@ services:
       BOOTSTRAP_ADMIN_NICKNAME: ${BOOTSTRAP_ADMIN_NICKNAME:-系统管理员}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
       AI_DAILY_USER_LIMIT: ${AI_DAILY_USER_LIMIT:-30}
       AI_TIMEOUT: ${AI_TIMEOUT:-12s}
     ports:
