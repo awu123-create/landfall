@@ -15,7 +15,14 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
   Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   Textarea,
 } from "@landfall/ui";
 import {
@@ -29,6 +36,7 @@ import {
   Trash2,
 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
+import { formatDateTime } from "@/lib/format";
 import { useRoute, useRouter } from "vue-router";
 import {
   useCheckSensitiveTextMutation,
@@ -41,7 +49,6 @@ import SensitiveWordFormBody from "./SensitiveWordFormBody.vue";
 import {
   buildWordQueryFromFilters,
   describeModerationError,
-  formatWordTimestamp,
   LEVEL_LABELS,
   parseWordFiltersFromQuery,
   type SensitiveWordFilters,
@@ -217,10 +224,7 @@ async function handleCheckSample(): Promise<void> {
   <section class="space-y-6" aria-label="敏感词库管理">
     <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">敏感词库管理</h1>
-          <Badge variant="outline">DFA + Redis 热更新</Badge>
-        </div>
+        <h1 class="text-xl font-semibold tracking-tight text-foreground">敏感词库管理</h1>
         <p class="text-sm text-muted-foreground">
           新增、修改、启停或删除词条后立即自增 Redis 版本号，前台发帖与注册实时生效。
         </p>
@@ -230,6 +234,7 @@ async function handleCheckSample(): Promise<void> {
         <Button
           type="button"
           variant="outline"
+          size="sm"
           aria-label="刷新敏感词列表"
           :disabled="wordsQuery.isFetching.value"
           @click="wordsQuery.refetch()"
@@ -241,7 +246,7 @@ async function handleCheckSample(): Promise<void> {
           />
           刷新
         </Button>
-        <Button type="button" @click="openCreateDialog">
+        <Button type="button" size="sm" @click="openCreateDialog">
           <Plus class="size-4" aria-hidden="true" />
           新增敏感词
         </Button>
@@ -273,6 +278,7 @@ async function handleCheckSample(): Promise<void> {
             <Button
               type="submit"
               variant="secondary"
+              size="sm"
               :disabled="checkMutation.isPending.value || !sampleText.trim()"
             >
               {{ checkMutation.isPending.value ? "检测中..." : "立即检测" }}
@@ -318,8 +324,10 @@ async function handleCheckSample(): Promise<void> {
         </div>
 
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="handleSearchSubmit">
-          <div class="min-w-52 flex-1 space-y-1">
-            <Label for="words-filter-keyword">关键词</Label>
+          <div class="min-w-52 flex-1 space-y-1.5">
+            <Label for="words-filter-keyword" class="text-xs font-medium text-muted-foreground">
+              关键词
+            </Label>
             <Input
               id="words-filter-keyword"
               v-model="keywordDraft"
@@ -328,40 +336,40 @@ async function handleCheckSample(): Promise<void> {
             />
           </div>
 
-          <div class="w-40 space-y-1">
-            <Label for="words-filter-level">敏感级别</Label>
-            <select
-              id="words-filter-level"
-              :value="filters.level"
-              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
-              @change="handleLevelChange"
-            >
+          <div class="w-40 space-y-1.5">
+            <Label for="words-filter-level" class="text-xs font-medium text-muted-foreground">
+              敏感级别
+            </Label>
+            <Select id="words-filter-level" :value="filters.level" @change="handleLevelChange">
               <option value="">全部级别</option>
               <option value="HIGH">高危拦截 (HIGH)</option>
               <option value="NORMAL">一般敏感 (NORMAL)</option>
-            </select>
+            </Select>
           </div>
 
-          <div class="w-36 space-y-1">
-            <Label for="words-filter-enabled">启用状态</Label>
-            <select
+          <div class="w-36 space-y-1.5">
+            <Label for="words-filter-enabled" class="text-xs font-medium text-muted-foreground">
+              启用状态
+            </Label>
+            <Select
               id="words-filter-enabled"
               :value="filters.enabled"
-              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
               @change="handleEnabledChange"
             >
               <option value="all">全部状态</option>
               <option value="true">已启用</option>
               <option value="false">已停用</option>
-            </select>
+            </Select>
           </div>
 
           <div class="flex items-center gap-2">
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" size="sm">
               <Search class="size-4" aria-hidden="true" />
               搜索
             </Button>
-            <Button type="button" variant="ghost" @click="handleResetFilters">重置</Button>
+            <Button type="button" variant="ghost" size="sm" @click="handleResetFilters">
+              重置
+            </Button>
           </div>
         </form>
       </CardHeader>
@@ -407,79 +415,77 @@ async function handleCheckSample(): Promise<void> {
         </div>
 
         <template v-else-if="pageData">
-          <div class="overflow-x-auto rounded-lg border border-border">
-            <table class="w-full text-left text-sm" aria-label="敏感词库列表">
-              <thead class="bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" class="px-4 py-2.5 font-medium">敏感词</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">处置级别</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">分类</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">状态</th>
-                  <th scope="col" class="px-4 py-2.5 font-medium">更新时间</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-border">
-                <tr v-for="item in pageData.items" :key="item.wordId">
-                  <td class="px-4 py-2.5 font-mono text-xs font-medium text-foreground">
-                    {{ item.word }}
-                  </td>
-                  <td class="px-4 py-2.5">
-                    <Badge :variant="item.level === 'HIGH' ? 'destructive' : 'secondary'">
-                      {{ LEVEL_LABELS[item.level] }}
-                    </Badge>
-                  </td>
-                  <td class="px-4 py-2.5">
-                    <Badge variant="outline">{{ item.category }}</Badge>
-                  </td>
-                  <td class="px-4 py-2.5">
-                    <Badge :variant="item.enabled ? 'default' : 'secondary'">
-                      {{ item.enabled ? "已启用" : "已停用" }}
-                    </Badge>
-                  </td>
-                  <td class="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
-                    {{ formatWordTimestamp(item.updatedAt) }}
-                  </td>
-                  <td class="px-4 py-2.5 text-right">
-                    <div class="inline-flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        :aria-label="`${item.enabled ? '停用' : '启用'}敏感词 ${item.word}`"
-                        :disabled="updateMutation.isPending.value"
-                        @click="handleToggleEnabled(item)"
-                      >
-                        {{ item.enabled ? "停用" : "启用" }}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        :aria-label="`编辑敏感词 ${item.word}`"
-                        @click="openEditDialog(item)"
-                      >
-                        <Pencil class="size-3.5" aria-hidden="true" />
-                        编辑
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        class="text-destructive hover:text-destructive"
-                        :aria-label="`删除敏感词 ${item.word}`"
-                        :disabled="deleteMutation.isPending.value"
-                        @click="handleDelete(item)"
-                      >
-                        <Trash2 class="size-3.5" aria-hidden="true" />
-                        删除
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <Table class="min-w-[820px]" aria-label="敏感词库列表">
+            <TableHeader>
+              <TableRow>
+                <TableHead class="w-48">敏感词</TableHead>
+                <TableHead>处置级别</TableHead>
+                <TableHead>分类</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>更新时间</TableHead>
+                <TableHead sticky class="w-px">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="item in pageData.items" :key="item.wordId">
+                <TableCell class="whitespace-nowrap font-mono text-xs font-medium text-foreground">
+                  {{ item.word }}
+                </TableCell>
+                <TableCell class="whitespace-nowrap">
+                  <Badge :variant="item.level === 'HIGH' ? 'destructive' : 'warning'">
+                    {{ LEVEL_LABELS[item.level] }}
+                  </Badge>
+                </TableCell>
+                <TableCell class="whitespace-nowrap">
+                  <Badge variant="outline">{{ item.category }}</Badge>
+                </TableCell>
+                <TableCell class="whitespace-nowrap">
+                  <Badge :variant="item.enabled ? 'success' : 'secondary'">
+                    {{ item.enabled ? "已启用" : "已停用" }}
+                  </Badge>
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  {{ formatDateTime(item.updatedAt) }}
+                </TableCell>
+                <TableCell sticky class="whitespace-nowrap">
+                  <div class="inline-flex flex-nowrap items-center justify-start gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      :aria-label="`${item.enabled ? '停用' : '启用'}敏感词 ${item.word}`"
+                      :disabled="updateMutation.isPending.value"
+                      @click="handleToggleEnabled(item)"
+                    >
+                      {{ item.enabled ? "停用" : "启用" }}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      :aria-label="`编辑敏感词 ${item.word}`"
+                      @click="openEditDialog(item)"
+                    >
+                      <Pencil class="size-3.5" aria-hidden="true" />
+                      编辑
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      class="text-destructive hover:text-destructive"
+                      :aria-label="`删除敏感词 ${item.word}`"
+                      :disabled="deleteMutation.isPending.value"
+                      @click="handleDelete(item)"
+                    >
+                      <Trash2 class="size-3.5" aria-hidden="true" />
+                      删除
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
 
           <div
             class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Search } from "@lucide/vue";
-import { Button, Input } from "@landfall/ui";
+import { Button, Input, Select } from "@landfall/ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -160,29 +160,21 @@ function openPost(postId: string): void {
         <div class="flex flex-wrap items-center gap-3 text-sm">
           <label class="flex items-center gap-2 text-muted-foreground">
             内容形态
-            <select
-              v-model="contentType"
-              class="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
-              @change="submit"
-            >
+            <Select v-model="contentType" class="w-auto" @change="submit">
               <option value="">全部</option>
               <option value="TEXT">纯文本</option>
               <option value="IMAGE">图文</option>
               <option value="VIDEO">视频</option>
-            </select>
+            </Select>
           </label>
 
           <label class="flex items-center gap-2 text-muted-foreground">
             排序
-            <select
-              v-model="sort"
-              class="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
-              @change="submit"
-            >
+            <Select v-model="sort" class="w-auto" @change="submit">
               <option value="LATEST">最新</option>
               <option value="HOT">最热</option>
               <option value="TOP_RATED">最高分</option>
-            </select>
+            </Select>
           </label>
 
           <label class="flex items-center gap-2 text-muted-foreground">

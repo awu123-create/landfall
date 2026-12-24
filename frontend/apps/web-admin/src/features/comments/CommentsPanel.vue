@@ -8,6 +8,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -16,12 +17,21 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
   Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@landfall/ui";
 import { CheckCircle2, RefreshCw, RotateCcw, Search, ShieldBan } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import CopyableId from "@/components/CopyableId.vue";
 import { describeAdminApiError } from "@/lib/admin-api-error";
+import { formatDateTime } from "@/lib/format";
 import {
   buildCommentQueryFromFilters,
   isValidCommentPostId,
@@ -169,20 +179,13 @@ async function restore(comment: CommentAdminSummary): Promise<void> {
     actionError.value = describeAdminApiError(error).detail;
   }
 }
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString("zh-CN", { hour12: false });
-}
 </script>
 
 <template>
   <section class="space-y-6" aria-label="后台评论管理">
     <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">评论管理</h1>
-          <Badge variant="outline">覆盖四态治理</Badge>
-        </div>
+        <h1 class="text-xl font-semibold tracking-tight text-foreground">评论管理</h1>
         <p class="text-sm text-muted-foreground">
           复审阿瓦隆影子隐藏评论，下架违规内容或恢复误下架评论；用户自删记录仅保留审计。
         </p>
@@ -190,6 +193,7 @@ function formatTime(iso: string): string {
       <Button
         type="button"
         variant="outline"
+        size="sm"
         aria-label="刷新评论列表"
         :disabled="isPostIdInvalid || commentsQuery.isFetching.value"
         @click="commentsQuery.refetch()"
@@ -216,8 +220,10 @@ function formatTime(iso: string): string {
         </div>
 
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="applySearch">
-          <div class="min-w-52 flex-1 space-y-1">
-            <Label for="comments-filter-keyword">评论关键词</Label>
+          <div class="min-w-52 flex-1 space-y-1.5">
+            <Label for="comments-filter-keyword" class="text-xs font-medium text-muted-foreground">
+              评论关键词
+            </Label>
             <Input
               id="comments-filter-keyword"
               v-model="keywordDraft"
@@ -225,8 +231,10 @@ function formatTime(iso: string): string {
               autocomplete="off"
             />
           </div>
-          <div class="min-w-64 flex-1 space-y-1">
-            <Label for="comments-filter-post-id">作品 UUID</Label>
+          <div class="min-w-64 flex-1 space-y-1.5">
+            <Label for="comments-filter-post-id" class="text-xs font-medium text-muted-foreground">
+              作品 UUID
+            </Label>
             <Input
               id="comments-filter-post-id"
               v-model="postIdDraft"
@@ -236,45 +244,41 @@ function formatTime(iso: string): string {
               aria-describedby="comments-post-id-error"
             />
           </div>
-          <div class="w-44 space-y-1">
-            <Label for="comments-filter-status">评论状态</Label>
-            <select
-              id="comments-filter-status"
-              :value="filters.status"
-              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground"
-              @change="changeStatus"
-            >
+          <div class="w-44 space-y-1.5">
+            <Label for="comments-filter-status" class="text-xs font-medium text-muted-foreground">
+              评论状态
+            </Label>
+            <Select id="comments-filter-status" :value="filters.status" @change="changeStatus">
               <option value="">全部状态</option>
               <option value="NORMAL">正常</option>
               <option value="SHADOW_HIDDEN">影子隐藏</option>
               <option value="TAKEDOWN">已下架</option>
               <option value="DELETED">已删除</option>
-            </select>
+            </Select>
           </div>
           <label
             for="comments-filter-reported-only"
-            class="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            class="flex h-8 items-center gap-2 text-sm text-foreground"
           >
-            <input
+            <Checkbox
               id="comments-filter-reported-only"
-              type="checkbox"
-              class="size-4"
               :checked="filters.reportedOnly"
               @change="changeReportedOnly"
             />
             只看被举报
           </label>
           <div class="flex items-center gap-2">
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" size="sm">
               <Search class="size-4" aria-hidden="true" />
               搜索
             </Button>
-            <Button type="button" variant="ghost" @click="resetFilters">重置</Button>
+            <Button type="button" variant="ghost" size="sm" @click="resetFilters">重置</Button>
           </div>
         </form>
       </CardHeader>
 
       <CardContent class="space-y-4">
+        <p class="text-xs text-muted-foreground">二级回复的公开展示同时受所属一级评论状态支配</p>
         <div
           v-if="actionError"
           role="alert"
@@ -317,135 +321,126 @@ function formatTime(iso: string): string {
           </div>
 
           <template v-else-if="pageData">
-            <div class="overflow-x-auto rounded-lg border border-border">
-              <table class="w-full text-left text-sm" aria-label="后台评论列表">
-                <thead class="bg-muted/50 text-xs text-muted-foreground">
-                  <tr>
-                    <th scope="col" class="px-4 py-2.5 font-medium">评论</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">作者</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">所属作品</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">状态</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">举报</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">发布时间</th>
-                    <th scope="col" class="px-4 py-2.5 text-right font-medium">操作</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-border">
-                  <tr v-for="comment in pageData.items" :key="comment.commentId">
-                    <td class="max-w-md px-4 py-2.5">
-                      <p class="whitespace-pre-wrap break-words text-foreground">
-                        {{ comment.content }}
-                      </p>
-                      <p class="mt-1 font-mono text-[10px] text-muted-foreground">
-                        {{ comment.commentId }}
-                      </p>
-                      <div v-if="comment.rootId" class="mt-2 space-y-1">
-                        <Badge variant="outline">二级回复</Badge>
-                        <p class="text-xs text-muted-foreground">
-                          二级回复的公开展示同时受所属一级评论状态支配
-                        </p>
-                      </div>
-                    </td>
-                    <td class="px-4 py-2.5 text-xs text-muted-foreground">
-                      <p class="font-medium text-foreground">{{ comment.nickname }}</p>
-                      <p class="mt-1 font-mono text-[10px]">{{ comment.userId }}</p>
-                    </td>
-                    <td class="max-w-48 px-4 py-2.5">
-                      <span class="break-all font-mono text-[10px] text-muted-foreground">
-                        {{ comment.postId }}
-                      </span>
-                    </td>
-                    <td class="px-4 py-2.5">
-                      <Badge
-                        :variant="
-                          comment.status === 'NORMAL'
-                            ? 'secondary'
-                            : comment.status === 'SHADOW_HIDDEN'
-                              ? 'outline'
-                              : comment.status === 'TAKEDOWN'
-                                ? 'destructive'
-                                : 'outline'
-                        "
+            <Table class="min-w-[880px]" aria-label="后台评论列表">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>评论</TableHead>
+                  <TableHead>作者</TableHead>
+                  <TableHead>所属作品</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead>举报</TableHead>
+                  <TableHead>发布时间</TableHead>
+                  <TableHead sticky class="w-px">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="comment in pageData.items" :key="comment.commentId">
+                  <TableCell class="max-w-sm min-w-56">
+                    <p class="whitespace-pre-wrap break-words text-foreground">
+                      {{ comment.content }}
+                    </p>
+                    <div class="mt-1.5 flex flex-wrap items-center gap-2">
+                      <CopyableId :value="comment.commentId" label="评论 ID" />
+                      <Badge v-if="comment.rootId" variant="outline">二级回复</Badge>
+                    </div>
+                  </TableCell>
+                  <TableCell class="whitespace-nowrap">
+                    <p class="font-medium text-foreground">{{ comment.nickname }}</p>
+                    <CopyableId :value="comment.userId" label="作者 ID" />
+                  </TableCell>
+                  <TableCell class="whitespace-nowrap">
+                    <CopyableId :value="comment.postId" label="作品 ID" />
+                  </TableCell>
+                  <TableCell class="whitespace-nowrap">
+                    <Badge
+                      :variant="
+                        comment.status === 'NORMAL'
+                          ? 'success'
+                          : comment.status === 'SHADOW_HIDDEN'
+                            ? 'warning'
+                            : comment.status === 'TAKEDOWN'
+                              ? 'destructive'
+                              : 'secondary'
+                      "
+                    >
+                      {{ STATUS_LABELS[comment.status] ?? comment.status }}
+                    </Badge>
+                  </TableCell>
+                  <TableCell class="w-32">
+                    <template v-if="comment.reportCount > 0">
+                      <Badge variant="warning">{{ comment.reportCount }} 次举报</Badge>
+                      <p
+                        class="mt-1 max-w-28 truncate text-xs text-muted-foreground"
+                        :title="comment.latestReportReason ?? ''"
                       >
-                        {{ STATUS_LABELS[comment.status] ?? comment.status }}
-                      </Badge>
-                    </td>
-                    <td class="max-w-56 px-4 py-2.5">
-                      <template v-if="comment.reportCount > 0">
-                        <Badge variant="destructive">{{ comment.reportCount }} 次举报</Badge>
-                        <p
-                          class="mt-1 truncate text-xs text-muted-foreground"
-                          :title="comment.latestReportReason ?? ''"
-                        >
-                          {{ comment.latestReportReason || "未填写原因" }}
-                        </p>
-                      </template>
-                      <span v-else class="text-xs text-muted-foreground">—</span>
-                    </td>
-                    <td class="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
-                      {{ formatTime(comment.createdAt) }}
-                    </td>
-                    <td class="px-4 py-2.5 text-right">
-                      <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
-                        <template v-if="comment.status === 'NORMAL'">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            :aria-label="`下架评论 ${comment.commentId}`"
-                            @click="askTakedown(comment)"
-                          >
-                            <ShieldBan class="size-3.5" aria-hidden="true" />
-                            下架
-                          </Button>
-                        </template>
-                        <template v-else-if="comment.status === 'SHADOW_HIDDEN'">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            :aria-label="`审核通过评论 ${comment.commentId}`"
-                            :disabled="restoreMutation.isPending.value"
-                            @click="restore(comment)"
-                          >
-                            <CheckCircle2 class="size-3.5" aria-hidden="true" />
-                            审核通过
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            :aria-label="`下架评论 ${comment.commentId}`"
-                            @click="askTakedown(comment)"
-                          >
-                            <ShieldBan class="size-3.5" aria-hidden="true" />
-                            下架
-                          </Button>
-                        </template>
+                        {{ comment.latestReportReason || "未填写原因" }}
+                      </p>
+                    </template>
+                    <span v-else class="text-xs text-muted-foreground">—</span>
+                  </TableCell>
+                  <TableCell class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                    {{ formatDateTime(comment.createdAt) }}
+                  </TableCell>
+                  <TableCell sticky class="whitespace-nowrap">
+                    <div class="inline-flex flex-nowrap items-center justify-start gap-1">
+                      <template v-if="comment.status === 'NORMAL'">
                         <Button
-                          v-else-if="comment.status === 'TAKEDOWN'"
                           type="button"
                           variant="outline"
                           size="sm"
-                          :aria-label="`恢复评论 ${comment.commentId}`"
+                          :aria-label="`下架评论 ${comment.commentId}`"
+                          @click="askTakedown(comment)"
+                        >
+                          <ShieldBan class="size-3.5" aria-hidden="true" />
+                          下架
+                        </Button>
+                      </template>
+                      <template v-else-if="comment.status === 'SHADOW_HIDDEN'">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          :aria-label="`审核通过评论 ${comment.commentId}`"
                           :disabled="restoreMutation.isPending.value"
                           @click="restore(comment)"
                         >
-                          <RotateCcw class="size-3.5" aria-hidden="true" />
-                          恢复
+                          <CheckCircle2 class="size-3.5" aria-hidden="true" />
+                          审核通过
                         </Button>
-                        <span
-                          v-else-if="comment.status === 'DELETED'"
-                          class="text-xs text-muted-foreground"
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          :aria-label="`下架评论 ${comment.commentId}`"
+                          @click="askTakedown(comment)"
                         >
-                          用户已删
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+                          <ShieldBan class="size-3.5" aria-hidden="true" />
+                          下架
+                        </Button>
+                      </template>
+                      <Button
+                        v-else-if="comment.status === 'TAKEDOWN'"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        :aria-label="`恢复评论 ${comment.commentId}`"
+                        :disabled="restoreMutation.isPending.value"
+                        @click="restore(comment)"
+                      >
+                        <RotateCcw class="size-3.5" aria-hidden="true" />
+                        恢复
+                      </Button>
+                      <span
+                        v-else-if="comment.status === 'DELETED'"
+                        class="text-xs text-muted-foreground"
+                      >
+                        用户已删
+                      </span>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
 
             <div
               class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
@@ -496,12 +491,13 @@ function formatTime(iso: string): string {
           {{ modalError }}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" @click="setTakedownDialogOpen(false)">
+          <Button type="button" variant="outline" size="sm" @click="setTakedownDialogOpen(false)">
             取消
           </Button>
           <Button
             type="button"
             variant="destructive"
+            size="sm"
             :disabled="takedownMutation.isPending.value"
             @click="confirmTakedown"
           >

@@ -25,6 +25,7 @@ describe("MediaGallery", () => {
       props: { media: initialMedia, title: "海边日记" },
     });
 
+    await fireEvent.click(getByRole("button", { name: "查看第 1 张图" }));
     await fireEvent.click(getByRole("button", { name: "下一张" }));
     expect(getByAltText("海边日记 的第 2 张图").getAttribute("src")).toBe(
       "https://cdn.test/two-old.jpg",
@@ -89,5 +90,46 @@ describe("MediaGallery", () => {
     await waitFor(() => expect(requestReload).toHaveBeenCalledTimes(1));
     expect(player.load).not.toHaveBeenCalled();
     expect(getByRole("alert").textContent).toContain("视频加载失败");
+  });
+
+  it("多图默认按宫格平铺：3 图左大右二、超过 4 张只铺前 4 张并提示剩余数", async () => {
+    const three = [
+      image("a-1", "https://cdn.test/1.jpg"),
+      image("a-2", "https://cdn.test/2.jpg"),
+      image("a-3", "https://cdn.test/3.jpg"),
+    ];
+    const { getByRole, queryByRole, rerender, queryByAltText } = render(MediaGallery, {
+      props: { media: three, title: "多图" },
+    });
+
+    expect(queryByRole("button", { name: "下一张" })).toBeNull();
+    getByRole("button", { name: "查看第 1 张图" });
+    getByRole("button", { name: "查看第 3 张图" });
+    expect(getByRole("button", { name: "查看第 1 张图" }).classList.contains("row-span-2")).toBe(
+      true,
+    );
+
+    await rerender({
+      media: [
+        ...three,
+        image("a-4", "https://cdn.test/4.jpg"),
+        image("a-5", "https://cdn.test/5.jpg"),
+      ],
+      title: "多图",
+    });
+    expect(queryByAltText("多图 的第 5 张图")).toBeNull();
+    expect(queryByAltText("多图 的第 4 张图")).toBeTruthy();
+  });
+
+  it("宫格点第 4 张进入单图浏览后仍能翻到最后一张", async () => {
+    const five = [1, 2, 3, 4, 5].map((n) => image(`a-${n}`, `https://cdn.test/${n}.jpg`));
+    const { getByRole, findByAltText, getByAltText } = render(MediaGallery, {
+      props: { media: five, title: "五图" },
+    });
+
+    await fireEvent.click(getByRole("button", { name: "查看第 4 张图" }));
+    await fireEvent.click(getByRole("button", { name: "下一张" }));
+    expect(getByAltText("五图 的第 5 张图").getAttribute("src")).toBe("https://cdn.test/5.jpg");
+    await findByAltText("五图 的第 5 张图");
   });
 });

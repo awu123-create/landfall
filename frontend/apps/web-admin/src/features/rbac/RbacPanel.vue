@@ -8,6 +8,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -199,10 +200,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
   <section class="space-y-6" aria-label="后台角色与权限管理">
     <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">角色权限</h1>
-          <Badge variant="outline">5 表树形 RBAC</Badge>
-        </div>
+        <h1 class="text-xl font-semibold tracking-tight text-foreground">角色权限</h1>
         <p class="text-sm text-muted-foreground">
           修改角色权限后立即清除关联用户的 Redis 权限缓存，前台下一次请求即按新权限生效。
         </p>
@@ -211,6 +209,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
         <Button
           type="button"
           variant="outline"
+          size="sm"
           aria-label="刷新角色与权限树"
           :disabled="rolesQuery.isFetching.value || treeQuery.isFetching.value"
           @click="
@@ -227,7 +226,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
           />
           刷新
         </Button>
-        <Button type="button" @click="openCreateRole">
+        <Button type="button" size="sm" @click="openCreateRole">
           <Plus class="size-4" aria-hidden="true" />
           新建角色
         </Button>
@@ -264,8 +263,8 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
               class="flex w-full flex-col items-start gap-1 rounded-lg border px-3 py-2 text-left text-sm transition-colors"
               :class="
                 role.roleId === selectedRoleId
-                  ? 'border-primary/40 bg-muted'
-                  : 'border-border hover:bg-muted/60'
+                  ? 'border-primary/40 bg-muted font-medium'
+                  : 'border-border hover:border-muted-foreground/30 hover:bg-muted/60'
               "
               :aria-pressed="role.roleId === selectedRoleId"
               @click="selectRole(role)"
@@ -336,9 +335,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
                 class="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/40"
                 :style="{ paddingLeft: `${row.depth * 1.25 + 0.5}rem` }"
               >
-                <input
-                  type="checkbox"
-                  class="size-4"
+                <Checkbox
                   :checked="isPermissionChecked(selectedPermissions, row.node)"
                   :indeterminate="isPermissionIndeterminate(selectedPermissions, row.node)"
                   :aria-label="`权限 ${nodeLabel(row.node)}（${row.node.code}）`"
@@ -362,6 +359,7 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
               </p>
               <Button
                 type="button"
+                size="sm"
                 :disabled="permissionsMutation.isPending.value"
                 aria-label="保存角色权限"
                 @click="savePermissions"
@@ -417,8 +415,10 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
             />
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" @click="setRoleFormOpen(false)"> 取消 </Button>
-            <Button type="submit" :disabled="isRoleFormSubmitting">
+            <Button type="button" variant="outline" size="sm" @click="setRoleFormOpen(false)">
+              取消
+            </Button>
+            <Button type="submit" size="sm" :disabled="isRoleFormSubmitting">
               {{ isRoleFormSubmitting ? "保存中…" : "保存" }}
             </Button>
           </DialogFooter>
@@ -442,10 +442,12 @@ function nodeLabel(node: PermissionTreeNodeResp): string {
           {{ modalError }}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" @click="setDeleteDialogOpen(false)">
+          <Button type="button" variant="outline" size="sm" @click="setDeleteDialogOpen(false)">
             取消
           </Button>
-          <Button type="button" variant="destructive" @click="confirmDeleteRole">确认删除</Button>
+          <Button type="button" variant="destructive" size="sm" @click="confirmDeleteRole">
+            确认删除
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

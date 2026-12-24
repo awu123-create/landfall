@@ -11,6 +11,7 @@ import com.landfall.module.auth.internal.account.AuthRbacStore;
 import com.landfall.module.auth.internal.account.RbacCache;
 import com.landfall.module.auth.internal.account.RoleBinding;
 import com.landfall.module.auth.internal.account.UserStatus;
+import com.landfall.module.auth.internal.authentication.BannedTokenRegistry;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,18 +34,21 @@ class AdminUserService {
     private final PasswordEncoder passwordEncoder;
     private final RbacCache rbacCache;
     private final PaginationProperties paginationProperties;
+    private final BannedTokenRegistry bannedTokenRegistry;
 
     AdminUserService(
             AuthAccountStore authAccountStore,
             AuthRbacStore authRbacStore,
             PasswordEncoder passwordEncoder,
             RbacCache rbacCache,
-            PaginationProperties paginationProperties) {
+            PaginationProperties paginationProperties,
+            BannedTokenRegistry bannedTokenRegistry) {
         this.authAccountStore = authAccountStore;
         this.authRbacStore = authRbacStore;
         this.passwordEncoder = passwordEncoder;
         this.rbacCache = rbacCache;
         this.paginationProperties = paginationProperties;
+        this.bannedTokenRegistry = bannedTokenRegistry;
     }
 
     PageResult<AdminUserResp> listUsers(String keyword, UserStatus status, Integer page, Integer pageSize) {
@@ -75,9 +79,12 @@ class AdminUserService {
 
     void updateStatus(UUID operatorId, UUID userId, UpdateUserStatusReq req) {
         authAccountStore.updateStatus(operatorId, userId, req.status());
-        // 仅封禁产生踢下线与缓存副作用；副作用在事务提交成功后执行，异常继续上抛。
+        // 仅封禁产生踢下线与缓存副作用；副作用在事务提交成功后执行，先写标记再撤销会话，异常继续上抛。
         if (req.status() == UserStatus.BANNED) {
-            invalidateSession(userId);
+            List<String> tokens = bannedTokenRegistry.snapshotTokens(userId);
+            bannedTokenRegistry.markBannedTokens(tokens);
+            bannedTokenRegistry.revokeTokens(tokens);
+            rbacCache.evict(userId);
         }
     }
 

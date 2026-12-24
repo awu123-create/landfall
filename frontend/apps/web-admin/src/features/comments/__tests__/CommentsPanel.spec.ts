@@ -109,7 +109,15 @@ describe("CommentsPanel", () => {
       ]),
     );
 
-    const { findByRole, findByText, getByRole, queryByRole } = await renderPanel();
+    const {
+      findByRole,
+      findByText,
+      getAllByText,
+      getAllByTitle,
+      getByRole,
+      queryByRole,
+      queryByText,
+    } = await renderPanel();
 
     expect(await findByRole("button", { name: "下架评论 comment-normal" })).toBeTruthy();
     expect(getByRole("button", { name: "审核通过评论 comment-shadow" })).toBeTruthy();
@@ -120,6 +128,11 @@ describe("CommentsPanel", () => {
     expect(queryByRole("button", { name: "恢复评论 comment-deleted" })).toBeNull();
     expect(await findByText("二级回复")).toBeTruthy();
     expect(await findByText("二级回复的公开展示同时受所属一级评论状态支配")).toBeTruthy();
+    expect(getAllByText("二级回复的公开展示同时受所属一级评论状态支配")).toHaveLength(1);
+
+    const postId = createComment().postId;
+    expect(getAllByTitle(postId)[0]?.textContent).toBe("019ac0d6…0101");
+    expect(queryByText(postId)).toBeNull();
   });
 
   it("非法作品 UUID 在客户端告警且不发列表请求", async () => {

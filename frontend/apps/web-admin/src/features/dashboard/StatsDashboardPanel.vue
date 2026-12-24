@@ -21,6 +21,12 @@ import {
   CardHeader,
   CardTitle,
   Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@landfall/ui";
 import { computed } from "vue";
 import EChartCanvas from "./EChartCanvas.vue";
@@ -102,7 +108,7 @@ function handleRefresh(): void {
     <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
         <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground">活跃统计看板</h1>
+          <h1 class="text-xl font-semibold tracking-tight text-foreground">活跃统计看板</h1>
           <Badge :variant="overviewQuery.isFetching.value ? 'secondary' : 'outline'">
             {{ overviewQuery.isFetching.value ? "刷新中" : "实时统计" }}
           </Badge>
@@ -120,6 +126,7 @@ function handleRefresh(): void {
       <Button
         type="button"
         variant="outline"
+        size="sm"
         aria-label="刷新活跃统计数据"
         :disabled="overviewQuery.isFetching.value"
         @click="handleRefresh"
@@ -181,7 +188,7 @@ function handleRefresh(): void {
         <p v-if="errorState.traceId" class="font-mono text-xs text-muted-foreground">
           traceId: {{ errorState.traceId }}
         </p>
-        <Button type="button" variant="outline" @click="handleRefresh">
+        <Button type="button" variant="outline" size="sm" @click="handleRefresh">
           <RefreshCw class="size-4" aria-hidden="true" />
           重新加载
         </Button>
@@ -281,37 +288,35 @@ function handleRefresh(): void {
             label="近 7 日新增注册、新增有效公开作品与日活趋势图"
           />
 
-          <div class="overflow-x-auto rounded-lg border border-border">
-            <table class="w-full text-left text-sm" aria-label="近 7 日活跃统计明细">
-              <thead class="bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" class="px-4 py-2.5 font-medium">日期</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">新增注册</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">新增有效公开作品</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">日活 (DAU)</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-border">
-                <tr v-for="point in overview.dailyTrends" :key="point.date">
-                  <td class="px-4 py-2 font-mono text-xs text-foreground">
-                    {{ point.date }}
-                    <Badge v-if="point.date === overview.asOfDate" variant="outline" class="ml-2">
-                      今日
-                    </Badge>
-                  </td>
-                  <td class="px-4 py-2 text-right tabular-nums text-foreground">
-                    {{ formatCount(point.newUsers) }}
-                  </td>
-                  <td class="px-4 py-2 text-right tabular-nums text-foreground">
-                    {{ formatCount(point.postCount) }}
-                  </td>
-                  <td class="px-4 py-2 text-right tabular-nums text-foreground">
-                    {{ formatCount(point.dau) }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <Table class="min-w-[560px]" aria-label="近 7 日活跃统计明细">
+            <TableHeader>
+              <TableRow>
+                <TableHead>日期</TableHead>
+                <TableHead class="text-right">新增注册</TableHead>
+                <TableHead class="text-right">新增有效公开作品</TableHead>
+                <TableHead class="text-right">日活 (DAU)</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="point in overview.dailyTrends" :key="point.date">
+                <TableCell class="whitespace-nowrap font-mono text-xs text-foreground">
+                  {{ point.date }}
+                  <Badge v-if="point.date === overview.asOfDate" variant="outline" class="ml-2">
+                    今日
+                  </Badge>
+                </TableCell>
+                <TableCell class="text-right tabular-nums text-foreground">
+                  {{ formatCount(point.newUsers) }}
+                </TableCell>
+                <TableCell class="text-right tabular-nums text-foreground">
+                  {{ formatCount(point.postCount) }}
+                </TableCell>
+                <TableCell class="text-right tabular-nums text-foreground">
+                  {{ formatCount(point.dau) }}
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
         </CardContent>
       </Card>
 
@@ -414,48 +419,46 @@ function handleRefresh(): void {
               height-class="h-72"
             />
 
-            <div class="overflow-x-auto rounded-lg border border-border">
-              <table class="w-full text-left text-sm" aria-label="高分作品排行榜">
-                <thead class="bg-muted/50 text-xs text-muted-foreground">
-                  <tr>
-                    <th scope="col" class="px-4 py-2.5 font-medium">排名</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">作品标题</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">作者</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">形态</th>
-                    <th scope="col" class="px-4 py-2.5 text-right font-medium">平均评分</th>
-                    <th scope="col" class="px-4 py-2.5 text-right font-medium">评分数</th>
-                    <th scope="col" class="px-4 py-2.5 text-right font-medium">点赞数</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-border">
-                  <tr v-for="(post, index) in overview.topRatedPosts" :key="post.postId">
-                    <td class="px-4 py-2 font-mono text-xs font-semibold text-muted-foreground">
-                      #{{ index + 1 }}
-                    </td>
-                    <td class="max-w-xs truncate px-4 py-2 font-medium text-foreground">
-                      {{ post.title }}
-                    </td>
-                    <td class="px-4 py-2 text-muted-foreground">
-                      {{ post.authorNickname }}
-                    </td>
-                    <td class="px-4 py-2">
-                      <Badge variant="secondary">
-                        {{ formatContentTypeLabel(post.contentType) }}
-                      </Badge>
-                    </td>
-                    <td class="px-4 py-2 text-right font-semibold tabular-nums text-foreground">
-                      {{ formatRating(post.ratingAvg) }}
-                    </td>
-                    <td class="px-4 py-2 text-right tabular-nums text-muted-foreground">
-                      {{ formatCount(post.ratingCount) }}
-                    </td>
-                    <td class="px-4 py-2 text-right tabular-nums text-muted-foreground">
-                      {{ formatCount(post.likeCount) }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <Table class="min-w-[760px]" aria-label="高分作品排行榜">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>排名</TableHead>
+                  <TableHead>作品标题</TableHead>
+                  <TableHead>作者</TableHead>
+                  <TableHead>形态</TableHead>
+                  <TableHead class="text-right">平均评分</TableHead>
+                  <TableHead class="text-right">评分数</TableHead>
+                  <TableHead class="text-right">点赞数</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="(post, index) in overview.topRatedPosts" :key="post.postId">
+                  <TableCell class="font-mono text-xs font-semibold text-muted-foreground">
+                    #{{ index + 1 }}
+                  </TableCell>
+                  <TableCell class="max-w-xs truncate font-medium text-foreground">
+                    {{ post.title }}
+                  </TableCell>
+                  <TableCell class="whitespace-nowrap text-muted-foreground">
+                    {{ post.authorNickname }}
+                  </TableCell>
+                  <TableCell class="whitespace-nowrap">
+                    <Badge variant="secondary">
+                      {{ formatContentTypeLabel(post.contentType) }}
+                    </Badge>
+                  </TableCell>
+                  <TableCell class="text-right font-semibold tabular-nums text-foreground">
+                    {{ formatRating(post.ratingAvg) }}
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums text-muted-foreground">
+                    {{ formatCount(post.ratingCount) }}
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums text-muted-foreground">
+                    {{ formatCount(post.likeCount) }}
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
           </template>
           <div
             v-else
@@ -487,30 +490,28 @@ function handleRefresh(): void {
               height-class="h-64"
             />
 
-            <div class="overflow-x-auto rounded-lg border border-border">
-              <table class="w-full text-left text-sm" aria-label="近 7 日活跃用户排行榜">
-                <thead class="bg-muted/50 text-xs text-muted-foreground">
-                  <tr>
-                    <th scope="col" class="px-4 py-2.5 font-medium">排名</th>
-                    <th scope="col" class="px-4 py-2.5 font-medium">用户昵称</th>
-                    <th scope="col" class="px-4 py-2.5 text-right font-medium">活跃行为次数</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-border">
-                  <tr v-for="(user, index) in overview.activeUsers" :key="user.userId">
-                    <td class="px-4 py-2 font-mono text-xs font-semibold text-muted-foreground">
-                      #{{ index + 1 }}
-                    </td>
-                    <td class="max-w-xs truncate px-4 py-2 font-medium text-foreground">
-                      {{ user.nickname }}
-                    </td>
-                    <td class="px-4 py-2 text-right tabular-nums text-foreground">
-                      {{ formatCount(user.actionCount) }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <Table class="min-w-[480px]" aria-label="近 7 日活跃用户排行榜">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>排名</TableHead>
+                  <TableHead>用户昵称</TableHead>
+                  <TableHead class="text-right">活跃行为次数</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="(user, index) in overview.activeUsers" :key="user.userId">
+                  <TableCell class="font-mono text-xs font-semibold text-muted-foreground">
+                    #{{ index + 1 }}
+                  </TableCell>
+                  <TableCell class="max-w-xs truncate font-medium text-foreground">
+                    {{ user.nickname }}
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums text-foreground">
+                    {{ formatCount(user.actionCount) }}
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
           </template>
           <div
             v-else

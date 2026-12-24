@@ -64,6 +64,22 @@ describe("PostCard", () => {
     expect(getByText("在厦门住到了会呼吸的海景民宿")).toBeTruthy();
   });
 
+  it("封面加载后按图片真实宽高比贴合卡片框，避免裁掉横图两侧", async () => {
+    const { container } = render(PostCard, { props: { post: createPost() } });
+    const image = container.querySelector("img");
+    if (!image || !image.parentElement) throw new Error("cover frame missing");
+    Object.defineProperty(image, "naturalWidth", { value: 800, configurable: true });
+    Object.defineProperty(image, "naturalHeight", { value: 600, configurable: true });
+
+    await fireEvent.load(image);
+
+    const parts = image.parentElement.style.aspectRatio
+      .split("/")
+      .map((part) => Number(part.trim()));
+    expect(parts.length).toBe(2);
+    expect(parts[0] / parts[1]).toBeCloseTo(4 / 3, 2);
+  });
+
   it("视频卡片通过可访问名称标识视频作品", () => {
     const { getByRole } = render(PostCard, {
       props: { post: createPost({ contentType: "VIDEO", coverUrl: "https://example.test/v.jpg" }) },

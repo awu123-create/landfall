@@ -101,6 +101,13 @@ describe("UsersPanel", () => {
     );
   });
 
+  it("角色列展示中文角色名，枚举码只作为辅助提示", async () => {
+    const { findByText, queryByText } = await renderPanel(["admin:access", "admin:user:manage"]);
+
+    expect(await findByText("内容审核员")).toBeTruthy();
+    expect(queryByText("ROLE_MODERATOR")).toBeNull();
+  });
+
   it("缺少角色管理权限时挂载不预拉角色列表，并禁用角色按钮", async () => {
     const { findByRole } = await renderPanel(["admin:access", "admin:user:manage"]);
 

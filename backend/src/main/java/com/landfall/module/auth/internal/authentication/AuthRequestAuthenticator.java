@@ -22,11 +22,17 @@ public class AuthRequestAuthenticator {
     private final AuthAccountStore authAccountStore;
     private final RbacCache rbacCache;
     private final SaTokenConfig saTokenConfig;
+    private final BannedTokenRegistry bannedTokenRegistry;
 
-    AuthRequestAuthenticator(AuthAccountStore authAccountStore, RbacCache rbacCache, SaTokenConfig saTokenConfig) {
+    AuthRequestAuthenticator(
+            AuthAccountStore authAccountStore,
+            RbacCache rbacCache,
+            SaTokenConfig saTokenConfig,
+            BannedTokenRegistry bannedTokenRegistry) {
         this.authAccountStore = authAccountStore;
         this.rbacCache = rbacCache;
         this.saTokenConfig = saTokenConfig;
+        this.bannedTokenRegistry = bannedTokenRegistry;
     }
 
     public Optional<AuthenticatedSession> resolveOptional() {
@@ -52,7 +58,8 @@ public class AuthRequestAuthenticator {
         }
         Object loginId = StpUtil.getLoginIdByToken(token);
         if (loginId == null) {
-            return TokenResolution.failed(ErrorCode.SESSION_EXPIRED);
+            return TokenResolution.failed(
+                    bannedTokenRegistry.isBanKicked(token) ? ErrorCode.ACCOUNT_BANNED : ErrorCode.SESSION_EXPIRED);
         }
 
         UUID userId = UUID.fromString(loginId.toString());

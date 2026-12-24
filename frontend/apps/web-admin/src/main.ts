@@ -3,7 +3,7 @@ import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
-import { handleAdminUnauthorized } from "./features/admin-auth";
+import { handleAdminForbiddenError, handleAdminUnauthorized } from "./features/admin-auth";
 import { router } from "./router";
 import { useAdminSessionStore } from "./stores/admin-session";
 import "./styles/main.css";
@@ -26,6 +26,13 @@ configureApiClient({
   getToken: () => adminSession.token,
   onUnauthorized: () => {
     handleAdminUnauthorized({
+      clearSession: adminSession.clearSession,
+      queryClient,
+      router,
+    });
+  },
+  onForbidden: (error) => {
+    handleAdminForbiddenError(error, adminSession.token, {
       clearSession: adminSession.clearSession,
       queryClient,
       router,

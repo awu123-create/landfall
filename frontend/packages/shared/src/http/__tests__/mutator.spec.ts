@@ -200,6 +200,38 @@ describe("@landfall/shared mutator", () => {
     });
   });
 
+  it("ignores a late unauthorized response after the session token changes", async () => {
+    let currentToken: string | null = "tok-old";
+    const onUnauthorized = vi.fn();
+    configureApiClient({
+      getToken: () => currentToken,
+      onUnauthorized,
+    });
+
+    const adapter = createMockAdapter(() => {
+      currentToken = "tok-new";
+      return {
+        status: 401,
+        data: {
+          code: AUTH_ERROR_CODES.SESSION_EXPIRED,
+          message: "登录会话已失效，请重新登录",
+          data: null,
+          traceId: "trace-stale-token",
+        },
+      };
+    });
+
+    await expect(
+      customInstance({ url: "/api/v1/auth/me", method: "GET" }, { adapter }),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      code: AUTH_ERROR_CODES.SESSION_EXPIRED,
+      httpStatus: 401,
+      traceId: "trace-stale-token",
+    });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
   it.each([
     [AUTH_ERROR_CODES.FORBIDDEN, "无权执行该操作"],
     [AUTH_ERROR_CODES.ACCOUNT_BANNED, "账号已被封禁"],

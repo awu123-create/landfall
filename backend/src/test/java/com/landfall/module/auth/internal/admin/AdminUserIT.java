@@ -190,21 +190,29 @@ class AdminUserIT extends AdminAuthITSupport {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(50002));
 
-        // 封禁：双端旧 Token 立即 401/20006，Redis 权限缓存清除，重登 403/20004
+        // 封禁：双端旧 Token 立即 403/20004（封禁标记命中），公开路由静默降级游客，Redis 权限缓存清除，重登 403/20004
         call(adminToken, put("/api/v1/admin/users/" + targetId + "/status"), Map.of("status", "BANNED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
         assertEquals(Boolean.FALSE, stringRedisTemplate.hasKey(AuthRbacCache.KEY_PREFIX + targetId));
         for (String token : List.of(token1, token2)) {
             call(token, get("/api/v1/auth/me"), null)
-                    .andExpect(status().isUnauthorized())
-                    .andExpect(jsonPath("$.code").value(20006));
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(20004));
+            call(token, get("/api/v1/public/health"), null)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(0));
         }
         loginExpect(usernameOf(targetId), MEMBER_PASSWORD, 403, 20004);
 
-        // 解封后恢复登录
+        // 解封：旧 Token 不复活仍 403/20004，重新登录签发新 Token 恢复访问
         call(adminToken, put("/api/v1/admin/users/" + targetId + "/status"), Map.of("status", "NORMAL"))
                 .andExpect(status().isOk());
+        for (String token : List.of(token1, token2)) {
+            call(token, get("/api/v1/auth/me"), null)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(20004));
+        }
         call(login(targetId), get("/api/v1/auth/me"), null)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));

@@ -6,6 +6,15 @@ export { buttonVariants, type ButtonVariants } from "./components/button/button-
 export { default as Input } from "./components/input/Input.vue";
 export { default as Label } from "./components/label/Label.vue";
 export { default as Textarea } from "./components/textarea/Textarea.vue";
+export { default as Select } from "./components/select/Select.vue";
+export { default as Checkbox } from "./components/checkbox/Checkbox.vue";
+
+export { default as Table } from "./components/table/Table.vue";
+export { default as TableHeader } from "./components/table/TableHeader.vue";
+export { default as TableBody } from "./components/table/TableBody.vue";
+export { default as TableRow } from "./components/table/TableRow.vue";
+export { default as TableHead } from "./components/table/TableHead.vue";
+export { default as TableCell } from "./components/table/TableCell.vue";
 
 export { DialogRoot as Dialog, DialogTrigger } from "reka-ui";
 export { default as DialogContent } from "./components/dialog/DialogContent.vue";

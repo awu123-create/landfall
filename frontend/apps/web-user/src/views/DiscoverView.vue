@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { RouterLink, useRoute, useRouter } from "vue-router";
+import { Input } from "@landfall/ui";
+import { Search } from "@lucide/vue";
+import { computed, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import {
   WaterfallGrid,
   flattenPostPages,
@@ -44,6 +46,13 @@ function changeSort(key: PostSortKey): void {
   void router.replace({ name: "discover", query: key === "RECOMMEND" ? {} : { sort: key } });
 }
 
+const quickKeyword = ref("");
+
+function submitQuickSearch(): void {
+  const keyword = quickKeyword.value.trim();
+  void router.push({ name: "search", query: keyword ? { keyword } : {} });
+}
+
 function openPost(postId: string): void {
   void router.push({ name: "post-detail", params: { postId } });
 }
@@ -51,29 +60,47 @@ function openPost(postId: string): void {
 
 <template>
   <AppShell>
-    <div class="mx-auto max-w-[1600px] px-3 py-4 lg:px-6 lg:py-6">
-      <div class="mb-4 flex flex-wrap items-center gap-3">
-        <h1 class="text-base font-semibold text-foreground">发现</h1>
+    <template #header-left>
+      <h1 class="text-base font-semibold text-foreground">发现</h1>
 
-        <div class="flex flex-wrap gap-1" role="tablist" aria-label="排序档位">
-          <button
-            v-for="option in SORT_OPTIONS"
-            :key="option.key"
-            type="button"
-            role="tab"
-            :aria-selected="sort === option.key"
-            class="rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted aria-[selected=true]:bg-foreground aria-[selected=true]:font-semibold aria-[selected=true]:text-background"
-            @click="changeSort(option.key)"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-
-        <RouterLink to="/search" class="ml-auto text-xs text-brand hover:underline"
-          >搜索</RouterLink
+      <div class="flex flex-wrap items-center gap-0.5" role="tablist" aria-label="排序档位">
+        <button
+          v-for="option in SORT_OPTIONS"
+          :key="option.key"
+          type="button"
+          role="tab"
+          :aria-selected="sort === option.key"
+          class="rounded-full px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-[selected=true]:bg-muted aria-[selected=true]:font-semibold aria-[selected=true]:text-foreground"
+          @click="changeSort(option.key)"
         >
+          {{ option.label }}
+        </button>
       </div>
 
+      <form
+        class="min-w-36 flex-1 sm:max-w-xs lg:ml-2"
+        role="search"
+        aria-label="发现页快捷搜索"
+        @submit.prevent="submitQuickSearch"
+      >
+        <div class="relative">
+          <Search
+            class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            v-model="quickKeyword"
+            type="search"
+            aria-label="快捷搜索关键词"
+            placeholder="搜索作品"
+            autocomplete="off"
+            class="h-9 rounded-full bg-muted/60 pl-9 text-sm focus-visible:bg-background"
+          />
+        </div>
+      </form>
+    </template>
+
+    <div class="mx-auto max-w-[1600px] px-3 py-4 lg:px-6 lg:py-5">
       <WaterfallGrid
         :posts="posts"
         :is-loading="feedQuery.isPending.value"

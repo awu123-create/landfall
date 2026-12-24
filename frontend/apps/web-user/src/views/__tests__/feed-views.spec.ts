@@ -216,6 +216,18 @@ describe("DiscoverView", () => {
 
     await waitFor(() => expect(router.currentRoute.value.name).toBe("post-detail"));
   });
+
+  it("排序栏旁的搜索框回车跳转搜索页并携带关键词", async () => {
+    const { getByLabelText, router } = await renderPage("/", DiscoverView);
+    const input = getByLabelText("快捷搜索关键词") as HTMLInputElement;
+    await fireEvent.update(input, "海风");
+    const form = input.closest("form");
+    if (!form) throw new Error("quick search form missing");
+    await fireEvent.submit(form);
+
+    await waitFor(() => expect(router.currentRoute.value.name).toBe("search"));
+    expect(router.currentRoute.value.query.keyword).toBe("海风");
+  });
 });
 
 describe("PostDetailView", () => {
@@ -224,6 +236,22 @@ describe("PostDetailView", () => {
 
     expect(await findByText("在厦门住到了会呼吸的海景民宿")).toBeTruthy();
     expect(getByTestId("interaction-mount")).toBeTruthy();
+  });
+
+  it("只保留一排可点击互动按钮，点评论聚焦评论输入框", async () => {
+    const { findByRole, getAllByRole, getByLabelText } = await renderPage(
+      "/posts/p-0",
+      PostDetailView,
+    );
+    await findByRole("button", { name: "点赞" });
+
+    expect(getAllByRole("button", { name: "点赞" })).toHaveLength(1);
+    const commentButton = await findByRole("button", { name: "评论" });
+    await fireEvent.click(commentButton);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(getByLabelText("评论内容"));
+    });
   });
 
   it("接口返回 30001 时展示「不存在或无权查看」", async () => {

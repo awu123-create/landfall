@@ -73,7 +73,10 @@ function extractTraceId(
   return undefined;
 }
 
-function dispatchAuthHooks(error: ApiError): void {
+function dispatchAuthHooks(error: ApiError, tokenAtRequest: string | null): void {
+  if (activeHooks.getToken() !== tokenAtRequest) {
+    return;
+  }
   if (
     error.httpStatus === 401 ||
     error.code === AUTH_ERROR_CODES.UNAUTHORIZED ||
@@ -159,6 +162,7 @@ export async function customInstance<T>(
   config: AxiosRequestConfig,
   options?: AxiosRequestConfig,
 ): Promise<T> {
+  const tokenAtRequest = activeHooks.getToken();
   const mergedHeaders = mergeHeaders(config.headers, options?.headers);
 
   let response: AxiosResponse<unknown>;
@@ -173,7 +177,7 @@ export async function customInstance<T>(
       throw error;
     }
     const apiError = normalizeTransportError(error);
-    dispatchAuthHooks(apiError);
+    dispatchAuthHooks(apiError, tokenAtRequest);
     throw apiError;
   }
 
@@ -188,7 +192,7 @@ export async function customInstance<T>(
 
   if (response.data.code !== 0) {
     const bizError = createErrorFromResponse(response);
-    dispatchAuthHooks(bizError);
+    dispatchAuthHooks(bizError, tokenAtRequest);
     throw bizError;
   }
 
