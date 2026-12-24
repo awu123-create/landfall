@@ -3,6 +3,7 @@ import { ADMIN_PERMISSIONS } from "@/auth/permissions";
 import { AdminAccountCard } from "@/features/admin-auth";
 import { Button } from "@landfall/ui";
 import {
+  ChevronRight,
   FileText,
   LayoutDashboard,
   Menu,
@@ -100,17 +101,23 @@ function handleSignedOut(): void {
     <aside
       class="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border bg-background lg:flex"
     >
-      <div class="flex h-14 items-center gap-3 border-b border-border px-4">
-        <span
-          class="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground"
-          aria-hidden="true"
+      <div class="flex h-14 items-center border-b border-border px-3">
+        <RouterLink
+          :to="{ name: 'admin-dashboard' }"
+          aria-label="返回数据概览"
+          class="flex w-full items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <ShieldCheck class="size-5" />
-        </span>
-        <div class="leading-tight">
-          <p class="text-sm font-semibold text-foreground">见屿 Landfall</p>
-          <p class="text-xs text-muted-foreground">管理后台</p>
-        </div>
+          <span
+            class="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground"
+            aria-hidden="true"
+          >
+            <ShieldCheck class="size-5" />
+          </span>
+          <div class="leading-tight">
+            <p class="text-sm font-semibold text-foreground">见屿 Landfall</p>
+            <p class="text-xs text-muted-foreground">管理后台</p>
+          </div>
+        </RouterLink>
       </div>
 
       <nav class="flex-1 space-y-0.5 p-2" aria-label="后台主导航">
@@ -150,11 +157,24 @@ function handleSignedOut(): void {
           <Menu class="size-5" aria-hidden="true" />
         </Button>
 
-        <div class="flex min-w-0 items-center gap-2 text-sm">
-          <span class="text-muted-foreground">管理后台</span>
-          <span class="text-border" aria-hidden="true">/</span>
-          <span class="truncate font-medium text-foreground">{{ pageTitle }}</span>
-        </div>
+        <nav aria-label="面包屑" class="min-w-0">
+          <ol class="flex items-center gap-1.5 text-sm">
+            <li>
+              <RouterLink
+                :to="{ name: 'admin-dashboard' }"
+                class="text-muted-foreground transition-colors hover:text-foreground"
+              >
+                管理后台
+              </RouterLink>
+            </li>
+            <li class="text-muted-foreground/70" aria-hidden="true">
+              <ChevronRight class="size-3.5" />
+            </li>
+            <li class="truncate font-medium text-foreground" aria-current="page">
+              {{ pageTitle }}
+            </li>
+          </ol>
+        </nav>
 
         <p class="ml-auto hidden text-xs text-muted-foreground sm:block">
           需 <code class="font-mono">admin:access</code> 权限
