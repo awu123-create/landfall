@@ -7,6 +7,7 @@ import com.landfall.common.api.ErrorCode;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.common.api.PaginationProperties;
+import com.landfall.common.persistence.TransactionTemplates;
 import com.landfall.module.auth.UserDirectory;
 import com.landfall.module.auth.UserSummary;
 import com.landfall.module.auth.UserWriteGuard;
@@ -30,8 +31,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -52,7 +51,7 @@ class PostCommentService {
     private static final String STATUS_DELETED = "DELETED";
     private static final String DELETED_USER_NICKNAME = "已注销用户";
 
-    /** 前台可见谓词：与 {@link CommentAccessPolicy#isVisibleTo} 同口径，测试对拍防漂移。 */
+    /** 前台可见谓词：与 {@link CommentAccessPolicy#canView} 同口径，测试对拍防漂移。 */
     private static final String VIEWER_VISIBLE_PREDICATE =
             """
             (c.status = 'NORMAL'
@@ -113,6 +112,7 @@ class PostCommentService {
     private final CommentAccessPolicy commentAccessPolicy;
     private final PaginationProperties paginationProperties;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate readOnlyRepeatableReadTemplate;
     private final SensitiveWordGuard sensitiveWordGuard;
     private final JdbcTemplate jdbcTemplate;
 
@@ -135,6 +135,7 @@ class PostCommentService {
         this.commentAccessPolicy = commentAccessPolicy;
         this.paginationProperties = paginationProperties;
         this.transactionTemplate = transactionTemplate;
+        this.readOnlyRepeatableReadTemplate = TransactionTemplates.readOnlyRepeatableRead(transactionTemplate);
         this.sensitiveWordGuard = sensitiveWordGuard;
         this.jdbcTemplate = jdbcTemplate;
     }
@@ -185,8 +186,13 @@ class PostCommentService {
     }
 
     /** 游客可读：一级评论分页（带前 2 条回复预览与每楼回复总数），或按 rootId 展开该一级评论的回复。 */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     PageResult<CommentItemResp> list(
+            UUID viewerId, UUID postId, UUID rootId, String sort, Integer page, Integer pageSize) {
+        return readOnlyRepeatableReadTemplate.execute(
+                status -> listInSnapshot(viewerId, postId, rootId, sort, page, pageSize));
+    }
+
+    private PageResult<CommentItemResp> listInSnapshot(
             UUID viewerId, UUID postId, UUID rootId, String sort, Integer page, Integer pageSize) {
         // 私密/非互关/下架/已删作品统一 30001，评论列表不泄漏任何作品存在性。
         postInteractionSupport.requireViewableCounts(viewerId, postId);
@@ -242,12 +248,12 @@ class PostCommentService {
                 .isEmpty()) {
             return false;
         }
-        if (!commentAccessPolicy.isVisibleTo(viewerId, comment.getUserId(), comment.getStatus())) {
+        if (!commentAccessPolicy.canView(viewerId, comment.getUserId(), comment.getStatus())) {
             return false;
         }
         if (comment.getRootId() != null) {
             CommentEntity root = commentMapper.selectById(comment.getRootId());
-            return root != null && commentAccessPolicy.isVisibleTo(viewerId, root.getUserId(), root.getStatus());
+            return root != null && commentAccessPolicy.canView(viewerId, root.getUserId(), root.getStatus());
         }
         return true;
     }
@@ -333,7 +339,7 @@ class PostCommentService {
         if (root == null
                 || !root.getPostId().equals(postId)
                 || root.getRootId() != null
-                || !commentAccessPolicy.isVisibleTo(viewerId, root.getUserId(), root.getStatus())) {
+                || !commentAccessPolicy.canView(viewerId, root.getUserId(), root.getStatus())) {
             // 跨作品 rootId、二级评论当根展开与不可见根统一 40003，堵死 rootId IDOR。
             throw new BusinessException(ErrorCode.COMMENT_PARENT_NOT_FOUND);
         }

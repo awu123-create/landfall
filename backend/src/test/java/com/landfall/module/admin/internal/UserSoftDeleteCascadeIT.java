@@ -94,7 +94,16 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
         rate(victimToken, authorPost, 5);
         UUID victimRoot = createComment(victimToken, authorPost, "受害者在他作品的根评论");
         createComment(authorToken, authorPost, victimRoot, "作者挂在受害者楼下的回复");
-        createComment(authorToken, authorPost, "作者自己的根评论");
+        UUID authorRoot = createComment(authorToken, authorPost, "作者自己的根评论");
+        // 受害者给他人正常评论点赞并举报：软删级联须同步清理明细并回退 like_count / report_count
+        fixture.likeComment(victimToken, authorRoot);
+        fixture.reportComment(victimToken, authorRoot, "软删级联举报");
+        assertThat(commentCounter(authorRoot, "like_count")).isEqualTo(1);
+        assertThat(commentCounter(authorRoot, "report_count")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM comment_likes WHERE comment_id = ?", authorRoot))
+                .isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM comment_reports WHERE comment_id = ?", authorRoot))
+                .isEqualTo(1);
 
         Map<String, Object> before = jdbcTemplate.queryForMap(
                 "SELECT like_count, collect_count, comment_count, rating_count, rating_sum FROM posts WHERE id = ?",
@@ -147,9 +156,130 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
                 .isZero();
         assertThat(count("SELECT COUNT(*) FROM comments WHERE user_id = ? AND status <> 'DELETED'", victim))
                 .isZero();
+        // 受害者对他人正常评论的点赞与举报明细清空，评论冗余计数精确回退为零
+        assertThat(count("SELECT COUNT(*) FROM comment_likes WHERE user_id = ?", victim))
+                .isZero();
+        assertThat(count("SELECT COUNT(*) FROM comment_reports WHERE reporter_id = ?", victim))
+                .isZero();
+        assertThat(commentCounter(authorRoot, "like_count")).isZero();
+        assertThat(commentCounter(authorRoot, "report_count")).isZero();
         // 受害者没有存活作品残留
         assertThat(count("SELECT COUNT(*) FROM posts WHERE author_id = ? AND status <> 'DELETED'", victim))
                 .isZero();
+    }
+
+    @Test
+    void softDeleteRacingCommentLikesUnlikesAndReportsLeavesNoOrphanRowsOrDriftedCounters() throws Exception {
+        String adminToken = login("admin", "Admin123456");
+
+        UUID author = registerUser("sdc_author_");
+        UUID victim = registerUser("sdc_victim_");
+        String authorToken = login(accountOf(author));
+        String victimToken = login(accountOf(victim));
+
+        UUID authorPost = insertPost(author, "PUBLIC");
+        UUID firstRoot = createComment(authorToken, authorPost, "已有互动根评论");
+        UUID secondRoot = createComment(authorToken, authorPost, "并发目标根评论");
+        // 预埋受害者既有点赞与举报，验证并发取消赞/新增互动与软删级联交错后零残留
+        fixture.likeComment(victimToken, firstRoot);
+        fixture.reportComment(victimToken, firstRoot, "预埋举报");
+        assertThat(count("SELECT COUNT(*) FROM comment_likes WHERE user_id = ?", victim))
+                .isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM comment_reports WHERE reporter_id = ?", victim))
+                .isEqualTo(1);
+
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        try {
+            CountDownLatch ready = new CountDownLatch(4);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<String>> outcomes = new ArrayList<>(4);
+            // 受害者在途：取消赞 firstRoot、点赞 secondRoot、举报 secondRoot
+            outcomes.add(executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    return mockMvc.perform(delete("/api/v1/comments/{commentId}/likes", firstRoot)
+                                    .header(HttpHeaders.AUTHORIZATION, bearer(victimToken)))
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            }));
+            outcomes.add(executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    return mockMvc.perform(post("/api/v1/comments/{commentId}/likes", secondRoot)
+                                    .header(HttpHeaders.AUTHORIZATION, bearer(victimToken)))
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            }));
+            outcomes.add(executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    return mockMvc.perform(post("/api/v1/comments/{commentId}/reports", secondRoot)
+                                    .header(HttpHeaders.AUTHORIZATION, bearer(victimToken))
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(objectMapper.writeValueAsString(Map.of("reason", "并发举报"))))
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            }));
+            // 后台软删并发放行
+            outcomes.add(executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    return mockMvc.perform(delete("/api/v1/admin/users/{userId}", victim)
+                                    .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            }));
+
+            assertThat(ready.await(AWAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<String> outcome : outcomes) {
+                String body = outcome.get(AWAIT_SECONDS, TimeUnit.SECONDS);
+                assertThat(body).as("并发软删不得出现死锁或系统错误").doesNotContain("10500").doesNotContain("40P01");
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        // 无论取消赞/点赞/举报与软删的交错顺序如何，最终明细零残留且评论计数不漂移、不为负
+        assertThat(count("SELECT COUNT(*) FROM comment_likes WHERE user_id = ?", victim))
+                .isZero();
+        assertThat(count("SELECT COUNT(*) FROM comment_reports WHERE reporter_id = ?", victim))
+                .isZero();
+        for (UUID commentId : List.of(firstRoot, secondRoot)) {
+            assertThat(commentCounter(commentId, "like_count"))
+                    .as("comment %s like_count", commentId)
+                    .isZero();
+            assertThat(commentCounter(commentId, "report_count"))
+                    .as("comment %s report_count", commentId)
+                    .isZero();
+            assertThat(count("SELECT COUNT(*) FROM comment_likes WHERE comment_id = ?", commentId))
+                    .isZero();
+            assertThat(count("SELECT COUNT(*) FROM comment_reports WHERE comment_id = ?", commentId))
+                    .isZero();
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                        "SELECT comment_count FROM posts WHERE id = ?", Integer.class, authorPost))
+                .isEqualTo(2);
     }
 
     @Test
@@ -361,6 +491,12 @@ class UserSoftDeleteCascadeIT extends AbstractIntegrationTest {
 
     private String accountOf(UUID userId) {
         return jdbcTemplate.queryForObject("SELECT username FROM sys_user WHERE id = ?", String.class, userId);
+    }
+
+    private int commentCounter(UUID commentId, String column) {
+        Integer value = jdbcTemplate.queryForObject(
+                "SELECT " + column + " FROM comments WHERE id = ?", Integer.class, commentId);
+        return value == null ? 0 : value;
     }
 
     private int count(String sql, Object... args) {

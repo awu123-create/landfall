@@ -12,10 +12,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 评论点赞与举报：写明细并同步维护 {@code comments.like_count / report_count}。
+ * 评论点赞、取消赞与举报：写明细并同步维护 {@code comments.like_count / report_count}。
  *
- * <p>写入口先锁活跃用户（防与后台删号并发撞车），再校验作品可见性（不可见统一 {@code 30001}）
- * 与评论可见性（不可见统一 {@code 40003}）；重复点赞/举报由唯一约束兜底，只有实际插入才加计数。
+ * <p>三个写入口统一经 {@link #lockInteractableComment} 准入：先锁活跃操作者（{@code sys_user FOR SHARE}），
+ * 不锁行初读目标评论取得所属作品，再加作品行锁（{@code posts FOR NO KEY UPDATE}）并要求作品可互动，
+ * 持作品锁重读目标评论与所属根评论，要求二者均 {@code NORMAL} 且根评论属于同一作品、本身是一级评论。
+ * 任何不存在、无权访问或不可互动场景统一返回 {@code 404 / 30001}；重复点赞、取消赞与举报保持幂等。
  */
 @Service
 class CommentEngagementService {
@@ -52,7 +54,7 @@ class CommentEngagementService {
         return toggleLike(userId, commentId, false);
     }
 
-    /** 举报评论：同一用户对同一评论只记一次，自己的评论不允许举报（{@code 40004}）。 */
+    /** 举报评论：同一用户对同一评论只记一次，自己的正常评论不允许举报（{@code 40004}）。 */
     void report(UUID userId, UUID commentId, String reason) {
         String trimmed = reason == null ? "" : reason.trim();
         if (trimmed.isEmpty()) {
@@ -62,8 +64,7 @@ class CommentEngagementService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "举报原因不能超过 200 字");
         }
         transactionTemplate.executeWithoutResult(status -> {
-            userWriteGuard.lockActiveActor(userId);
-            VisibleComment target = requireVisibleComment(userId, commentId);
+            VisibleComment target = lockInteractableComment(userId, commentId);
             if (target.authorId().equals(userId)) {
                 throw new BusinessException(ErrorCode.CANNOT_REPORT_OWN_COMMENT);
             }
@@ -83,8 +84,7 @@ class CommentEngagementService {
 
     private CommentLikeStateResp toggleLike(UUID userId, UUID commentId, boolean like) {
         return transactionTemplate.execute(status -> {
-            userWriteGuard.lockActiveActor(userId);
-            requireVisibleComment(userId, commentId);
+            lockInteractableComment(userId, commentId);
             if (like) {
                 int inserted = jdbcTemplate.update(
                         "INSERT INTO comment_likes (id, comment_id, user_id) VALUES (?::uuid, ?::uuid, ?::uuid)"
@@ -118,8 +118,36 @@ class CommentEngagementService {
         });
     }
 
-    /** 作品与评论都必须对当前访问者可见：作品不可见 {@code 30001}，评论不存在或不可见 {@code 40003}。 */
-    private VisibleComment requireVisibleComment(UUID viewerId, UUID commentId) {
+    /**
+     * 统一互动写入门面：活跃操作者共享锁 -> 无锁初读评论取作品 -> 作品可互动行锁 -> 持锁重读目标与根评论。
+     * 评论不存在、作品无权互动或目标/根评论非 {@code NORMAL} 一律 {@code 404 / 30001}。
+     */
+    private VisibleComment lockInteractableComment(UUID userId, UUID commentId) {
+        userWriteGuard.lockActiveActor(userId);
+        VisibleComment initial = findComment(commentId);
+        if (initial == null) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        postInteractionSupport.lockInteractablePost(userId, initial.postId());
+        VisibleComment locked = findComment(commentId);
+        if (locked == null
+                || !locked.postId().equals(initial.postId())
+                || !commentAccessPolicy.canInteract(locked.status())) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        if (locked.rootId() != null) {
+            VisibleComment root = findComment(locked.rootId());
+            if (root == null
+                    || !root.postId().equals(locked.postId())
+                    || root.rootId() != null
+                    || !commentAccessPolicy.canInteract(root.status())) {
+                throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+            }
+        }
+        return locked;
+    }
+
+    private VisibleComment findComment(UUID commentId) {
         List<VisibleComment> rows = jdbcTemplate.query(
                 SELECT_COMMENT_SQL,
                 (rs, rowNum) -> new VisibleComment(
@@ -129,33 +157,7 @@ class CommentEngagementService {
                         rs.getObject("root_id", UUID.class),
                         rs.getString("status")),
                 commentId.toString());
-        if (rows.isEmpty()) {
-            throw new BusinessException(ErrorCode.COMMENT_PARENT_NOT_FOUND);
-        }
-        VisibleComment comment = rows.get(0);
-        postInteractionSupport.requireViewableCounts(viewerId, comment.postId());
-        if (!commentAccessPolicy.isVisibleTo(viewerId, comment.authorId(), comment.status())) {
-            throw new BusinessException(ErrorCode.COMMENT_PARENT_NOT_FOUND);
-        }
-        if (comment.rootId() != null && !rootVisible(viewerId, comment.rootId())) {
-            throw new BusinessException(ErrorCode.COMMENT_PARENT_NOT_FOUND);
-        }
-        return comment;
-    }
-
-    private boolean rootVisible(UUID viewerId, UUID rootId) {
-        List<VisibleComment> rows = jdbcTemplate.query(
-                SELECT_COMMENT_SQL,
-                (rs, rowNum) -> new VisibleComment(
-                        rs.getObject("id", UUID.class),
-                        rs.getObject("post_id", UUID.class),
-                        rs.getObject("user_id", UUID.class),
-                        rs.getObject("root_id", UUID.class),
-                        rs.getString("status")),
-                rootId.toString());
-        return !rows.isEmpty()
-                && commentAccessPolicy.isVisibleTo(
-                        viewerId, rows.get(0).authorId(), rows.get(0).status());
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     private record VisibleComment(UUID id, UUID postId, UUID authorId, UUID rootId, String status) {}

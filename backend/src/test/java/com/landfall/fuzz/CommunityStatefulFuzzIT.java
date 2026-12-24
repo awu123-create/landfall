@@ -18,6 +18,7 @@ import com.landfall.support.AbstractIntegrationTest;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -45,9 +46,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * 走真实 HTTP 接口驱动社区状态转移，与内存真值模型（Reference Oracle）逐断言对拍。
  *
  * <p>每个种子独立注册随机前缀账号、独立敏感词并在收尾干净清理；80 步随机操作覆盖关注、
- * 发帖（含高危敏感词拦截与标签归一化）、作者编辑/删帖、后台作品/评论治理、赞藏评评分与
- * 后台软删用户级联。每 10 步及收尾执行一次全量外部不变量对拍：作品可见性矩阵、冗余计数与
- * 均分零漂移、收藏夹定长脱敏占位、后台零 {@code PRIVATE} 隐私泄漏。
+ * 发帖（含高危敏感词拦截与标签归一化）、作者编辑/删帖、后台作品/评论治理、赞藏评评分、
+ * 评论点赞/取消赞/举报、{@code sort=HOT} 列表与后台软删用户级联。每 10 步及收尾执行一次全量外部
+ * 不变量对拍：作品可见性矩阵、冗余计数与均分零漂移、评论 HOT 排序与点赞/举报真值对拍、
+ * 收藏夹定长脱敏占位、后台零 {@code PRIVATE} 隐私泄漏。
  *
  * <p>失败时错误信息携带复现种子：{@code -Dtest=CommunityStatefulFuzzIT -Dlandfall.fuzz.seed=<seed>}。
  */
@@ -196,7 +198,7 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ 随机操作池
 
     private void executeRandomStep(World world) throws Exception {
-        int roll = world.rnd.nextInt(42);
+        int roll = world.rnd.nextInt(50);
         if (roll < 4) {
             opCreatePost(world);
         } else if (roll < 7) {
@@ -213,19 +215,25 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
             opLike(world);
         } else if (roll < 22) {
             opUnlike(world);
-        } else if (roll < 25) {
+        } else if (roll < 24) {
             opCollect(world);
-        } else if (roll < 27) {
+        } else if (roll < 26) {
             opUncollect(world);
-        } else if (roll < 30) {
+        } else if (roll < 29) {
             opRate(world);
+        } else if (roll < 32) {
+            opCommentLike(world);
         } else if (roll < 34) {
+            opCommentUnlike(world);
+        } else if (roll < 36) {
+            opCommentReport(world);
+        } else if (roll < 40) {
             opCreateRootComment(world);
-        } else if (roll < 37) {
+        } else if (roll < 43) {
             opCreateReplyComment(world);
-        } else if (roll < 39) {
+        } else if (roll < 45) {
             opFrontDeleteComment(world);
-        } else if (roll < 41) {
+        } else if (roll < 48) {
             opAdminCommentGovernance(world);
         } else if (!world.softDeleteUserDone) {
             opAdminSoftDeleteUser(world);
@@ -573,6 +581,72 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
         assertEquals(score, data.path("myScore").asInt(), "评分后 myScore 应回显当前分");
     }
 
+    private void opCommentLike(World world) throws Exception {
+        world.lastOp = "commentLike";
+        UserState actor = world.randomAliveUser();
+        UUID commentId = world.randomCommentIdOrMissing();
+        CommentState comment = world.comments.get(commentId);
+        ResultActions actions = mockMvc.perform(
+                post("/api/v1/comments/{commentId}/likes", commentId).headers(auth(actor)));
+        if (!world.canInteractComment(actor.id, comment)) {
+            world.lastOp = "commentLike(denied)";
+            actions.andExpect(status().is(404)).andExpect(bizCode(30001));
+            return;
+        }
+        JsonNode data = expectOk(actions);
+        world.commentLikes.add(interactionKey(actor.id, commentId));
+        assertEquals(world.commentLikeCountOf(commentId), data.path("likeCount").asInt(), "评论点赞后 likeCount 应与真值一致");
+        assertTrue(data.path("liked").asBoolean(), "评论点赞后 liked 应为 true");
+    }
+
+    private void opCommentUnlike(World world) throws Exception {
+        world.lastOp = "commentUnlike";
+        UserState actor = world.randomAliveUser();
+        UUID commentId = world.randomCommentIdOrMissing();
+        CommentState comment = world.comments.get(commentId);
+        ResultActions actions = mockMvc.perform(
+                delete("/api/v1/comments/{commentId}/likes", commentId).headers(auth(actor)));
+        if (!world.canInteractComment(actor.id, comment)) {
+            world.lastOp = "commentUnlike(denied)";
+            actions.andExpect(status().is(404)).andExpect(bizCode(30001));
+            return;
+        }
+        JsonNode data = expectOk(actions);
+        world.commentLikes.remove(interactionKey(actor.id, commentId));
+        assertEquals(world.commentLikeCountOf(commentId), data.path("likeCount").asInt(), "取消点赞后 likeCount 应与真值一致");
+        assertFalse(data.path("liked").asBoolean(), "取消点赞后 liked 应为 false");
+    }
+
+    private void opCommentReport(World world) throws Exception {
+        world.lastOp = "commentReport";
+        UserState actor = world.randomAliveUser();
+        UUID commentId = world.randomCommentIdOrMissing();
+        CommentState comment = world.comments.get(commentId);
+        boolean blankReason = world.rnd.nextInt(12) == 0;
+        String reason = blankReason ? "   " : "举报-" + world.randomCleanText();
+        ResultActions actions = mockMvc.perform(post("/api/v1/comments/{commentId}/reports", commentId)
+                .headers(auth(actor))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("reason", reason))));
+        if (blankReason) {
+            world.lastOp = "commentReport(blankReason)";
+            actions.andExpect(status().is(400)).andExpect(bizCode(10400));
+            return;
+        }
+        if (!world.canInteractComment(actor.id, comment)) {
+            world.lastOp = "commentReport(denied)";
+            actions.andExpect(status().is(404)).andExpect(bizCode(30001));
+            return;
+        }
+        if (comment.userId.equals(actor.id)) {
+            world.lastOp = "commentReport(self)";
+            actions.andExpect(status().is(400)).andExpect(bizCode(40004));
+            return;
+        }
+        expectOk(actions);
+        world.commentReports.add(interactionKey(actor.id, commentId));
+    }
+
     private void opCreateRootComment(World world) throws Exception {
         world.lastOp = "createRootComment";
         UserState actor = world.randomAliveUser();
@@ -596,7 +670,8 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
         MvcResult result = actions.andExpect(ok()).andReturn();
         UUID commentId = UUID.fromString(jsonText(result, "/data/commentId"));
         String status = containsWord(content, world.softWord) ? "SHADOW_HIDDEN" : "NORMAL";
-        world.comments.put(commentId, new CommentState(commentId, postId, actor.id, null, status));
+        world.comments.put(
+                commentId, new CommentState(commentId, postId, actor.id, null, status, world.nextCommentSeq++));
     }
 
     private void opCreateReplyComment(World world) throws Exception {
@@ -647,7 +722,12 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
         world.comments.put(
                 commentId,
                 new CommentState(
-                        commentId, postId, actor.id, parent.rootId == null ? parent.id : parent.rootId, status));
+                        commentId,
+                        postId,
+                        actor.id,
+                        parent.rootId == null ? parent.id : parent.rootId,
+                        status,
+                        world.nextCommentSeq++));
     }
 
     private void opFrontDeleteComment(World world) throws Exception {
@@ -779,15 +859,82 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
         world.likes.removeIf(key -> key.startsWith(victim.id + "|"));
         world.collects.removeIf(key -> key.startsWith(victim.id + "|"));
         world.ratings.keySet().removeIf(key -> key.startsWith(victim.id + "|"));
+        world.commentLikes.removeIf(key -> key.startsWith(victim.id + "|"));
+        world.commentReports.removeIf(key -> key.startsWith(victim.id + "|"));
     }
 
     // ------------------------------------------------------------------ 全量不变量对拍
 
     private void assertWorldMatchesOracle(World world) throws Exception {
         assertVisibilityMatrixAndStats(world);
+        assertCommentListsMatchOracle(world);
         assertCollectionPlaceholders(world);
         assertAdminEndpointsLeakNoPrivatePosts(world);
         assertFollowListsStayHealthy(world);
+    }
+
+    /** 不变量 B2：评论 HOT 列表可见性、点赞计数与 liked 状态逐项对拍真值模型。 */
+    private void assertCommentListsMatchOracle(World world) throws Exception {
+        Set<UUID> postsWithComments = new HashSet<>();
+        for (CommentState comment : world.comments.values()) {
+            postsWithComments.add(comment.postId);
+        }
+        Comparator<CommentState> hotOrder = Comparator.comparingLong(
+                        (CommentState comment) -> world.commentLikeCountOf(comment.id))
+                .reversed()
+                .thenComparing(Comparator.comparingLong((CommentState comment) -> comment.createdSeq)
+                        .reversed());
+        for (UUID postId : postsWithComments) {
+            PostState post = world.posts.get(postId);
+            for (UserState viewer : world.aliveUsers()) {
+                MockHttpServletRequestBuilder request = get("/api/v1/public/posts/{postId}/comments", postId)
+                        .param("sort", "HOT")
+                        .param("page", "1")
+                        .param("pageSize", "100")
+                        .headers(auth(viewer));
+                if (post == null || !world.canView(viewer.id, post)) {
+                    mockMvc.perform(request).andExpect(status().is(404)).andExpect(bizCode(30001));
+                    continue;
+                }
+                JsonNode data = expectOk(mockMvc.perform(request));
+                List<CommentState> expectedRoots = world.comments.values().stream()
+                        .filter(comment -> comment.postId.equals(postId)
+                                && comment.rootId == null
+                                && isCommentVisibleTo(viewer.id, comment))
+                        .sorted(hotOrder)
+                        .toList();
+                String where = "post " + postId + " viewer " + viewer.account + " HOT";
+                assertEquals(expectedRoots.size(), data.path("total").asInt(), where + " total");
+                JsonNode items = data.path("items");
+                assertEquals(expectedRoots.size(), items.size(), where + " items");
+                for (int i = 0; i < expectedRoots.size(); i++) {
+                    CommentState expected = expectedRoots.get(i);
+                    JsonNode item = items.get(i);
+                    assertEquals(expected.id.toString(), item.path("commentId").asText(), where + " 第 " + i + " 项排序");
+                    assertEquals(
+                            world.commentLikeCountOf(expected.id),
+                            item.path("likeCount").asInt(),
+                            where + " root " + expected.id + " likeCount");
+                    assertEquals(
+                            world.commentLikes.contains(interactionKey(viewer.id, expected.id)),
+                            item.path("liked").asBoolean(),
+                            where + " root " + expected.id + " liked");
+                    for (JsonNode reply : item.path("replies")) {
+                        UUID replyId = UUID.fromString(reply.path("commentId").asText());
+                        CommentState replyState = world.comments.get(replyId);
+                        assertNotNull(replyState, "未知预览回复 " + replyId);
+                        assertEquals(
+                                world.commentLikeCountOf(replyId),
+                                reply.path("likeCount").asInt(),
+                                where + " reply " + replyId + " likeCount");
+                        assertEquals(
+                                world.commentLikes.contains(interactionKey(viewer.id, replyId)),
+                                reply.path("liked").asBoolean(),
+                                where + " reply " + replyId + " liked");
+                    }
+                }
+            }
+        }
     }
 
     /** 不变量 A + B：作品可见性矩阵与冗余计数/均分零漂移。 */
@@ -961,6 +1108,13 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
         Set<String> adminCommentPostIds = new HashSet<>();
         for (JsonNode item : pagedItems(world.adminToken, "/api/v1/admin/comments")) {
             adminCommentPostIds.add(item.path("postId").asText());
+            UUID commentId = UUID.fromString(item.path("commentId").asText());
+            if (world.comments.containsKey(commentId)) {
+                assertEquals(
+                        world.commentReportCountOf(commentId),
+                        item.path("reportCount").asInt(),
+                        "后台评论 reportCount 应与真值一致: " + commentId);
+            }
         }
         JsonNode overview =
                 expectOk(mockMvc.perform(get("/api/v1/admin/stats/overview").headers(bearerHeaders(world.adminToken))));
@@ -1088,7 +1242,10 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
         final Set<String> likes = new HashSet<>();
         final Set<String> collects = new HashSet<>();
         final Map<String, Integer> ratings = new HashMap<>();
+        final Set<String> commentLikes = new HashSet<>();
+        final Set<String> commentReports = new HashSet<>();
         final List<String> tagPool = new ArrayList<>();
+        long nextCommentSeq;
         String adminToken;
         String highWord;
         String softWord;
@@ -1173,6 +1330,13 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
             return all.get(rnd.nextInt(all.size()));
         }
 
+        UUID randomCommentIdOrMissing() {
+            if (comments.isEmpty() || rnd.nextInt(10) == 0) {
+                return UuidV7Generator.generate();
+            }
+            return randomComment().id;
+        }
+
         String randomVisibility() {
             return List.of("PUBLIC", "FRIENDS", "PRIVATE").get(rnd.nextInt(3));
         }
@@ -1255,6 +1419,24 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
             return "PUBLISHED".equals(post.status) && canView(viewerId, post);
         }
 
+        boolean canInteractComment(UUID viewerId, CommentState comment) {
+            if (comment == null) {
+                return false;
+            }
+            PostState post = posts.get(comment.postId);
+            if (post == null || !canInteract(viewerId, post) || !"NORMAL".equals(comment.status)) {
+                return false;
+            }
+            if (comment.rootId != null) {
+                CommentState root = comments.get(comment.rootId);
+                return root != null
+                        && root.postId.equals(comment.postId)
+                        && root.rootId == null
+                        && "NORMAL".equals(root.status);
+            }
+            return true;
+        }
+
         /** 列表页可见性：发现流/关注流只出 PUBLISHED，且 FRIENDS 需互关。 */
         boolean feedVisible(UUID viewerId, PostState post) {
             return "PUBLISHED".equals(post.status)
@@ -1290,6 +1472,18 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
                     .filter(comment -> comment.postId.equals(postId)
                             && "NORMAL".equals(comment.status)
                             && (comment.rootId == null || "NORMAL".equals(comments.get(comment.rootId).status)))
+                    .count();
+        }
+
+        int commentLikeCountOf(UUID commentId) {
+            return (int) commentLikes.stream()
+                    .filter(key -> key.endsWith("|" + commentId))
+                    .count();
+        }
+
+        int commentReportCountOf(UUID commentId) {
+            return (int) commentReports.stream()
+                    .filter(key -> key.endsWith("|" + commentId))
                     .count();
         }
 
@@ -1349,14 +1543,16 @@ class CommunityStatefulFuzzIT extends AbstractIntegrationTest {
         final UUID postId;
         final UUID userId;
         final UUID rootId;
+        final long createdSeq;
         String status;
 
-        CommentState(UUID id, UUID postId, UUID userId, UUID rootId, String status) {
+        CommentState(UUID id, UUID postId, UUID userId, UUID rootId, String status, long createdSeq) {
             this.id = id;
             this.postId = postId;
             this.userId = userId;
             this.rootId = rootId;
             this.status = status;
+            this.createdSeq = createdSeq;
         }
     }
 }

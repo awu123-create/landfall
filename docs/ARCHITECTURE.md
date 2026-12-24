@@ -50,6 +50,8 @@
 
 8. **公开聚合不得反推非公开内容**：公开热门标签 `GET /api/v1/public/tags` 只统计 `status = 'PUBLISHED' AND visibility = 'PUBLIC'` 作品上的标签引用，私密、仅好友可见、已下架与已删除作品一概不计入 `postCount`，否则可借某个冷门标签的计数反推他人私密作品的存在；口径与第 3 条「`PRIVATE` 作品完全排除在后台检索、统计与治理之外」一致，由 `PostReadIT#hotTagsOnlyCountPublishedPublicPosts` 守住。该接口与发现流、检索、详情同属 `module.post` 的公开只读入口，返回按关联公开作品数倒序、同数按标签名升序，`limit` 缺省 30 并收敛到 `1..50`，不做参数报错。
 
+9. **评论互动统一准入与锁序**：评论点赞、取消赞与举报三个写入口统一经 `CommentEngagementService#lockInteractableComment`，固定按 `sys_user FOR SHARE` → 无锁初读评论取所属作品 → `posts FOR NO KEY UPDATE` 且作品 `PUBLISHED` 且对操作者可见 → 持作品锁重读目标评论与所属根评论并校验均 `NORMAL`、根评论属于同一作品且 `root_id IS NULL` 的顺序执行。评论不存在、作品无权互动或目标/根评论非 `NORMAL` 一律 `404 / 30001`（含作者本人软隐藏/下架评论），举报自己的正常评论仍为 `40004`，重复点赞、取消赞与举报保持幂等且计数与明细同事务零漂移。
+
 ---
 
 ## 四、核心 Why Not（选型否决原因）
