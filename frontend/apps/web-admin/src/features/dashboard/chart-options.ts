@@ -44,7 +44,7 @@ export interface OverviewErrorState {
 
 const SERIES_LABELS = {
   newUsers: "新增注册",
-  newPosts: "新增作品",
+  newPosts: "新增有效公开作品",
   dau: "日活 (DAU)",
 } as const;
 

@@ -6,6 +6,10 @@ import com.landfall.module.post.PostStatMetrics;
 import com.landfall.module.post.TagPostCount;
 import com.landfall.module.post.TopRatedPostMetric;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -56,13 +60,40 @@ class PostStatConfig {
              LIMIT ?
             """;
 
+    private static final String DAILY_PUBLISHED_POSTS_SQL =
+            """
+            SELECT (created_at AT TIME ZONE ?)::date AS stat_date, COUNT(*) AS post_count
+              FROM posts
+             WHERE status = 'PUBLISHED' AND visibility = 'PUBLIC'
+               AND created_at >= ?
+               AND created_at < ?
+             GROUP BY stat_date
+             ORDER BY stat_date
+            """;
+
     @Bean
     PostStatMetrics postStatMetrics(JdbcTemplate jdbcTemplate, UserDirectory userDirectory) {
         return new PostStatMetrics(
                 () -> countPublishedPosts(jdbcTemplate),
                 limit -> queryTopTags(jdbcTemplate, limit),
                 () -> queryContentTypeDistribution(jdbcTemplate),
-                limit -> queryTopRatedPosts(jdbcTemplate, userDirectory, limit));
+                limit -> queryTopRatedPosts(jdbcTemplate, userDirectory, limit),
+                (fromInclusive, toExclusive, zone) ->
+                        queryDailyPublishedPosts(jdbcTemplate, fromInclusive, toExclusive, zone));
+    }
+
+    private static Map<LocalDate, Long> queryDailyPublishedPosts(
+            JdbcTemplate jdbcTemplate, Instant fromInclusive, Instant toExclusive, ZoneId zone) {
+        Map<LocalDate, Long> daily = new HashMap<>();
+        jdbcTemplate.query(
+                DAILY_PUBLISHED_POSTS_SQL,
+                rs -> {
+                    daily.put(rs.getObject("stat_date", LocalDate.class), rs.getLong("post_count"));
+                },
+                zone.getId(),
+                fromInclusive.atOffset(ZoneOffset.UTC),
+                toExclusive.atOffset(ZoneOffset.UTC));
+        return daily;
     }
 
     private static long countPublishedPosts(JdbcTemplate jdbcTemplate) {

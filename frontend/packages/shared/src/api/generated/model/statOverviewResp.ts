@@ -12,23 +12,23 @@ import type { TagStatResp } from "./tagStatResp.ts";
 import type { TopRatedPostStatResp } from "./topRatedPostStatResp.ts";
 
 export interface StatOverviewResp {
-  /** 近 7 日活跃用户 Top 8 排行（按活跃行为次数倒序，不含已软删用户） */
+  /** 近 7 日活跃用户 Top 8 排行（按活跃行为次数倒序、用户 ID 升序，排除已软删账号） */
   activeUsers: ActiveUserStatResp[];
   /** 统计基准日期（Asia/Shanghai，格式 YYYY-MM-DD） */
   asOfDate: string;
-  /** 内容类型占比分布（固定按 TEXT / IMAGE / VIDEO 补 0 返回） */
+  /** 内容类型占比分布（固定按 TEXT / IMAGE / VIDEO 补 0 返回，仅统计已发布公开作品，仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED） */
   contentTypeDistribution: ContentTypeStatResp[];
-  /** 近 7 日每日注册、活跃与发帖趋势（按日期升序，缺失日补 0） */
+  /** 近 7 日每日注册、活跃与新增有效公开作品趋势（按日期升序，缺失日补 0；DAU 排除已软删账号，作品仅含查询时 PUBLISHED + PUBLIC） */
   dailyTrends: DailyStatResp[];
-  /** 今日活跃用户数 DAU（Asia/Shanghai 自然日去重用户数） */
+  /** 今日活跃用户数 DAU（Asia/Shanghai 自然日有行为且查询时未软删的去重用户数，排除已软删账号） */
   todayDau: number;
   /** 今日新增注册用户数（Asia/Shanghai 自然日） */
   todayNewUsers: number;
-  /** 高分作品排行（按均分、评分数、点赞数倒序，仅含已发布且有评分的作品） */
+  /** 高分作品排行（按均分、评分数、点赞数倒序，仅含已发布公开且有评分的作品，仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED） */
   topRatedPosts: TopRatedPostStatResp[];
-  /** 热门标签 Top 10 分布（按关联已发布作品数倒序） */
+  /** 热门标签 Top 10 分布（按关联已发布公开作品数倒序，仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED） */
   topTags: TagStatResp[];
-  /** 累计已发布作品总数（不含已下架与已删除作品） */
+  /** 累计已发布公开作品总数（仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED） */
   totalPosts: number;
   /** 累计有效用户总数（不含已软删用户） */
   totalUsers: number;

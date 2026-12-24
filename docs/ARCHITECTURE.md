@@ -50,6 +50,12 @@
 
 8. **公开聚合不得反推非公开内容**：公开热门标签 `GET /api/v1/public/tags` 只统计 `status = 'PUBLISHED' AND visibility = 'PUBLIC'` 作品上的标签引用，私密、仅好友可见、已下架与已删除作品一概不计入 `postCount`，否则可借某个冷门标签的计数反推他人私密作品的存在；口径与第 3 条「`PRIVATE` 作品完全排除在后台检索、统计与治理之外」一致，由 `PostReadIT#hotTagsOnlyCountPublishedPublicPosts` 守住。该接口与发现流、检索、详情同属 `module.post` 的公开只读入口，返回按关联公开作品数倒序、同数按标签名升序，`limit` 缺省 30 并收敛到 `1..50`，不做参数报错。
 
+9. **评论互动统一准入与锁序**：评论点赞、取消赞与举报三个写入口统一经 `CommentEngagementService#lockInteractableComment`，固定按 `sys_user FOR SHARE` → 无锁初读评论取所属作品 → `posts FOR NO KEY UPDATE` 且作品 `PUBLISHED` 且对操作者可见 → 持作品锁重读目标评论与所属根评论并校验均 `NORMAL`、根评论属于同一作品且 `root_id IS NULL` 的顺序执行。评论不存在、作品无权互动或目标/根评论非 `NORMAL` 一律 `404 / 30001`（含作者本人软隐藏/下架评论），举报自己的正常评论仍为 `40004`，重复点赞、取消赞与举报保持幂等且计数与明细同事务零漂移。
+
+10. **统计看板统一有效口径**：`StatQueryService.overview()` 经只读 `REPEATABLE_READ` 事务读取单一数据库快照。`dailyTrends[].postCount` 直接按 `posts.created_at` 以 `Asia/Shanghai` 自然日归日且只统计查询时仍为 `PUBLISHED + PUBLIC` 的作品；`totalPosts`、`topTags`、`contentTypeDistribution`、`topRatedPosts` 同样只含 `PUBLISHED + PUBLIC`，排除 `PRIVATE`、`FRIENDS`、`TAKEDOWN` 与 `DELETED`。七日 `dailyDau` 与顶部 `todayDau` 统一为「当日有行为且查询时未软删的去重用户数」，活跃榜按 `action_count DESC, user_id ASC` 稳定排序并分批读取候选用户，二者均经 `UserDirectory` 分批过滤软删账号（`common.activity` 不直接读取或关联 `sys_user`），凑满 8 名有效用户或候选流尽即停。
+
+11. **读路径快照事务的生效边界**：Spring 的事务属性源默认只对 `public` 方法生效，包级私有或 `protected` 方法上的 `@Transactional` 会被静默忽略，同类内部自调用同样绕过代理，这两种情况下注解都不会开启事务。因此非 `public` 或存在类内自调用的快照读入口（`StatQueryService.overview`、`PostCommentService.list`、`MyCollectionService.page`、`PostInteractionService.state` / `batchStates`、`PostRatingService.state`）统一经 `TransactionTemplates.readOnlyRepeatableRead(...)` 显式开启只读 `REPEATABLE_READ` 事务；既有 `public` 读门面（如 `PostQueryService`、`CommentModerationService.page`）仍沿用生效的 `@Transactional`，不为迁就框架放宽方法可见性。
+
 ---
 
 ## 四、核心 Why Not（选型否决原因）

@@ -4,7 +4,7 @@
       "ActiveUserStatResp": {
         "properties": {
           "actionCount": {
-            "description": "近 7 日累计活跃行为次数",
+            "description": "近 7 日累计活跃行为次数（排除已软删账号）",
             "format": "int64",
             "type": "integer"
           },
@@ -1534,7 +1534,7 @@
             "type": "string"
           },
           "count": {
-            "description": "该形态已发布作品数量",
+            "description": "该形态已发布公开作品数量（仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）",
             "format": "int64",
             "type": "integer"
           }
@@ -1741,7 +1741,7 @@
             "type": "string"
           },
           "dau": {
-            "description": "当日活跃用户数（DAU）",
+            "description": "当日有活跃行为且查询时未软删的去重用户数（DAU）",
             "format": "int64",
             "type": "integer"
           },
@@ -1751,7 +1751,7 @@
             "type": "integer"
           },
           "postCount": {
-            "description": "当日新增发帖流水数（POST_CREATE）",
+            "description": "当日创建且查询时仍为 PUBLISHED + PUBLIC 的有效公开作品数（排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）",
             "format": "int64",
             "type": "integer"
           }
@@ -3156,7 +3156,7 @@
       "StatOverviewResp": {
         "properties": {
           "activeUsers": {
-            "description": "近 7 日活跃用户 Top 8 排行（按活跃行为次数倒序，不含已软删用户）",
+            "description": "近 7 日活跃用户 Top 8 排行（按活跃行为次数倒序、用户 ID 升序，排除已软删账号）",
             "items": {
               "$ref": "#/components/schemas/ActiveUserStatResp"
             },
@@ -3168,21 +3168,21 @@
             "type": "string"
           },
           "contentTypeDistribution": {
-            "description": "内容类型占比分布（固定按 TEXT / IMAGE / VIDEO 补 0 返回）",
+            "description": "内容类型占比分布（固定按 TEXT / IMAGE / VIDEO 补 0 返回，仅统计已发布公开作品，仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）",
             "items": {
               "$ref": "#/components/schemas/ContentTypeStatResp"
             },
             "type": "array"
           },
           "dailyTrends": {
-            "description": "近 7 日每日注册、活跃与发帖趋势（按日期升序，缺失日补 0）",
+            "description": "近 7 日每日注册、活跃与新增有效公开作品趋势（按日期升序，缺失日补 0；DAU 排除已软删账号，作品仅含查询时 PUBLISHED + PUBLIC）",
             "items": {
               "$ref": "#/components/schemas/DailyStatResp"
             },
             "type": "array"
           },
           "todayDau": {
-            "description": "今日活跃用户数 DAU（Asia/Shanghai 自然日去重用户数）",
+            "description": "今日活跃用户数 DAU（Asia/Shanghai 自然日有行为且查询时未软删的去重用户数，排除已软删账号）",
             "format": "int64",
             "type": "integer"
           },
@@ -3192,21 +3192,21 @@
             "type": "integer"
           },
           "topRatedPosts": {
-            "description": "高分作品排行（按均分、评分数、点赞数倒序，仅含已发布且有评分的作品）",
+            "description": "高分作品排行（按均分、评分数、点赞数倒序，仅含已发布公开且有评分的作品，仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）",
             "items": {
               "$ref": "#/components/schemas/TopRatedPostStatResp"
             },
             "type": "array"
           },
           "topTags": {
-            "description": "热门标签 Top 10 分布（按关联已发布作品数倒序）",
+            "description": "热门标签 Top 10 分布（按关联已发布公开作品数倒序，仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）",
             "items": {
               "$ref": "#/components/schemas/TagStatResp"
             },
             "type": "array"
           },
           "totalPosts": {
-            "description": "累计已发布作品总数（不含已下架与已删除作品）",
+            "description": "累计已发布公开作品总数（仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）",
             "format": "int64",
             "type": "integer"
           },
@@ -3237,7 +3237,7 @@
             "type": "string"
           },
           "postCount": {
-            "description": "关联的已发布作品数量",
+            "description": "关联的已发布公开作品数量（仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）",
             "format": "int64",
             "type": "integer"
           },

@@ -3,6 +3,7 @@ package com.landfall.module.interaction.internal.engagement;
 import com.landfall.common.api.PageQuery;
 import com.landfall.common.api.PageResult;
 import com.landfall.common.api.PaginationProperties;
+import com.landfall.common.persistence.TransactionTemplates;
 import com.landfall.module.post.CollectedPostSummary;
 import com.landfall.module.post.PostInteractionSupport;
 import java.time.Instant;
@@ -11,8 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 「我的收藏」定长分页：先按收藏时间序取当前页 {@code post_collects} 记录，再批量判定作品可见性。
@@ -26,18 +26,24 @@ class MyCollectionService {
     private final PostCollectMapper postCollectMapper;
     private final PostInteractionSupport postInteractionSupport;
     private final PaginationProperties paginationProperties;
+    private final TransactionTemplate readOnlyRepeatableReadTemplate;
 
     MyCollectionService(
             PostCollectMapper postCollectMapper,
             PostInteractionSupport postInteractionSupport,
-            PaginationProperties paginationProperties) {
+            PaginationProperties paginationProperties,
+            TransactionTemplate transactionTemplate) {
         this.postCollectMapper = postCollectMapper;
         this.postInteractionSupport = postInteractionSupport;
         this.paginationProperties = paginationProperties;
+        this.readOnlyRepeatableReadTemplate = TransactionTemplates.readOnlyRepeatableRead(transactionTemplate);
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     PageResult<MyCollectedPostRow> page(UUID userId, Integer page, Integer pageSize) {
+        return readOnlyRepeatableReadTemplate.execute(status -> pageInSnapshot(userId, page, pageSize));
+    }
+
+    private PageResult<MyCollectedPostRow> pageInSnapshot(UUID userId, Integer page, Integer pageSize) {
         PageQuery query = paginationProperties.resolve(page, pageSize);
         long total = postCollectMapper.countByUser(userId);
         if (total == 0) {
