@@ -508,26 +508,31 @@ def ensure_comment(
     content: str,
     author_token: str,
     *,
+    author_id: str | None = None,
     parent_id: str | None = None,
     takedown: bool = False,
 ) -> str:
-    """按内容查重，缺失才创建；下架样本缺下架状态时补下架。"""
+    """按「作者 + 内容 + 根评论」查重，缺失才创建；命中多条视为脏数据直接报错；下架样本缺下架状态时补下架。"""
     visible_statuses = {"NORMAL", "SHADOW_HIDDEN"}
     if takedown:
         visible_statuses.add("TAKEDOWN")
-    existing = next(
-        (
-            item
-            for item in fetch_admin_comments(client, admin_token, post_id)
-            if item.get("content") == content
-            and item.get("status") in visible_statuses
-            and (
-                (parent_id is not None and item.get("rootId") == parent_id)
-                or (parent_id is None and item.get("rootId") is None)
-            )
-        ),
-        None,
-    )
+    matches = [
+        item
+        for item in fetch_admin_comments(client, admin_token, post_id)
+        if item.get("content") == content
+        and item.get("status") in visible_statuses
+        and (author_id is None or item.get("userId") == author_id)
+        and (
+            (parent_id is not None and item.get("rootId") == parent_id)
+            or (parent_id is None and item.get("rootId") is None)
+        )
+    ]
+    if len(matches) > 1:
+        ids = "、".join(str(item.get("commentId")) for item in matches)
+        raise RuntimeError(
+            f"作品 {post_id} 下存在多条同作者同内容评论（{ids}）：请先清理脏数据，种子脚本不自动挑选或删除"
+        )
+    existing = matches[0] if matches else None
     if existing is not None:
         comment_id = existing["commentId"]
     else:
@@ -678,16 +683,32 @@ def main(argv: list[str] | None = None) -> int:
     existing_words_page = client.must_ok(
         "GET", "/api/v1/admin/sensitive-words?page=1&pageSize=100", token=admin_token
     )
-    existing_words = {item.get("word") for item in (existing_words_page.get("items") or [])}
+    existing_words = {item.get("word"): item for item in (existing_words_page.get("items") or [])}
+    corrected_word_count = 0
     for word, level, category in SENSITIVE_WORDS:
-        if word not in existing_words:
+        current = existing_words.get(word)
+        if current is None:
             client.must_ok(
                 "POST",
                 "/api/v1/admin/sensitive-words",
                 body={"word": word, "level": level, "category": category, "enabled": True},
                 token=admin_token,
             )
-    print(f"[seed] 敏感词就绪：{len(SENSITIVE_WORDS)} 条")
+            continue
+        # 级别、分类或启用状态被改过时按目标状态纠偏，避免演示数据静默偏离规格。
+        if (current.get("level"), current.get("category"), current.get("enabled")) != (
+            level,
+            category,
+            True,
+        ):
+            client.must_ok(
+                "PUT",
+                f"/api/v1/admin/sensitive-words/{current['wordId']}",
+                body={"word": word, "level": level, "category": category, "enabled": True},
+                token=admin_token,
+            )
+            corrected_word_count += 1
+    print(f"[seed] 敏感词就绪：{len(SENSITIVE_WORDS)} 条（其中纠偏 {corrected_word_count} 条）")
 
     # 3. 预签名直传媒体并按时间顺序发布 21 篇作品；已存在作品按标题复用，缺口补齐
     posts_by_key: dict[str, str] = {}
@@ -699,7 +720,14 @@ def main(argv: list[str] | None = None) -> int:
             title = item.get("title") or ""
             post_id = item.get("postId") or item.get("id") or ""
             if title and post_id:
-                existing_posts_by_author[(username, title)] = post_id
+                key = (username, title)
+                if key in existing_posts_by_author:
+                    raise RuntimeError(
+                        f"演示账号 {username} 下存在多条同名作品「{title}」"
+                        f"（{existing_posts_by_author[key]} 与 {post_id}）："
+                        "请先清理脏数据，种子脚本不自动挑选或删除"
+                    )
+                existing_posts_by_author[key] = post_id
 
     for spec in POST_SPECS:
         author = spec["author"]
@@ -809,6 +837,7 @@ def main(argv: list[str] | None = None) -> int:
         qingdao_id,
         "栈桥晚风确实很舒服，下次可以去小麦岛看看日落。",
         users["seed_haiyan"]["token"],
+        author_id=users["seed_haiyan"]["userId"],
     )
     reply_1_id = ensure_comment(
         client,
@@ -816,6 +845,7 @@ def main(argv: list[str] | None = None) -> int:
         qingdao_id,
         "记下了，下次再去青岛一定安排上！",
         users["seed_yufeng"]["token"],
+        author_id=users["seed_yufeng"]["userId"],
         parent_id=root_1_id,
     )
     ensure_comment(
@@ -824,6 +854,7 @@ def main(argv: list[str] | None = None) -> int:
         qingdao_id,
         "台东夜市的烤鱿鱼配冰啤很不错。",
         users["seed_linjian"]["token"],
+        author_id=users["seed_linjian"]["userId"],
         parent_id=root_1_id,
     )
     # 命中 NORMAL 敏感词「广告词样本」-> 自动进入 SHADOW_HIDDEN
@@ -833,6 +864,7 @@ def main(argv: list[str] | None = None) -> int:
         qingdao_id,
         "顺手留一条带广告词样本的评论，验证阿瓦隆影子隐藏。",
         users["seed_linjian"]["token"],
+        author_id=users["seed_linjian"]["userId"],
     )
     # 后台下架评论样本
     ensure_comment(
@@ -841,6 +873,7 @@ def main(argv: list[str] | None = None) -> int:
         qingdao_id,
         "这条评论用于演示后台违规下架状态。",
         users["seed_haiyan"]["token"],
+        author_id=users["seed_haiyan"]["userId"],
         takedown=True,
     )
 
@@ -851,6 +884,7 @@ def main(argv: list[str] | None = None) -> int:
         video_id,
         "海面反光的颜色很稳，四秒刚刚好。",
         users["seed_yufeng"]["token"],
+        author_id=users["seed_yufeng"]["userId"],
     )
     ensure_comment(
         client,
@@ -858,6 +892,7 @@ def main(argv: list[str] | None = None) -> int:
         video_id,
         "那天云层刚好散开了一道口子。",
         users["seed_haiyan"]["token"],
+        author_id=users["seed_haiyan"]["userId"],
         parent_id=video_root_id,
     )
 
