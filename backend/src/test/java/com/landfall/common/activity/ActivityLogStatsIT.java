@@ -27,8 +27,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 /**
- * 真库验证活跃日志发帖量归日与活跃用户排行查询：窗口边界、Asia/Shanghai 归日、
- * 同用户多行为累加、同票数按 user_id 确定性排序与 limit 截断。
+ * 真库验证活跃日志按日去重用户、活跃用户排行查询：窗口边界、Asia/Shanghai 归日、
+ * 同用户多行为累加、同票数按 user_id 确定性排序与 limit/offset 截断。
  */
 @AutoConfigureMockMvc
 class ActivityLogStatsIT extends AbstractIntegrationTest {
@@ -65,46 +65,49 @@ class ActivityLogStatsIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void countDailyPostCreations_bucketsShanghaiDaysRespectsBoundariesAndExcludesOtherActions() throws Exception {
-        UUID userId = registerUser("act_pc_");
+    void findDailyActiveUserIds_bucketsShanghaiDaysRespectsBoundariesAndDeduplicatesUsers() throws Exception {
+        UUID firstUser = registerUser("act_da_");
+        UUID secondUser = registerUser("act_db_");
         // 左闭右开窗口：fromInclusive 即 2031-01-01T15:45:00Z，toExclusive 即 2031-01-02T16:00:00Z
         Instant from = Instant.parse("2031-01-01T15:45:00Z");
         Instant to = Instant.parse("2031-01-02T16:00:00Z");
-        // 恰等于 fromInclusive 的发帖计入左边界；15:45Z 归上海日 2031-01-01
-        insertActivityLog(userId, "POST_CREATE", from);
+        // 恰等于 fromInclusive 的行为计入左边界；15:45Z 归上海日 2031-01-01
+        insertActivityLog(firstUser, "LOGIN", from);
+        // 同一用户同一上海日重复行为只保留一个去重 ID
+        insertActivityLog(firstUser, "POST_CREATE", Instant.parse("2031-01-02T02:00:00Z"));
+        insertActivityLog(secondUser, "LOGIN", Instant.parse("2031-01-02T03:00:00Z"));
         // 16:30Z 已跨 UTC 零点，上海时间 2031-01-02 00:30，归日为 2031-01-02
-        insertActivityLog(userId, "POST_CREATE", Instant.parse("2031-01-01T16:30:00Z"));
-        // 同一用户同一上海日再发一篇，按实际条数累加为 2
-        insertActivityLog(userId, "POST_CREATE", Instant.parse("2031-01-02T15:50:00Z"));
+        insertActivityLog(firstUser, "LOGIN", Instant.parse("2031-01-01T16:30:00Z"));
         // 恰等于 toExclusive 的记录因右开边界不计入
-        insertActivityLog(userId, "POST_CREATE", to);
-        // 非 POST_CREATE 行为不参与发帖量统计
-        insertActivityLog(userId, "POST_LIKE", Instant.parse("2031-01-02T10:00:00Z"));
+        insertActivityLog(secondUser, "LOGIN", to);
 
-        Map<LocalDate, Long> actual = activityLogQuery.countDailyPostCreations(from, to, SHANGHAI);
+        Map<LocalDate, List<UUID>> actual = activityLogQuery.findDailyActiveUserIds(from, to, SHANGHAI);
 
-        assertEquals(Map.of(LocalDate.of(2031, 1, 1), 1L, LocalDate.of(2031, 1, 2), 2L), actual);
-        // 无任何发帖的窗口返回空 Map 而非补零日
+        assertEquals(
+                Map.of(
+                        LocalDate.of(2031, 1, 1), List.of(firstUser),
+                        LocalDate.of(2031, 1, 2), List.of(firstUser, secondUser)),
+                actual);
+        // 无任何行为的窗口返回空 Map 而非补零日
         assertEquals(
                 Map.of(),
-                activityLogQuery.countDailyPostCreations(
+                activityLogQuery.findDailyActiveUserIds(
                         Instant.parse("2031-05-01T00:00:00Z"), Instant.parse("2031-05-02T00:00:00Z"), SHANGHAI));
     }
 
     @Test
-    void countDailyPostCreations_rejectsInvalidArguments() {
+    void findDailyActiveUserIds_rejectsInvalidArguments() {
         Instant from = Instant.parse("2031-01-01T00:00:00Z");
         Instant to = Instant.parse("2031-01-02T00:00:00Z");
-        assertThrows(NullPointerException.class, () -> activityLogQuery.countDailyPostCreations(null, to, SHANGHAI));
-        assertThrows(NullPointerException.class, () -> activityLogQuery.countDailyPostCreations(from, null, SHANGHAI));
-        assertThrows(NullPointerException.class, () -> activityLogQuery.countDailyPostCreations(from, to, null));
-        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.countDailyPostCreations(to, to, SHANGHAI));
-        assertThrows(
-                IllegalArgumentException.class, () -> activityLogQuery.countDailyPostCreations(to, from, SHANGHAI));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.findDailyActiveUserIds(null, to, SHANGHAI));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.findDailyActiveUserIds(from, null, SHANGHAI));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.findDailyActiveUserIds(from, to, null));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findDailyActiveUserIds(to, to, SHANGHAI));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findDailyActiveUserIds(to, from, SHANGHAI));
     }
 
     @Test
-    void findTopActiveUsers_accumulatesActionsTiesByUserIdAndTruncatesByLimit() throws Exception {
+    void findTopActiveUsers_accumulatesActionsTiesByUserIdAndTruncatesByLimitAndOffset() throws Exception {
         UUID prolificA = registerUser("act_ta_");
         UUID prolificB = registerUser("act_tb_");
         UUID casual = registerUser("act_tc_");
@@ -136,28 +139,31 @@ class ActivityLogStatsIT extends AbstractIntegrationTest {
                         new UserActivityCount(tiedOrder.get(0), 3L),
                         new UserActivityCount(tiedOrder.get(1), 3L),
                         new UserActivityCount(casual, 1L)),
-                activityLogQuery.findTopActiveUsers(from, to, 3));
+                activityLogQuery.findTopActiveUsers(from, to, 3, 0));
         // limit 截断：仅保留排行前 N 名
         assertEquals(
                 List.of(new UserActivityCount(tiedOrder.get(0), 3L), new UserActivityCount(tiedOrder.get(1), 3L)),
-                activityLogQuery.findTopActiveUsers(from, to, 2));
+                activityLogQuery.findTopActiveUsers(from, to, 2, 0));
+        // offset 稳定分页：跳过前两名后读取第三名
+        assertEquals(List.of(new UserActivityCount(casual, 1L)), activityLogQuery.findTopActiveUsers(from, to, 2, 2));
         // 无任何活跃记录的窗口返回空列表
         assertEquals(
                 List.of(),
                 activityLogQuery.findTopActiveUsers(
-                        Instant.parse("2031-06-01T00:00:00Z"), Instant.parse("2031-06-02T00:00:00Z"), 5));
+                        Instant.parse("2031-06-01T00:00:00Z"), Instant.parse("2031-06-02T00:00:00Z"), 5, 0));
     }
 
     @Test
     void findTopActiveUsers_rejectsInvalidArguments() {
         Instant from = Instant.parse("2031-03-01T00:00:00Z");
         Instant to = Instant.parse("2031-03-02T00:00:00Z");
-        assertThrows(NullPointerException.class, () -> activityLogQuery.findTopActiveUsers(null, to, 2));
-        assertThrows(NullPointerException.class, () -> activityLogQuery.findTopActiveUsers(from, null, 2));
-        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(to, to, 2));
-        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(to, from, 2));
-        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(from, to, 0));
-        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(from, to, -1));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.findTopActiveUsers(null, to, 2, 0));
+        assertThrows(NullPointerException.class, () -> activityLogQuery.findTopActiveUsers(from, null, 2, 0));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(to, to, 2, 0));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(to, from, 2, 0));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(from, to, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(from, to, -1, 0));
+        assertThrows(IllegalArgumentException.class, () -> activityLogQuery.findTopActiveUsers(from, to, 2, -1));
     }
 
     private void insertActivityLog(UUID userId, String actionType, Instant createdAt) {

@@ -52,6 +52,8 @@
 
 9. **评论互动统一准入与锁序**：评论点赞、取消赞与举报三个写入口统一经 `CommentEngagementService#lockInteractableComment`，固定按 `sys_user FOR SHARE` → 无锁初读评论取所属作品 → `posts FOR NO KEY UPDATE` 且作品 `PUBLISHED` 且对操作者可见 → 持作品锁重读目标评论与所属根评论并校验均 `NORMAL`、根评论属于同一作品且 `root_id IS NULL` 的顺序执行。评论不存在、作品无权互动或目标/根评论非 `NORMAL` 一律 `404 / 30001`（含作者本人软隐藏/下架评论），举报自己的正常评论仍为 `40004`，重复点赞、取消赞与举报保持幂等且计数与明细同事务零漂移。
 
+10. **统计看板统一有效口径**：`StatQueryService.overview()` 经只读 `REPEATABLE_READ` 事务读取单一数据库快照。`dailyTrends[].postCount` 直接按 `posts.created_at` 以 `Asia/Shanghai` 自然日归日且只统计查询时仍为 `PUBLISHED + PUBLIC` 的作品；`totalPosts`、`topTags`、`contentTypeDistribution`、`topRatedPosts` 同样只含 `PUBLISHED + PUBLIC`，排除 `PRIVATE`、`FRIENDS`、`TAKEDOWN` 与 `DELETED`。七日 `dailyDau` 与顶部 `todayDau` 统一为「当日有行为且查询时未软删的去重用户数」，活跃榜按 `action_count DESC, user_id ASC` 稳定排序并分批读取候选用户，二者均经 `UserDirectory` 分批过滤软删账号（`common.activity` 不直接读取或关联 `sys_user`），凑满 8 名有效用户或候选流尽即停。
+
 ---
 
 ## 四、核心 Why Not（选型否决原因）

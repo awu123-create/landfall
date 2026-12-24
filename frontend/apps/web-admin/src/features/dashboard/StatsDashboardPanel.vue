@@ -242,7 +242,9 @@ function handleRefresh(): void {
             <p class="text-3xl font-bold tracking-tight tabular-nums text-foreground">
               {{ formatCount(overview.totalPosts) }}
             </p>
-            <p class="mt-1 text-xs text-muted-foreground">累计已发布作品（不含已下架与已删除）</p>
+            <p class="mt-1 text-xs text-muted-foreground">
+              累计已发布公开作品（不含私密、好友可见、已下架与已删除）
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -252,11 +254,12 @@ function handleRefresh(): void {
           <div class="space-y-1">
             <div class="flex items-center gap-2">
               <TrendingUp class="size-4 text-muted-foreground" aria-hidden="true" />
-              <CardTitle>近 7 日注册、发帖与活跃趋势</CardTitle>
+              <CardTitle>近 7 日新增注册、新增有效公开作品与活跃趋势</CardTitle>
             </div>
             <CardDescription>
               按 Asia/Shanghai 自然日汇总最近 7
-              天新增注册、新增作品与活跃用户数（DAU），缺失日自动补 0
+              天新增注册、新增有效公开作品与活跃用户数（DAU）；新增有效公开作品指在对应自然日内创建、且当前仍为已发布公开的作品，缺失日自动补
+              0
             </CardDescription>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -264,7 +267,7 @@ function handleRefresh(): void {
               7 日新增 {{ formatCount(sevenDaySummary.totalNewUsers) }} 人
             </Badge>
             <Badge variant="secondary">
-              7 日新增作品 {{ formatCount(sevenDaySummary.totalNewPosts) }} 篇
+              7 日新增有效公开作品 {{ formatCount(sevenDaySummary.totalNewPosts) }} 篇
             </Badge>
             <Badge variant="outline">
               峰值 DAU {{ formatCount(sevenDaySummary.peakDau) }} 人
@@ -275,7 +278,7 @@ function handleRefresh(): void {
           <EChartCanvas
             v-if="activityTrendOption"
             :option="activityTrendOption"
-            label="近 7 日新增注册、新增作品与日活趋势图"
+            label="近 7 日新增注册、新增有效公开作品与日活趋势图"
           />
 
           <div class="overflow-x-auto rounded-lg border border-border">
@@ -284,7 +287,7 @@ function handleRefresh(): void {
                 <tr>
                   <th scope="col" class="px-4 py-2.5 font-medium">日期</th>
                   <th scope="col" class="px-4 py-2.5 text-right font-medium">新增注册</th>
-                  <th scope="col" class="px-4 py-2.5 text-right font-medium">新增作品</th>
+                  <th scope="col" class="px-4 py-2.5 text-right font-medium">新增有效公开作品</th>
                   <th scope="col" class="px-4 py-2.5 text-right font-medium">日活 (DAU)</th>
                 </tr>
               </thead>
@@ -320,7 +323,9 @@ function handleRefresh(): void {
                 <PieChart class="size-4 text-muted-foreground" aria-hidden="true" />
                 <CardTitle>内容类型占比</CardTitle>
               </div>
-              <CardDescription>已发布作品按纯文本、多图图文与短视频形态的实时分布</CardDescription>
+              <CardDescription
+                >已发布公开作品按纯文本、多图图文与短视频形态的实时分布</CardDescription
+              >
             </div>
             <Badge v-if="contentTypeSummary.dominantLabel" variant="outline">
               主力形态：{{ contentTypeSummary.dominantLabel }}
@@ -355,7 +360,7 @@ function handleRefresh(): void {
               v-else
               class="flex h-72 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
             >
-              暂无已发布作品数据
+              暂无已发布公开作品数据
             </div>
           </CardContent>
         </Card>
@@ -367,7 +372,7 @@ function handleRefresh(): void {
                 <Hash class="size-4 text-muted-foreground" aria-hidden="true" />
                 <CardTitle>热门标签分布</CardTitle>
               </div>
-              <CardDescription>关联已发布作品数最多的 Top 10 标签排行</CardDescription>
+              <CardDescription>关联已发布公开作品数最多的 Top 10 标签排行</CardDescription>
             </div>
             <Badge variant="secondary">共 {{ overview.topTags.length }} 个热门标签</Badge>
           </CardHeader>
@@ -382,7 +387,7 @@ function handleRefresh(): void {
               v-else
               class="flex h-72 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
             >
-              暂无关联标签的已发布作品
+              暂无关联标签的已发布公开作品
             </div>
           </CardContent>
         </Card>
@@ -396,7 +401,7 @@ function handleRefresh(): void {
               <CardTitle>高分作品榜</CardTitle>
             </div>
             <CardDescription>
-              按平均评分、评分人数与累计点赞数综合排序的已发布高口碑作品（仅含已有评分作品）
+              按平均评分、评分人数与累计点赞数综合排序的已发布公开作品（仅含已有评分作品）
             </CardDescription>
           </div>
           <Badge variant="outline">Top {{ overview.topRatedPosts.length }}</Badge>
@@ -456,7 +461,7 @@ function handleRefresh(): void {
             v-else
             class="flex h-48 items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground"
           >
-            暂无已评分的已发布作品
+            暂无已评分的已发布公开作品
           </div>
         </CardContent>
       </Card>

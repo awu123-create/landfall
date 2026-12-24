@@ -14,17 +14,14 @@ interface ActivityLogMapper extends BaseMapper<ActivityLogEntity> {
 
     @Select(
             """
-            SELECT stat_date, COUNT(DISTINCT user_id) AS count
-            FROM (
-                SELECT (created_at AT TIME ZONE #{zoneId})::date AS stat_date, user_id
-                FROM user_activity_logs
-                WHERE created_at >= #{fromInclusive}
-                  AND created_at < #{toExclusive}
-            ) t
-            GROUP BY stat_date
-            ORDER BY stat_date
+            SELECT (created_at AT TIME ZONE #{zoneId})::date AS stat_date, user_id
+            FROM user_activity_logs
+            WHERE created_at >= #{fromInclusive}
+              AND created_at < #{toExclusive}
+            GROUP BY stat_date, user_id
+            ORDER BY stat_date, user_id
             """)
-    List<DailyCountRow> selectDailyActiveUsers(
+    List<DailyActiveUserRow> selectDailyActiveUserIds(
             @Param("fromInclusive") OffsetDateTime fromInclusive,
             @Param("toExclusive") OffsetDateTime toExclusive,
             @Param("zoneId") String zoneId);
@@ -45,23 +42,6 @@ interface ActivityLogMapper extends BaseMapper<ActivityLogEntity> {
             @Param("sinceInclusive") OffsetDateTime sinceInclusive,
             @Param("limit") int limit);
 
-    record DailyCountRow(LocalDate statDate, long count) {}
-
-    @Select(
-            """
-            SELECT (created_at AT TIME ZONE #{zoneId})::date AS stat_date, COUNT(*) AS count
-            FROM user_activity_logs
-            WHERE action_type = 'POST_CREATE'
-              AND created_at >= #{fromInclusive}
-              AND created_at < #{toExclusive}
-            GROUP BY stat_date
-            ORDER BY stat_date
-            """)
-    List<DailyCountRow> selectDailyPostCreations(
-            @Param("fromInclusive") OffsetDateTime fromInclusive,
-            @Param("toExclusive") OffsetDateTime toExclusive,
-            @Param("zoneId") String zoneId);
-
     @Select(
             """
             SELECT user_id, COUNT(*) AS action_count
@@ -70,12 +50,15 @@ interface ActivityLogMapper extends BaseMapper<ActivityLogEntity> {
               AND created_at < #{toExclusive}
             GROUP BY user_id
             ORDER BY action_count DESC, user_id ASC
-            LIMIT #{limit}
+            LIMIT #{limit} OFFSET #{offset}
             """)
     List<TopActiveUserRow> selectTopActiveUsers(
             @Param("fromInclusive") OffsetDateTime fromInclusive,
             @Param("toExclusive") OffsetDateTime toExclusive,
-            @Param("limit") int limit);
+            @Param("limit") int limit,
+            @Param("offset") int offset);
+
+    record DailyActiveUserRow(LocalDate statDate, UUID userId) {}
 
     record TopActiveUserRow(UUID userId, long actionCount) {}
 

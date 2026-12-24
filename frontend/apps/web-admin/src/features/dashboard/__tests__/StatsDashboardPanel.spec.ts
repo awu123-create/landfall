@@ -62,15 +62,15 @@ describe("StatsDashboardPanel", () => {
 
   afterEach(cleanup);
 
-  it("展示近 7 日新增作品列、汇总徽标与活跃用户 Top 8 排行表", async () => {
+  it("展示近 7 日新增有效公开作品列、汇总徽标与活跃用户 Top 8 排行表", async () => {
     statOverviewMock.mockResolvedValue(createOverview());
 
     const { findByRole, getByText } = renderPanel();
 
     const trendTable = within(await findByRole("table", { name: "近 7 日活跃统计明细" }));
-    expect(trendTable.getByRole("columnheader", { name: "新增作品" })).toBeTruthy();
+    expect(trendTable.getByRole("columnheader", { name: "新增有效公开作品" })).toBeTruthy();
     expect(trendTable.getByText("1,234")).toBeTruthy();
-    expect(getByText("7 日新增作品 1,241 篇")).toBeTruthy();
+    expect(getByText("7 日新增有效公开作品 1,241 篇")).toBeTruthy();
 
     const rankTable = within(await findByRole("table", { name: "近 7 日活跃用户排行榜" }));
     expect(rankTable.getByText("#1")).toBeTruthy();

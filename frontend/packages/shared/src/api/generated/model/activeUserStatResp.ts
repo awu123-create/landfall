@@ -7,7 +7,7 @@
  */
 
 export interface ActiveUserStatResp {
-  /** 近 7 日累计活跃行为次数 */
+  /** 近 7 日累计活跃行为次数（排除已软删账号） */
   actionCount: number;
   /** 用户昵称 */
   nickname: string;

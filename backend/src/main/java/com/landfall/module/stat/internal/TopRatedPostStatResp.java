@@ -6,7 +6,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * 高分作品排行项：按评分均分、评分数、点赞数倒序排列的已发布有评分作品。
+ * 高分作品排行项：按评分均分、评分数、点赞数倒序排列的已发布公开且有评分作品
+ * （仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED）。
  */
 record TopRatedPostStatResp(
         @Schema(description = "作品 ID", requiredMode = Schema.RequiredMode.REQUIRED) UUID postId,

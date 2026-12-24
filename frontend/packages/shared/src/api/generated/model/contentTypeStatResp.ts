@@ -9,6 +9,6 @@
 export interface ContentTypeStatResp {
   /** 内容形态（TEXT / IMAGE / VIDEO） */
   contentType: string;
-  /** 该形态已发布作品数量 */
+  /** 该形态已发布公开作品数量（仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED） */
   count: number;
 }

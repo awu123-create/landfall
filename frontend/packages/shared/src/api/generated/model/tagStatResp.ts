@@ -9,7 +9,7 @@
 export interface TagStatResp {
   /** 归一化标签名称 */
   name: string;
-  /** 关联的已发布作品数量 */
+  /** 关联的已发布公开作品数量（仅 PUBLISHED + PUBLIC，排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED） */
   postCount: number;
   /** 标签 ID */
   tagId: string;

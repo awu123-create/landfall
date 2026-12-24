@@ -9,10 +9,10 @@
 export interface DailyStatResp {
   /** 统计日期（Asia/Shanghai，格式 YYYY-MM-DD） */
   date: string;
-  /** 当日活跃用户数（DAU） */
+  /** 当日有活跃行为且查询时未软删的去重用户数（DAU） */
   dau: number;
   /** 当日新增注册用户数 */
   newUsers: number;
-  /** 当日新增发帖流水数（POST_CREATE） */
+  /** 当日创建且查询时仍为 PUBLISHED + PUBLIC 的有效公开作品数（排除 PRIVATE、FRIENDS、TAKEDOWN、DELETED） */
   postCount: number;
 }
